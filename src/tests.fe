@@ -309,3 +309,44 @@ fn invalid_collection_bytecode() {
     list.image[4] = ingot::op::FINISH
     malformed(list.image)
 }
+
+#[test]
+fn state_fields() {
+    expect("state.missing", 0)
+    expect(
+        "state.n = -2\nstate.n *= 4\nstate.next += state.n\nstate.next",
+        -8,
+    )
+    expect(
+        "def bump(x):\n    state.n += x\n    return state.n\nbump(4) + bump(5)",
+        13,
+    )
+    expect("state.a = 3\nstate.aa = 7\nstate.a * 10 + state.aa", 37)
+    expect(
+        "state.abcdefghijklmnopqrstuvwxy123456 = 2\nstate.abcdefghijklmnopqrstuvwxy123456",
+        2,
+    )
+    fails("state.abcdefghijklmnopqrstuvwxy1234567", ingot::LIMIT)
+    fails("state.x = True", ingot::TYPE_ERROR)
+    fails("state.x = [1]", ingot::TYPE_ERROR)
+    fails("state.x = 'bad'", ingot::TYPE_ERROR)
+    fails(
+        "state.a + state.b + state.c + state.d + state.e + state.f + state.g + state.h + state.i + state.j + state.k + state.l + state.m + state.n + state.o + state.p + state.q",
+        ingot::LIMIT,
+    )
+    let source = format!("state.score += 1\nstate.score")
+    var program = must(compile(source.span()))
+    assert!(
+        program.image[4] == 5 && program.image[5] == 115 && program.image[10] == 0,
+    )
+    let a = must(
+        execute(program.image.span(), Context::empty(), DEFAULT_FUEL),
+    )
+    let b = must(
+        execute(program.image.span(), Context::empty(), DEFAULT_FUEL),
+    )
+    assert!(a.number == 1 && b.number == 1)
+    // The first instruction cannot access a field past the constant pool.
+    program.image[4 + 32 * 2 + 2] = 2
+    malformed(program.image)
+}

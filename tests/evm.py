@@ -77,7 +77,7 @@ def main():
     }
     with local_evm() as rpc, tempfile.TemporaryDirectory() as tmp:
         selectors = {name: rpc("web3_sha3", "0x" + (name + "(bytes)").encode().hex())[:10]
-                     for name in ("compile", "eval", "execute", "evalRepr", "executeRepr")}
+                     for name in ("compile", "eval", "execute", "evalRepr", "executeRepr", "preview", "commit")}
 
         def request(name, data):
             args = word(32) + word(len(data)) + data + bytes(-len(data) % 32)
@@ -115,6 +115,12 @@ def main():
         check("msg.sender", int(SENDER, 16))
         check("self.address", int(ACCOUNT, 16))
         print("EVM caller and contract identity agree")
+        counter = check((ROOT / "examples/counter.cobra").read_text(), 3)
+        check((ROOT / "examples/scores.cobra").read_text(), ["Ada", "Sol"])
+        assert call("preview", counter) == call("commit", counter) == word(1) + word(3)
+        # These eth_calls are independent simulations. The Fe EVM test
+        # exercises actual storage across calls, including a second caller.
+        print("Account entry points agree on an empty state")
         signature = rpc("web3_sha3", "0x" + b"CobraError(uint8,uint256)".hex())[:10]
 
         def fault(name, data, code, offset):

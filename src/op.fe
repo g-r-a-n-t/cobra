@@ -50,3 +50,5 @@ pub const SLICE: u8 = 46
 pub const LEN: u8 = 47
 pub const IN: u8 = 48
 pub const ITER_ITEM: u8 = 49
+pub const STATE_LOAD: u8 = 50
+pub const STATE_STORE: u8 = 51

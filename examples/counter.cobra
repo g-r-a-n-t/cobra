@@ -1,0 +1,4 @@
+# One increment per active score, scoped to the calling account.
+scores = [0, 5, 8, 0, 3]
+state.active += sum(1 for score in scores if score)
+state.active

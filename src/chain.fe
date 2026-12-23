@@ -17,6 +17,10 @@ pub msg Script {
     EvalRepr { source: Bytes } -> Bytes,
     #[selector = sol("executeRepr(bytes)")]
     ExecuteRepr { image: Bytes } -> Bytes,
+    #[selector = sol("preview(bytes)")]
+    Preview { image: Bytes } -> (u8, i256),
+    #[selector = sol("commit(bytes)")]
+    Commit { image: Bytes } -> (u8, i256),
 }
 
 fn result(_ value: Result<Fault, Value>) -> (u8, i256) {
@@ -91,8 +95,27 @@ fn mapped(_ data: MemSpan, _ e: Fault) -> CobraError {
     CobraError { code: e.code, at }
 }
 
+// Bind every key to the immediate EVM caller. Programs never supply an
+// owner address, a storage slot or a callback to execute during a write.
+fn staged(_ image: MemSpan) -> ingot::vm::Prepared
+uses (ctx: Ctx, records: StorageMap<(Address, u256), i256>)
+{
+    var work = match ingot::vm::prepare(image) {
+        Ok(prepared) => prepared,
+        Err(e) => revert_error(CobraError { code: e.code, at: e.at as u256 }),
+    }
+    let owner = ctx.caller()
+    for i in 0 .. work.fields.len() {
+        let current = records.get(key: (owner, work.fields[i].key))
+        work.fields[i].original = current
+        work.fields[i].value = current
+    }
+    work
+}
+
 pub contract Cobra uses (ctx: Ctx, call: Call) {
     mut compiler: Address,
+    mut records: StorageMap<(Address, u256), i256>,
 
     init(target: Address) uses (mut compiler) { compiler = target }
 
@@ -131,6 +154,22 @@ pub contract Cobra uses (ctx: Ctx, call: Call) {
                 Ok(text) => Bytes::from_payload(source: text.span()),
                 Err(e) => revert_error(CobraError { code: e.code, at: e.at as u256 }),
             }
+        }
+        Preview { image } -> (u8, i256) uses (ctx, records) {
+            var work = staged(image.span())
+            result(ingot::vm::execute_in(mut work, context(), DEFAULT_FUEL))
+        }
+        Commit { image } -> (u8, i256) uses (ctx, mut records) {
+            var work = staged(image.span())
+            let answer = result(ingot::vm::execute_in(mut work, context(), DEFAULT_FUEL))
+            let owner = ctx.caller()
+            for i in 0 .. work.fields.len() {
+                let field = work.fields[i]
+                if field.value != field.original {
+                    records.set(key: (owner, field.key), value: field.value)
+                }
+            }
+            answer
         }
         Execute { image } -> (u8, i256) uses (ctx) {
             result(execute(image.span(), context(), DEFAULT_FUEL))
@@ -202,4 +241,103 @@ fn contract_host_identity() uses (evm: mut std::evm::Evm) {
     assert!(sender == evm.address().word().downcast_unchecked())
     assert!(account == addr.word().downcast_unchecked())
     assert!(sender != account)
+}
+
+fn bytecode<T: std::io::Display>(_ src: T) -> Bytes {
+    let source = format!(src)
+    let Ok(program) = compile(source.span()) else {
+        core::panic_code(1)
+    }
+    Bytes::from_payload(source: program.image.span())
+}
+
+// Test caller with a distinct address, forwarding the same bytecode.
+msg Forward {
+    #[selector = sol("run(address,bytes)")]
+    Run { target: Address, image: Bytes } -> (u8, i256),
+}
+
+contract SecondCaller uses (call: mut Call) {
+    recv Forward {
+        Run { target, image } -> (u8, i256) uses (mut call) {
+            call.call(
+                addr: target,
+                gas: 8000000,
+                value: Wei::zero(),
+                message: Script::Commit { image },
+            )
+        }
+    }
+}
+
+#[test]
+fn account_state() uses (evm: mut std::evm::Evm) {
+    let addr = fixture(31)
+    let script = "state.total += sum([2,3,4])\nstate.debt -= 1\nstate.total + state.debt"
+    let (_, preview): (u8, i256) = evm
+        .static(
+            addr: addr,
+            gas: 8000000,
+            message: Script::Preview { image: bytecode(script) },
+        )
+    assert!(preview == 8)
+    let (_, first): (u8, i256) = evm
+        .call(
+            addr: addr,
+            gas: 8000000,
+            value: Wei::zero(),
+            message: Script::Commit { image: bytecode(script) },
+        )
+    assert!(first == 8)
+    let (_, again): (u8, i256) = evm
+        .call(
+            addr: addr,
+            gas: 8000000,
+            value: Wei::zero(),
+            message: Script::Commit { image: bytecode(script) },
+        )
+    assert!(again == 16)
+    let (_, fresh): (u8, i256) = evm
+        .static(
+            addr: addr,
+            gas: 8000000,
+            message: Script::Execute { image: bytecode(script) },
+        )
+    assert!(fresh == 8)
+
+    let second = evm.create2<SecondCaller>(value: Wei::zero(), args: (), salt: 32)
+    let (_, separate): (u8, i256) = evm
+        .call(
+            addr: second,
+            gas: 10000000,
+            value: Wei::zero(),
+            message: Forward::Run { target: addr, image: bytecode(script) },
+        )
+    assert!(separate == 8)
+
+    let failed = evm
+        .try_call(
+            addr: addr,
+            gas: 8000000,
+            value: Wei::zero(),
+            message: Script::Commit {
+                image: bytecode("state.total = 100\nstate.debt = 1\nassert False"),
+            },
+        )
+    assert!(!failed.success())
+    let wrong_type = evm
+        .try_call(
+            addr: addr,
+            gas: 8000000,
+            value: Wei::zero(),
+            message: Script::Commit { image: bytecode("state.total = 10\n[1]") },
+        )
+    assert!(!wrong_type.success())
+    let (_, retained): (u8, i256) = evm
+        .static(
+            addr: addr,
+            gas: 8000000,
+            message: Script::Preview { image: bytecode("state.total * 100 + state.debt") },
+        )
+    assert!(retained == 1798)
 }

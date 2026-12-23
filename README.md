@@ -71,11 +71,32 @@ The shell keeps definitions and variables. Each submission recompiles the bounde
 | Loops | `while` and `for i in range(start, stop, step)`. Start and step default to 0 and 1. The stop is exclusive. You can also iterate over strings, lists and dictionaries. |
 | Functions | Top-level `def`, positional parameters, explicit `return`, early returns, bounded recursion and fresh local variables per call. |
 | Built-ins | `abs(x)`, `min(a, b, ...)`, `max(a, b, ...)`, and `sum`, `any`, `all` over collections, ranges or generator expressions with an optional filter. |
+| State | Named integer fields such as `state.count` start at zero. Functions and top-level code share the same fields. |
 | Host context | `msg.sender` and `self.address` are read-only integers. The native CLI uses zero for both. |
 
 The last expression statement executed at module level supplies the result. A program without one yields no value. Functions take their inputs explicitly. Each sees its own parameters and local variables, the context, built-ins and functions defined so far. A function that finishes without returning a value reports an error.
 
 This is an experimental subset of Python. Integers have checked bounds. The positive literal limit is 2²⁵⁵ − 1. An expression can also produce −2²⁵⁵. Negative powers and true division are unsupported. A quoted string fits on one line and supports escaped quotes, backslashes, tabs and line breaks. Item assignment, imports, exceptions, classes and arbitrary Python execution are outside this version.
+
+## Account state
+
+Try [counter.cobra](examples/counter.cobra) or enter these lines in the shell.
+
+```pycon
+>>> scores = [0, 5, 8, 0, 3]
+>>> state.active += sum(1 for score in scores if score)
+>>> state.active
+3
+>>> state.active += 1
+>>> state.active
+4
+```
+
+The shell retains fields until `.reset` or exit. Running a file, `-c`, or `run` starts fresh each time.
+
+On the EVM, compile the program once, then pass the resulting bytes to `preview` or `commit`. Starting with empty state, previewing the counter returns 3. The first successful commit also returns 3, the second returns 6. A different caller starts at 0. A preview reflects current stored values and discards its own writes.
+
+Each field belongs to the **immediate EVM caller**. All scripts run by that caller on the same interpreter share a namespace. A forwarding contract is itself the caller. Fields are visible on-chain, and any program the caller commits can change its fields. Only run code you trust against your saved data. A caller can write signed 256-bit integers, including negative values, to fields with identifiers up to 31 ASCII bytes. Strings, lists, dictionaries and booleans cannot be stored. One bytecode image may reference up to 16 distinct field keys, including in skipped code. This also bounds the shell history until reset.
 
 ## Contract interface
 
@@ -88,20 +109,24 @@ This is an experimental subset of Python. Integers have checked bounds. The posi
 | `execute(bytes image)` | The same result for a bytecode image. |
 | `evalRepr(bytes source)` | Python-style display as `bytes` for any value, empty for no result. |
 | `executeRepr(bytes image)` | The same display for a bytecode image. |
+| `preview(bytes image)` | Scalar result using the caller's saved fields. Discards writes. |
+| `commit(bytes image)` | Scalar result using the caller's saved fields. Persists changes on success. |
 
-The scalar methods report a type error for a collection result. Kind 0 means no result, 1 an integer and 2 a boolean encoded as 0 or 1. `CobraError(uint8 code, uint256 at)` reports a zero-based source byte offset for compile/eval or an instruction index for execute. [The library](src/lib.fe) defines the error codes.
+The scalar methods report a type error for a collection result. Kind 0 means no result, 1 an integer and 2 a boolean encoded as 0 or 1. `CobraError(uint8 code, uint256 at)` reports a zero-based source byte offset for source methods or an instruction index for bytecode methods. [The library](src/lib.fe) defines the error codes.
 
-The contract obtains both addresses from the EVM. Every call starts with a fresh environment. There is no persistent on-chain state, authority to move funds, external-call opcode or account delegation. The [allowance example](examples/allowance.cobra) returns a policy decision only. This interpreter has not been audited.
+The contract obtains both addresses from the EVM. Every call starts with fresh variables and collections. The `eval`, `execute` and display methods use temporary, zero-initialized fields. Only `preview` and `commit` load saved fields. The interpreter stages changes in memory and writes changed values only after successful execution and scalar result checking. An assertion, malformed image, invalid return type or other failure leaves storage unchanged.
+
+Cobra programs have no authority to move funds, external-call opcode or account delegation. The [allowance example](examples/allowance.cobra) returns a policy decision only. This interpreter has not been audited.
 
 ## Implementation and limits
 
 [The lexer](src/lexer.fe) produces indentation tokens. [The compiler](src/compiler.fe) parses expressions by precedence and emits bytecode with a separate source map. [The VM](src/vm.fe) checks the image layout and all instruction operands before execution. Stack depth, local initialization, frame boundaries and instruction budget are checked as execution proceeds.
 
-A v1 image begins with the bytes `43 42 01` in hex, then a one-byte constant count, that many 32-byte words and a sequence of three-byte instructions. Each instruction has a one-byte [opcode](src/op.fe) and a big-endian unsigned 16-bit operand. Jumps use absolute instruction indices. Numbers use big-endian words. A string starts with a one-byte length and occupies whole words. Source evaluation carries a separate mapping from instruction indices to source offsets. This format can change before a stable release.
+A v1 image begins with the bytes `43 42 01` in hex, then a one-byte constant count, that many 32-byte words and a sequence of three-byte instructions. Each instruction has a one-byte [opcode](src/op.fe) and a big-endian unsigned 16-bit operand. Jumps use absolute instruction indices. Numbers use big-endian words. A string starts with a one-byte length and occupies whole words. A source field key is one word containing its length byte, identifier and zero padding. Raw bytecode may use any 32-byte key in the caller’s namespace. Source evaluation carries a separate mapping from instruction indices to source offsets. This format can change before a stable release.
 
 The initial limits are 4,096 source bytes, 2,048 instructions, 255 constant words, 64 slots per frame, 64 live operand values, 16 nested function calls and 10,000 executed instructions per CLI submission or contract call. Compiler-generated temporaries share the slots. The immutable heap holds up to 512 objects and 4,096 elements, counting each dictionary entry twice and each string byte once. A value can be at most eight objects deep with an expanded size of 2,048 nodes including repeated references. A string literal holds up to 255 decoded bytes. The shell shares these limits across successful submissions until `.reset`. The parser also bounds block and expression nesting. The instruction budget is independent of EVM gas. A transaction can exhaust gas sooner.
 
 ## Verification
 
-- `make test` runs formatting, Fe checks and native and EVM tests at O0 and O2. It also runs [CPython comparisons](tests/differential.py), shell rollback checks and malformed-image cases using Python 3.
+- `make test` runs formatting, Fe checks and native and EVM tests at O0 and O2. The Fe EVM tests check persistence, caller isolation, preview and rollback in a local test VM. The command also runs [CPython comparisons](tests/differential.py), shell rollback checks and malformed-image cases using Python 3.
 - `make compare` requires Python 3 and Anvil with Osaka support. To select the executable, set `ANVIL=/path/to/anvil`. [The harness](tests/evm.py) starts its own loopback-only Anvil with mining disabled and uses per-call code overrides. It checks exact image bytes, return values, caller identity and custom errors, then prints local gas estimates. It sends no transactions.

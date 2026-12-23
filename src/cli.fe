@@ -190,11 +190,18 @@ uses (args: Args, fs: mut Fs, input: mut Stdin, out: mut Stdout, err: mut Stderr
 
 // Recompile the bounded history so functions and names remain in scope, but
 // execute only the appended statements. A failing turn commits no changes.
-struct Session { heap: Heap, history: MemBuffer, entry: usize, globals: MemVec<Value> }
+struct Session {
+    fields: MemVec<ingot::vm::Field>,
+    heap: Heap,
+    history: MemBuffer,
+    entry: usize,
+    globals: MemVec<Value>,
+}
 
 impl Session {
     fn new() -> Self {
         Session {
+            fields: MemVec::new(),
             heap: Heap::new(),
             history: MemBuffer::empty(),
             entry: 0,
@@ -225,9 +232,23 @@ impl Session {
         for i in 0 .. self.globals.len() {
             globals.push(self.globals[i])
         }
+        var prepared = match ingot::vm::prepare(program.image.span()) {
+            Ok(p) => p,
+            Err(e) => {
+                return Err(relative(program.locate(e), old))
+            },
+        }
+        for i in 0 .. prepared.fields.len() {
+            for j in 0 .. self.fields.len() {
+                if self.fields[j].key == prepared.fields[i].key {
+                    prepared.fields[i].value = self.fields[j].value
+                    break
+                }
+            }
+        }
         let mark = self.heap.checkpoint()
         let result = ingot::vm::run_image(
-            program.image.span(),
+            mut prepared,
             Context::empty(),
             DEFAULT_FUEL,
             self.entry,
@@ -237,17 +258,13 @@ impl Session {
         match result {
             Err(e) => {
                 self.heap.rollback(mark)
-                let at = if e.at < program.offsets.len() {
-                    program.offsets[e.at]
-                } else {
-                    source.len()
-                }
-                Err(relative(Fault { code: e.code, at }, old))
+                Err(relative(program.locate(e), old))
             },
             Ok(value) => {
                 self.entry = program.offsets.len()
                 self.history = source
                 self.globals = globals
+                self.fields = prepared.fields
                 var out = MemBuffer::empty()
                 if value.kind != ingot::NONE {
                     self.heap.render(value, mut out)

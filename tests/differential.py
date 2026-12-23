@@ -103,6 +103,15 @@ def main():
     p = invoke(stdin="if '#' in 'C#':  # suite\n    ['ok']\n\n.quit\n")
     assert "['ok']\n" in p.stdout and not p.stderr, p
     assert invoke("examples/scores.cobra").stdout == "['Ada', 'Sol']\n"
+    assert invoke("examples/counter.cobra").stdout == "3\n"
+    p = invoke(stdin="names = ['Ada']\nstate.count = 4\n"
+                     "if True:\n    state.count += 10\n    names += ['Sue']\n    assert False\n\n"
+                     "state.count += 1\n[names, state.count]\n.reset\nstate.count\n.quit\n")
+    assert "[['Ada'], 5]\n" in p.stdout and ">>> 0\n" in p.stdout and "AssertionError" in p.stderr
+    for text, error in [("'x'[2]", "IndexError"), ("{}['x']", "KeyError"),
+                        ("'x'[::0]", "ValueError"), ("state.x = []", "TypeError"),
+                        (repr("a" * 256), "LimitError"), ("[x for x in range(2048)]", "LimitError")]:
+        assert error in invoke("-c", text, ok=False).stderr, text
     print("CLI examples, diagnostics, session isolation and error rollback passed")
 
 

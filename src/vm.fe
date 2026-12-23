@@ -99,9 +99,36 @@ fn binary(_ tag: u8, _ left: Value, _ right: Value, _ at: usize) -> Result<Fault
     Ok(Value::boolean(a >= b))
 }
 
+pub(ingot) struct Field { pub(ingot) key: u256, pub(ingot) original: i256, pub(ingot) value: i256 }
+impl Copy for Field {}
+
+// Keep the validated image together with its working set. Only the host
+// can populate the starting values or persist a successful execution.
+pub(ingot) struct Prepared { image: MemBuffer, start: usize, pub(ingot) fields: MemVec<Field> }
+
+fn lookup(_ fields: MemVec<Field>, _ key: u256) -> Option<usize> {
+    for i in 0 .. fields.len() {
+        if fields[i].key == key {
+            return Some(i)
+        }
+    }
+    None
+}
+
 // Check all operands, including unreachable instructions, before execution.
 // All jumps are instruction indices, so none can land inside an operand.
-fn validate(_ code: MemSpan, _ constants: usize) -> Result<Fault, ()> {
+pub(ingot) fn prepare(_ image: MemSpan) -> Result<Fault, Prepared> {
+    let malformed = Fault { code: BYTECODE, at: 0 }
+    if image.len() < 4 || image[0] != 67 || image[1] != 66 || image[2] != 1 {
+        return Err(malformed)
+    }
+    let constants = image[3] as usize
+    let start = 4 + 32 * constants
+    if start > image.len() {
+        return Err(malformed)
+    }
+    let code = image.tail(start)
+    var fields: MemVec<Field> = MemVec::new()
     let count = code.len() / 3
     if count == 0 || count > MAX_CODE || code.len() % 3 != 0 {
         return Err(Fault { code: BYTECODE, at: 0 })
@@ -111,7 +138,22 @@ fn validate(_ code: MemSpan, _ constants: usize) -> Result<Fault, ()> {
         let arg = code.read_be<u16>(at * 3 + 1) as usize
         let valid = if tag == op::SMALL {
             true
-        } else if tag == op::BIG || tag == op::TEXT {
+        } else if tag == op::STATE_LOAD || tag == op::STATE_STORE {
+            if arg >= constants {
+                return Err(Fault { code: BYTECODE, at })
+            }
+            let key = image.read_be<u256>(4 + arg * 32)
+            if lookup(fields, key).is_none() {
+                if fields.len() >= 16 {
+                    return Err(Fault { code: ingot::LIMIT, at })
+                }
+                fields.push(Field { key, original: 0, value: 0 })
+            }
+            true
+        } else if tag == op::TEXT {
+            let pos = 4 + arg * 32
+            arg < constants && pos + 1 + (image[pos] as usize) <= start
+        } else if tag == op::BIG {
             arg < constants
         } else if tag <= op::STORE {
             arg < MAX_SLOTS
@@ -130,16 +172,26 @@ fn validate(_ code: MemSpan, _ constants: usize) -> Result<Fault, ()> {
             return Err(Fault { code: BYTECODE, at })
         }
     }
-    Ok(())
+    Ok(
+        Prepared { image: MemBuffer::from_span(image), start, fields },
+    )
 }
 
 struct Frame { resume: usize, base: usize, floor: usize, builders: usize }
 
 /// Execute an untrusted v1 image. No program has access to caller memory.
 pub fn execute(_ image: MemSpan, _ ctx: Context, _ fuel: usize) -> Result<Fault, Value> {
+    var prepared = prepare(image)?
+    execute_in(mut prepared, ctx, fuel)
+}
+
+pub(ingot) fn execute_in(_ prepared: mut Prepared, _ ctx: Context, _ fuel: usize) -> Result<
+    Fault,
+    Value,
+> {
     var vars = slots()
     var heap = Heap::new()
-    let v = run_image(image, ctx, fuel, 0, mut vars, mut heap)?
+    let v = run_image(mut prepared, ctx, fuel, 0, mut vars, mut heap)?
     if v.kind >= TEXT {
         return Err(Fault { code: TYPE_ERROR, at: 0 })
     }
@@ -148,9 +200,10 @@ pub fn execute(_ image: MemSpan, _ ctx: Context, _ fuel: usize) -> Result<Fault,
 
 /// Produce a portable representation while all referenced objects are alive.
 pub fn execute_repr(_ image: MemSpan, _ ctx: Context, _ fuel: usize) -> Result<Fault, MemBuffer> {
+    var prepared = prepare(image)?
     var vars = slots()
     var heap = Heap::new()
-    let v = run_image(image, ctx, fuel, 0, mut vars, mut heap)?
+    let v = run_image(mut prepared, ctx, fuel, 0, mut vars, mut heap)?
     var out = MemBuffer::empty()
     if v.kind != NONE {
         heap.render(v, mut out)
@@ -169,7 +222,7 @@ pub(ingot) fn slots() -> MemVec<Value> {
 // The native shell reuses a private copy of the previous globals. Contract
 // entry points always start at instruction zero with fresh slots.
 pub(ingot) fn run_image(
-    _ image: MemSpan,
+    _ prepared: mut Prepared,
     _ ctx: Context,
     _ fuel: usize,
     _ entry: usize,
@@ -177,16 +230,9 @@ pub(ingot) fn run_image(
     _ heap: mut Heap,
 ) -> Result<Fault, Value> {
     let malformed = Fault { code: BYTECODE, at: 0 }
-    if image.len() < 4 || image[0] != 67 || image[1] != 66 || image[2] != 1 {
-        return Err(malformed)
-    }
-    let constants = image[3] as usize
-    let start = 4 + 32 * constants
-    if start > image.len() {
-        return Err(malformed)
-    }
+    let start = prepared.start
+    let image = prepared.image.span()
     let code = image.tail(start)
-    validate(code, constants)?
     if entry >= code.len() / 3 || locals.len() != MAX_SLOTS {
         return Err(malformed)
     }
@@ -263,7 +309,24 @@ pub(ingot) fn run_image(
             }
         }
         let type_error = Fault { code: TYPE_ERROR, at }
-        if tag == op::TEXT {
+        if tag == op::STATE_LOAD || tag == op::STATE_STORE {
+            let key = image.read_be<u256>(4 + arg * 32)
+            let Some(index) = lookup(prepared.fields, key) else {
+                return Err(bad)
+            }
+            if tag == op::STATE_LOAD {
+                stack.push(Value::int(prepared.fields[index].value))
+            } else {
+                if stack.len() <= floor {
+                    return Err(bad)
+                }
+                let value = stack.pop().unwrap()
+                if value.kind != ingot::INTEGER {
+                    return Err(type_error)
+                }
+                prepared.fields[index].value = value.number
+            }
+        } else if tag == op::TEXT {
             let pos = 4 + 32 * arg
             let len = image[pos] as usize
             if pos + 1 + len > start {
