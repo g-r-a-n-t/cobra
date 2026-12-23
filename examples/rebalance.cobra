@@ -1,0 +1,11 @@
+# Return -1, 0 or 1 to describe the price's position in a closed band.
+def position(price, low, high):
+    assert low <= high
+    if low <= price <= high:
+        return 0
+    elif price < low:
+        return -1
+    else:
+        return 1
+
+position(2_450, 2_100, 2_400)

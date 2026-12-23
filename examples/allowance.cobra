@@ -1,0 +1,5 @@
+# Read-only policy example. The native command uses a zero address.
+def allowed(caller, amount):
+    return caller == 0x1234567890abcdef1234567890abcdef12345678 and 0 < amount <= 1_000
+
+allowed(msg.sender, 200)

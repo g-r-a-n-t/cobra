@@ -1,7 +1,8 @@
 #![cfg(target = "native")]
-use std::io::{Stdout, Stderr, Stdin}
+use std::io::{Stdout, Stderr, Stdin, StdinReader}
 use std::env::Args
-use std::fs::Fs
+use std::fs::{Fs, OpenOptions}
+use std::io::Write
 use ingot::{Context, Fault, Value, compile, eval, execute, DEFAULT_FUEL}
 
 fn message(_ code: u8) -> MemBuffer {
@@ -42,8 +43,13 @@ fn message(_ code: u8) -> MemBuffer {
     if code == ingot::TRUE_DIVISION {
         return format!("SyntaxError: use // for integer division")
     }
-    if code == ingot::CHAINED {
-        return format!("SyntaxError: join comparisons with 'and'")
+    if code == ingot::NO_RETURN {
+        return format!(
+            "TypeError: function reached the end without returning a value",
+        )
+    }
+    if code == ingot::ARITY {
+        return format!("TypeError: wrong number of arguments")
     }
     format!("SyntaxError: unexpected token or incomplete statement")
 }
@@ -91,6 +97,7 @@ fn help() uses (out: mut Stdout) {
     println!(
         "Cobra 0.1  |  an integer scripting language for Fe and the EVM",
     )
+    println!("  cobra                        interactive shell")
     println!("  cobra -c 'sum(range(100))'")
     println!(
         "  cobra script.cobra           run source (use - for stdin)",
@@ -103,7 +110,10 @@ pub fn run() -> i32
 uses (args: Args, fs: mut Fs, input: mut Stdin, out: mut Stdout, err: mut Stderr)
 {
     let count = args.count()
-    if count < 2 || args.get(1) == "--help" {
+    if count == 1 {
+        return shell()
+    }
+    if args.get(1) == "--help" {
         help()
         return 0
     }
@@ -144,7 +154,16 @@ uses (args: Args, fs: mut Fs, input: mut Stdin, out: mut Stdout, err: mut Stderr
                 return report(src.span(), error)
             },
             Ok(program) => {
-                if let Err(e) = fs.write(dest, program.image.span()) {
+                // Exclusive creation also protects source files reached by aliases.
+                let options = OpenOptions::new().write(true).create_new(true)
+                var file = match fs.open_with(dest, options) {
+                    Ok(handle) => handle,
+                    Err(e) => {
+                        eprintln!(dest, ": ", e)
+                        return 1
+                    },
+                }
+                if let Err(e) = file.write_all(program.image.span()) {
                     eprintln!(dest, ": ", e)
                     return 1
                 }
@@ -167,4 +186,121 @@ uses (args: Args, fs: mut Fs, input: mut Stdin, out: mut Stdout, err: mut Stderr
             Err(error) => report(src.span(), error),
         }
     }
+}
+
+// Recompile the bounded history so functions and names remain in scope, but
+// execute only the appended statements. A failing turn commits no changes.
+struct Session { history: MemBuffer, entry: usize, globals: MemVec<Value> }
+
+impl Session {
+    fn new() -> Self {
+        Session { history: MemBuffer::empty(), entry: 0, globals: ingot::vm::slots() }
+    }
+
+    fn submit(mut self, _ fragment: MemSpan) -> Result<Fault, Value> {
+        let tokens = ingot::lexer::scan(fragment)?
+        let first = tokens[0]
+        if first.kind == ingot::lexer::END {
+            return Ok(Value::none())
+        }
+        // A new submission cannot extend a completed compound statement.
+        if first.kind == ingot::lexer::ELIF || first.kind == ingot::lexer::ELSE {
+            return Err(Fault { code: ingot::SYNTAX, at: first.at })
+        }
+        let old = self.history.len()
+        var source = MemBuffer::from_span(self.history.span())
+        source.extend_from(fragment)
+        let program = match compile(source.span()) {
+            Ok(p) => p,
+            Err(e) => {
+                return Err(relative(e, old))
+            },
+        }
+        var globals: MemVec<Value> = MemVec::with_capacity(ingot::MAX_SLOTS)
+        for i in 0 .. self.globals.len() {
+            globals.push(self.globals[i])
+        }
+        let result = ingot::vm::run_image(
+            program.image.span(),
+            Context::empty(),
+            DEFAULT_FUEL,
+            self.entry,
+            mut globals,
+        )
+        match result {
+            Err(e) => {
+                let at = if e.at < program.offsets.len() {
+                    program.offsets[e.at]
+                } else {
+                    source.len()
+                }
+                Err(relative(Fault { code: e.code, at }, old))
+            },
+            Ok(value) => {
+                self.entry = program.offsets.len()
+                self.history = source
+                self.globals = globals
+                Ok(value)
+            },
+        }
+    }
+}
+
+fn relative(_ e: Fault, _ old: usize) -> Fault {
+    Fault { code: e.code, at: if e.at < old { 0 } else { e.at - old } }
+}
+
+fn shell() -> i32 uses (input: mut Stdin, out: mut Stdout, err: mut Stderr) {
+    println!("Cobra 0.1   .reset clears the session   .quit exits")
+    var session = Session::new()
+    var reader = StdinReader::new()
+    var line = MemBuffer::empty()
+    var fragment = MemBuffer::empty()
+    while true {
+        if fragment.is_empty() {
+            print!(">>> ")
+        } else {
+            print!("... ")
+        }
+        line.clear()
+        if !reader.read_line(mut line) {
+            break
+        }
+        if line.span() == ".quit" {
+            break
+        }
+        if line.span() == ".reset" {
+            session = Session::new()
+            fragment.clear()
+            continue
+        }
+        let fresh = fragment.is_empty()
+        if !line.is_empty() {
+            fragment.extend_from(line.span())
+            fragment.push(10)
+            var end: usize = 0
+            while end < line.len() && line[end] != 35 {
+                end += 1
+            }
+            while end > 0 && line[end - 1] == 32 {
+                end -= 1
+            }
+            if !fresh || (end > 0 && line[end - 1] == 58) {
+                continue
+            }
+        }
+        if fragment.is_empty() {
+            continue
+        }
+        match session.submit(fragment.span()) {
+            Ok(v) => {
+                let _ = show(v)
+            },
+            Err(e) => {
+                let _ = report(fragment.span(), e)
+            },
+        }
+        fragment.clear()
+    }
+    0
 }

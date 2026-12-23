@@ -24,7 +24,9 @@ pub const BYTECODE: u8 = 9
 pub const FUEL: u8 = 10
 pub const ASSERTION: u8 = 11
 pub const TRUE_DIVISION: u8 = 12
-pub const CHAINED: u8 = 13
+pub const ARITY: u8 = 13
+pub const NO_RETURN: u8 = 14
+pub const MAX_CALLS: usize = 16
 
 /// Only the host supplies these values. No account mutation capabilities.
 pub struct Context { pub sender: i256, pub address: i256 }

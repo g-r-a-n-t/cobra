@@ -1,0 +1,81 @@
+"""Compare the native source and bytecode paths with CPython on fixed test data."""
+from pathlib import Path
+from random import Random
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+COBRA = ROOT / "out" / "cobra"
+
+
+def invoke(*args, stdin="", ok=True):
+    p = subprocess.run([COBRA, *args], cwd=ROOT, input=stdin, capture_output=True,
+                       text=True, timeout=5)
+    assert p.returncode == (0 if ok else 1), (args, p.returncode, p.stdout, p.stderr)
+    return p
+
+
+def expressions():
+    # Only expressions produced here are evaluated by Python.
+    yield from ("-2**2", "2**3**2", "True + True", "-7 % 3", "7 // -3",
+                "0xA_B + 0b11 + 0o23", "max(-7, -9, -1)", "abs(-2**120)",
+                "1 < 2 < 3 < 4", "False and 1 // 0", "0 or 1 and 8",
+                "sum(sum(x+y for x in range(y)) for y in range(8))",
+                "all(1 // (1-x) < 0 for x in range(3))",
+                "any(1 // (2-x) for x in range(1, 4))")
+    rng = Random(704)
+    for _ in range(32):
+        x = rng.randint(-10**20, 10**20)
+        y = rng.choice([-17, -3, -1, 1, 2, 11])
+        yield f"{x} // {y}"
+        yield f"{x} % {y}"
+        yield f"{x} + ({x} - {y}) * {y}"
+        yield f"{y} < {x} <= {x} and {x} != 0"
+        a, b = rng.randint(-20, 20), rng.randint(-20, 20)
+        yield f"sum(i**2 for i in range({a}, {b}, {y}) if i % 3)"
+
+
+def main():
+    with tempfile.TemporaryDirectory() as temp:
+        directory = Path(temp)
+        for index, expression in enumerate(expressions(), start=1):
+            expected = str(eval(expression)) + "\n"
+            direct = invoke("-c", expression).stdout
+            assert direct == expected, (expression, direct, expected)
+            image = directory / f"{index}.cob"
+            invoke("compile", "-", image, stdin=expression)
+            assert image.read_bytes()[:3] == b"CB\x01"
+            replay = invoke("run", image).stdout
+            assert replay == expected, (expression, replay, expected)
+        print(f"{index} expressions agree with CPython through both execution paths")
+
+        # Each opcode byte, including unused encodings, must terminate normally
+        # or produce a controlled diagnostic, never abort the native process.
+        path = directory / "opcode.cob"
+        for op in range(256):
+            path.write_bytes(b"CB\x01\x00" + bytes([op, 0, 0]))
+            p = subprocess.run([COBRA, "run", path], capture_output=True, timeout=5)
+            assert p.returncode == 1 and b"instruction" in p.stderr, (op, p)
+        print("256 single-instruction malformed or unfinished images rejected")
+
+        # A second compile must never truncate an existing file.
+        path.write_bytes(b"keep")
+        invoke("compile", "-", path, stdin="42", ok=False)
+        assert path.read_bytes() == b"keep"
+
+    p = invoke("-c", "x = 4\n3 // (x - 4)", ok=False)
+    assert "line 2, column 3" in p.stderr and "ZeroDivisionError" in p.stderr
+    assert "LimitError" in invoke("-c", "while True:\n    1", ok=False).stderr
+    assert invoke("examples/factorial.cobra").stdout == "3628800\n"
+    assert invoke("examples/squares.cobra").stdout == "165\n"
+    assert invoke("examples/rebalance.cobra").stdout == "1\n"
+    assert invoke("examples/allowance.cobra").stdout == "False\n"
+    p = invoke(stdin="a = 4\na += 2\ndef square(n):\n    return n*n\n\n"
+                     "if True:\n    a = 0\n    assert False\n\n"
+                     "square(a)\n.reset\na\n.quit\n")
+    assert "36\n" in p.stdout and "AssertionError" in p.stderr and "NameError" in p.stderr
+    print("CLI examples, diagnostics, session isolation and error rollback passed")
+
+
+if __name__ == "__main__":
+    main()
