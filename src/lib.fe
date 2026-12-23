@@ -1,5 +1,5 @@
 /// Cobra's interpreter is shared by the native CLI and the EVM.
-pub use vm::execute
+pub use vm::{execute, execute_repr}
 
 pub const MAX_SOURCE: usize = 4096
 pub const MAX_CODE: usize = 2048
@@ -26,6 +26,9 @@ pub const ASSERTION: u8 = 11
 pub const TRUE_DIVISION: u8 = 12
 pub const ARITY: u8 = 13
 pub const NO_RETURN: u8 = 14
+pub const TYPE_ERROR: u8 = 15
+pub const INDEX_ERROR: u8 = 16
+pub const KEY_ERROR: u8 = 17
 pub const MAX_CALLS: usize = 16
 
 /// Only the host supplies these values. No account mutation capabilities.
@@ -41,6 +44,10 @@ pub const NONE: u8 = 0
 pub const INTEGER: u8 = 1
 pub const BOOLEAN: u8 = 2
 
+pub const TEXT: u8 = 3
+pub const LIST: u8 = 4
+pub const DICT: u8 = 5
+
 pub struct Value { pub kind: u8, pub number: i256 }
 impl Copy for Value {}
 impl Value {
@@ -54,7 +61,7 @@ impl Value {
         Self { kind: BOOLEAN, number: if b { 1 } else { 0 } }
     }
 }
-pub use compiler::{compile, eval, Program}
+pub use compiler::{compile, eval, eval_repr, Program}
 
 #[cfg(target = "native")]
 pub fn main() -> i32

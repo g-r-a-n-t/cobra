@@ -1,0 +1,373 @@
+use ingot::{
+    Fault,
+    Value,
+    op,
+    TEXT,
+    LIST,
+    DICT,
+    INTEGER,
+    BOOLEAN,
+    LIMIT,
+    TYPE_ERROR,
+    INDEX_ERROR,
+    KEY_ERROR,
+    ZERO_STEP,
+    BYTECODE,
+}
+
+// Objects are immutable once interned. A builder cannot be loaded as a
+// value, so its elements can only reference older, complete objects.
+const MAX_ITEMS: usize = 4096
+const MAX_OBJECTS: usize = 512
+const MAX_DEPTH: usize = 8
+const MAX_WEIGHT: usize = 2048
+
+struct Object { items: MemVec<Value>, weight: usize, depth: usize }
+
+pub(ingot) struct Heap { objects: MemVec<Object>, used: usize }
+
+pub(ingot) struct Builder { pub(ingot) kind: u8, pub(ingot) items: MemVec<Value> }
+
+impl Builder {
+    pub(ingot) fn new(_ kind: u8) -> Self {
+        Self { kind, items: MemVec::new() }
+    }
+
+    pub(ingot) fn put(mut self, _ heap: Heap, _ key: Value, _ value: Value, _ at: usize) -> Result<
+        Fault,
+        (),
+    > {
+        if key.kind >= LIST {
+            return Err(Fault { code: TYPE_ERROR, at })
+        }
+        var i: usize = 0
+        while i < self.items.len() {
+            if heap.equal(self.items[i], key) {
+                self.items[i + 1] = value
+                return Ok(())
+            }
+            i += 2
+        }
+        self.items.push(key)
+        self.items.push(value)
+        Ok(())
+    }
+}
+
+fn id(_ v: Value) -> usize {
+    v.number.downcast_unchecked()
+}
+
+impl Heap {
+    pub(ingot) fn new() -> Self {
+        Self { objects: MemVec::new(), used: 0 }
+    }
+
+    pub(ingot) fn checkpoint(self) -> usize {
+        self.objects.len()
+    }
+
+    pub(ingot) fn rollback(mut self, _ mark: usize) {
+        while self.objects.len() > mark {
+            let obj = self.objects.pop().unwrap()
+            self.used -= obj.items.len()
+        }
+    }
+
+    pub(ingot) fn save(mut self, _ builder: own Builder, _ at: usize) -> Result<Fault, Value> {
+        let index = self.objects.len()
+        let limit = Fault { code: LIMIT, at }
+        if index >= MAX_OBJECTS || self.used + builder.items.len() > MAX_ITEMS {
+            return Err(limit)
+        }
+        // Bound the expanded size too. Repeated [a, a] must not cause
+        // exponential work when comparing values or displaying a result.
+        var weight: usize = 1
+        var depth: usize = 1
+        for i in 0 .. builder.items.len() {
+            let item = builder.items[i]
+            if item.kind >= TEXT {
+                let child = id(item)
+                weight += self.objects[child].weight
+                let d = self.objects[child].depth + 1
+                if d > depth { depth = d }
+            } else {
+                weight += 1
+            }
+            if weight > MAX_WEIGHT || depth > MAX_DEPTH {
+                return Err(limit)
+            }
+        }
+        self.used += builder.items.len()
+        let kind = builder.kind
+        self.objects.push(Object { items: builder.items, weight, depth })
+        Ok(Value { kind, number: index.downcast_unchecked() })
+    }
+
+    pub(ingot) fn text(mut self, _ src: MemSpan, _ at: usize) -> Result<Fault, Value> {
+        var builder = Builder::new(TEXT)
+        for i in 0 .. src.len() {
+            let b = src[i]
+            if (b < 32 && b != 9 && b != 10 && b != 13) || b > 126 {
+                return Err(Fault { code: BYTECODE, at })
+            }
+            builder.items.push(Value::int(b.downcast_unchecked()))
+        }
+        self.save(builder, at)
+    }
+
+    pub(ingot) fn size(self, _ v: Value) -> usize {
+        let n = self.objects[id(v)].items.len()
+        if v.kind == DICT { n / 2 } else { n }
+    }
+
+    pub(ingot) fn truth(self, _ v: Value) -> bool {
+        if v.kind < TEXT {
+            v.number != 0
+        } else {
+            self.size(v) != 0
+        }
+    }
+
+    pub(ingot) fn element(self, _ v: Value, _ index: usize) -> Value {
+        self.objects[id(v)].items[index]
+    }
+
+    fn find(self, _ container: Value, _ key: Value) -> Option<usize> {
+        let stride: usize = if container.kind == DICT { 2 } else { 1 }
+        for i in 0 .. self.size(container) {
+            if self.equal(self.element(container, i * stride), key) {
+                return Some(i * stride)
+            }
+        }
+        None
+    }
+
+    fn equal(self, _ a: Value, _ b: Value) -> bool {
+        if a.kind < TEXT && b.kind < TEXT {
+            return a.number == b.number
+        }
+        if a.kind != b.kind {
+            return false
+        }
+        if a.number == b.number {
+            return true
+        }
+        if self.size(a) != self.size(b) {
+            return false
+        }
+        for i in 0 .. self.size(a) {
+            if a.kind == DICT {
+                let Some(j) = self.find(b, self.element(a, 2 * i)) else {
+                    return false
+                }
+                if !self.equal(self.element(a, 2 * i + 1), self.element(b, j + 1)) {
+                    return false
+                }
+            } else if !self.equal(self.element(a, i), self.element(b, i)) {
+                return false
+            }
+        }
+        true
+    }
+
+    fn contains(self, _ v: Value, _ key: Value, _ at: usize) -> Result<Fault, bool> {
+        let bad = Fault { code: TYPE_ERROR, at }
+        if v.kind < TEXT || (v.kind == DICT && key.kind >= LIST) {
+            return Err(bad)
+        }
+        if v.kind != TEXT {
+            return Ok(self.find(v, key).is_some())
+        }
+        if key.kind != TEXT {
+            return Err(bad)
+        }
+        let len = self.size(key)
+        if len > self.size(v) {
+            return Ok(false)
+        }
+        let stops = self.size(v) - len + 1
+        for i in 0 .. stops {
+            var j: usize = 0
+            while j < len && self.element(v, i + j).number == self.element(key, j).number {
+                j += 1
+            }
+            if j == len {
+                return Ok(true)
+            }
+        }
+        Ok(false)
+    }
+
+    pub(ingot) fn binary(mut self, _ tag: u8, _ a: Value, _ b: Value, _ at: usize) -> Result<
+        Fault,
+        Value,
+    > {
+        if tag == op::EQ || tag == op::NE {
+            return Ok(Value::boolean(self.equal(a, b) == (tag == op::EQ)))
+        }
+        if tag == op::IN {
+            return Ok(Value::boolean(self.contains(b, a, at)?))
+        }
+        // Iterating a dictionary yields keys in insertion order.
+        if tag == op::ITER_ITEM && a.kind == DICT {
+            if b.kind != INTEGER || b.number < 0 || b.number >= self.size(a).downcast_unchecked() {
+                return Err(Fault { code: INDEX_ERROR, at })
+            }
+            let index: usize = b.number.downcast_unchecked()
+            return Ok(self.element(a, index * 2))
+        }
+        if tag == op::ITER_ITEM || tag == op::INDEX {
+            return self.index(a, b, at)
+        }
+        if tag == op::ADD && a.kind == b.kind && (a.kind == LIST || a.kind == TEXT) {
+            var builder = Builder::new(a.kind)
+            for i in 0 .. self.size(a) {
+                builder.items.push(self.element(a, i))
+            }
+            for i in 0 .. self.size(b) {
+                builder.items.push(self.element(b, i))
+            }
+            return self.save(builder, at)
+        }
+        Err(Fault { code: TYPE_ERROR, at })
+    }
+
+    fn index(mut self, _ v: Value, _ key: Value, _ at: usize) -> Result<Fault, Value> {
+        let bad = Fault { code: TYPE_ERROR, at }
+        if v.kind == DICT {
+            if key.kind >= LIST {
+                return Err(bad)
+            }
+            let Some(i) = self.find(v, key) else {
+                return Err(Fault { code: KEY_ERROR, at })
+            }
+            return Ok(self.element(v, i + 1))
+        }
+        if v.kind < TEXT || key.kind >= TEXT {
+            return Err(bad)
+        }
+        let n: i256 = self.size(v).downcast_unchecked()
+        let i = if key.number < 0 {
+            n + key.number
+        } else {
+            key.number
+        }
+        if i < 0 || i >= n {
+            return Err(Fault { code: INDEX_ERROR, at })
+        }
+        let item = self.element(v, i.downcast_unchecked())
+        if v.kind == LIST {
+            return Ok(item)
+        }
+        var builder = Builder::new(TEXT)
+        builder.items.push(item)
+        self.save(builder, at)
+    }
+
+    pub(ingot) fn slice(
+        mut self,
+        _ value: Value,
+        _ start: Value,
+        _ stop: Value,
+        _ step: Value,
+        _ at: usize,
+    ) -> Result<Fault, Value> {
+        if (value.kind != TEXT && value.kind != LIST)
+            || start.kind >= TEXT
+            || stop.kind >= TEXT
+            || step.kind >= TEXT {
+            return Err(Fault { code: TYPE_ERROR, at })
+        }
+        if step.number == 0 {
+            return Err(Fault { code: ZERO_STEP, at })
+        }
+        let n: i256 = self.size(value).downcast_unchecked()
+        let reverse = step.number < 0
+        var i = bound(start, n, reverse, true)
+        let end = bound(stop, n, reverse, false)
+        // An enormous stride can produce at most one item. Clamp before
+        // adding, including the most negative representable integer.
+        let stride = if step.number > n {
+            n
+        } else if step.number < -n { -n } else { step.number }
+        var builder = Builder::new(value.kind)
+        while (reverse && i > end) || (!reverse && i < end) {
+            builder.items.push(self.element(value, i.downcast_unchecked()))
+            i += stride
+        }
+        self.save(builder, at)
+    }
+
+    pub(ingot) fn render(self, _ v: Value, _ out: mut MemBuffer) {
+        if v.kind == INTEGER {
+            write!(mut out, v.number)
+        } else if v.kind == BOOLEAN {
+            if v.number == 0 {
+                write!(mut out, "False")
+            } else {
+                write!(mut out, "True")
+            }
+        } else if v.kind == TEXT {
+            var single = false
+            var double = false
+            for i in 0 .. self.size(v) {
+                let c = self.element(v, i).number
+                if c == 39 { single = true }
+                if c == 34 { double = true }
+            }
+            let quote: u8 = if single && !double { 34 } else { 39 }
+            out.push(quote)
+            for i in 0 .. self.size(v) {
+                let c: u8 = self.element(v, i).number.downcast_unchecked()
+                if c == 10 || c == 13 || c == 9 {
+                    out.push(92)
+                    out.push(if c == 10 {
+                            110
+                        } else if c == 13 { 114 } else { 116 })
+                } else {
+                    if c == 92 || c == quote {
+                        out.push(92)
+                    }
+                    out.push(c)
+                }
+            }
+            out.push(quote)
+        } else if v.kind == LIST || v.kind == DICT {
+            let dict = v.kind == DICT
+            out.push(if dict { 123 } else { 91 })
+            for i in 0 .. self.size(v) {
+                if i != 0 {
+                    write!(mut out, ", ")
+                }
+                if dict {
+                    self.render(self.element(v, i * 2), mut out)
+                    write!(mut out, ": ")
+                    self.render(self.element(v, i * 2 + 1), mut out)
+                } else {
+                    self.render(self.element(v, i), mut out)
+                }
+            }
+            out.push(if dict { 125 } else { 93 })
+        } else {
+            write!(mut out, "None")
+        }
+    }
+}
+
+// A missing reverse stop is before index zero, unlike an explicit -1.
+fn bound(_ part: Value, _ n: i256, _ reverse: bool, _ start: bool) -> i256 {
+    let low: i256 = if reverse { -1 } else { 0 }
+    let high = n + low
+    if part.kind == ingot::NONE {
+        return if start == reverse { high } else { low }
+    }
+    let i = if part.number < 0 {
+        part.number + n
+    } else {
+        part.number
+    }
+    if i < low {
+        low
+    } else if i > high { high } else { i }
+}

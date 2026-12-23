@@ -1,7 +1,7 @@
 #![cfg(target = "evm")]
 use std::abi::Bytes
-use std::evm::{Call, Ctx, Wei}
-use ingot::{Context, Fault, Value, compile, execute, eval, DEFAULT_FUEL}
+use std::evm::{Address, Call, Ctx, Wei}
+use ingot::{Context, Fault, Value, compile, execute, execute_repr, DEFAULT_FUEL}
 
 #[error]
 pub struct CobraError { pub code: u8, pub at: u256 }
@@ -13,6 +13,10 @@ pub msg Script {
     Eval { source: Bytes } -> (u8, i256),
     #[selector = sol("execute(bytes)")]
     Execute { image: Bytes } -> (u8, i256),
+    #[selector = sol("evalRepr(bytes)")]
+    EvalRepr { source: Bytes } -> Bytes,
+    #[selector = sol("executeRepr(bytes)")]
+    ExecuteRepr { image: Bytes } -> Bytes,
 }
 
 fn result(_ value: Result<Fault, Value>) -> (u8, i256) {
@@ -29,16 +33,104 @@ fn context() -> Context uses (ctx: Ctx) {
     }
 }
 
-pub contract Cobra uses (ctx: Ctx) {
-    recv Script {
+pub msg CompilerApi {
+    #[selector = sol("compile(bytes)")]
+    Compile { source: Bytes } -> Bytes,
+    #[selector = sol("assemble(bytes)")]
+    Assemble { source: Bytes } -> Bytes,
+}
+
+// Keep the bytecode and source map separate on the wire. Only source
+// evaluation needs a map, and the bytecode stays portable.
+pub contract CobraCompiler {
+    recv CompilerApi {
         Compile { source } -> Bytes {
             match compile(source.span()) {
                 Ok(program) => Bytes::from_payload(source: program.image.span()),
                 Err(e) => revert_error(CobraError { code: e.code, at: e.at as u256 }),
             }
         }
-        Eval { source } -> (u8, i256) uses (ctx) {
-            result(eval(source.span(), context(), DEFAULT_FUEL))
+        Assemble { source } -> Bytes {
+            let program = match compile(source.span()) {
+                Ok(p) => p,
+                Err(e) => revert_error(CobraError { code: e.code, at: e.at as u256 }),
+            }
+            let len = program.image.len()
+            var packet = MemBuffer::new(2 + len + 2 * program.offsets.len())
+            packet.write_be<u16>(offset: 0, value: len.downcast_unchecked())
+            packet.span().slice(offset: 2, len: len).copy_from(program.image.span())
+            for i in 0 .. program.offsets.len() {
+                packet
+                    .write_be<u16>(
+                        offset: 2 + len + i * 2,
+                        value: program.offsets[i].downcast_unchecked(),
+                    )
+            }
+            Bytes::from_payload(source: packet.span())
+        }
+    }
+}
+
+fn assembled(_ compiler: Address, _ source: own Bytes) -> Bytes
+uses (ctx: Ctx, call: Call)
+{
+    call.static(
+        addr: compiler,
+        gas: ctx.gas(),
+        message: CompilerApi::Assemble { source },
+    )
+}
+
+fn mapped(_ data: MemSpan, _ e: Fault) -> CobraError {
+    let index = 2 + (data.read_be<u16>(0) as usize) + 2 * e.at
+    let at = if index + 2 <= data.len() {
+        data.read_be<u16>(index) as u256
+    } else {
+        0
+    }
+    CobraError { code: e.code, at }
+}
+
+pub contract Cobra uses (ctx: Ctx, call: Call) {
+    mut compiler: Address,
+
+    init(target: Address) uses (mut compiler) { compiler = target }
+
+    recv Script {
+        Compile { source } -> Bytes uses (compiler, ctx, call) {
+            call.static(
+                addr: compiler,
+                gas: ctx.gas(),
+                message: CompilerApi::Compile { source },
+            )
+        }
+        Eval { source } -> (u8, i256) uses (compiler, ctx, call) {
+            let packet = assembled(compiler, source)
+            match execute(
+                packet.span().slice(offset: 2, len: packet.span().read_be<u16>(0) as usize),
+                context(),
+                DEFAULT_FUEL,
+            ) {
+                Ok(v) => (v.kind, v.number),
+                Err(e) => revert_error(mapped(packet.span(), e)),
+            }
+        }
+        EvalRepr { source } -> Bytes uses (compiler, ctx, call) {
+            let packet = assembled(compiler, source)
+            match execute_repr(
+                packet.span().slice(offset: 2, len: packet.span().read_be<u16>(0) as usize),
+                context(),
+                DEFAULT_FUEL,
+            ) {
+                Ok(text) => Bytes::from_payload(source: text.span()),
+                Err(e) => revert_error(mapped(packet.span(), e)),
+            }
+        }
+        ExecuteRepr { image } -> Bytes uses (ctx) {
+            match execute_repr(image.span(), context(), DEFAULT_FUEL) {
+                Ok(text) => Bytes::from_payload(source: text.span()),
+                Err(e) => revert_error(CobraError { code: e.code, at: e.at as u256 }),
+            }
         }
         Execute { image } -> (u8, i256) uses (ctx) {
             result(execute(image.span(), context(), DEFAULT_FUEL))
@@ -46,9 +138,14 @@ pub contract Cobra uses (ctx: Ctx) {
     }
 }
 
+fn fixture(_ salt: u256) -> Address uses (evm: mut std::evm::Evm) {
+    let compiler = evm.create2<CobraCompiler>(value: Wei::zero(), args: (), salt: salt)
+    evm.create2<Cobra>(value: Wei::zero(), args: (compiler,), salt: salt)
+}
+
 #[test]
 fn contract_roundtrip() uses (evm: mut std::evm::Evm) {
-    let addr = evm.create2<Cobra>(value: Wei::zero(), args: (), salt: 17)
+    let addr = fixture(17)
     let text = format!(
         "total = 0\nfor n in range(1, 6):\n    total += n ** 2\ntotal",
     )
@@ -85,7 +182,7 @@ fn contract_roundtrip() uses (evm: mut std::evm::Evm) {
 
 #[test]
 fn contract_host_identity() uses (evm: mut std::evm::Evm) {
-    let addr = evm.create2<Cobra>(value: Wei::zero(), args: (), salt: 23)
+    let addr = fixture(23)
     let input = format!("msg.sender")
     let (_, sender): (u8, i256) = evm
         .call(

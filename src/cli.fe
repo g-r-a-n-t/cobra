@@ -1,11 +1,21 @@
 #![cfg(target = "native")]
 use std::io::{Stdout, Stderr, Stdin, StdinReader}
+use ingot::collections::Heap
 use std::env::Args
 use std::fs::{Fs, OpenOptions}
 use std::io::Write
-use ingot::{Context, Fault, Value, compile, eval, execute, DEFAULT_FUEL}
+use ingot::{Context, Fault, Value, compile, DEFAULT_FUEL}
 
 fn message(_ code: u8) -> MemBuffer {
+    if code == ingot::TYPE_ERROR {
+        return format!("TypeError: unsupported operand types")
+    }
+    if code == ingot::INDEX_ERROR {
+        return format!("IndexError: index out of range")
+    }
+    if code == ingot::KEY_ERROR {
+        return format!("KeyError: missing dictionary key")
+    }
     if code == ingot::INDENT {
         return format!(
             "IndentationError: expected consistent spaces and an indented block",
@@ -15,9 +25,7 @@ fn message(_ code: u8) -> MemBuffer {
         return format!("NameError: unknown or uninitialized name")
     }
     if code == ingot::LIMIT {
-        return format!(
-            "LimitError: source, slots, code or nesting limit exceeded",
-        )
+        return format!("LimitError: program or memory limit exceeded")
     }
     if code == ingot::OVERFLOW {
         return format!("OverflowError: integer outside the signed 256-bit range")
@@ -29,7 +37,7 @@ fn message(_ code: u8) -> MemBuffer {
         return format!("ValueError: exponent must be nonnegative")
     }
     if code == ingot::ZERO_STEP {
-        return format!("ValueError: range step cannot be zero")
+        return format!("ValueError: range or slice step cannot be zero")
     }
     if code == ingot::BYTECODE {
         return format!("BytecodeError: malformed Cobra image or invalid stack")
@@ -80,23 +88,15 @@ fn report(_ src: MemSpan, _ error: Fault) -> i32 uses (err: mut Stderr) {
     1
 }
 
-fn show(_ v: Value) -> i32 uses (out: mut Stdout) {
-    if v.kind == ingot::BOOLEAN {
-        if v.number == 0 {
-            println!("False")
-        } else {
-            println!("True")
-        }
-    } else if v.kind == ingot::INTEGER {
-        println!(v.number)
+fn show(_ repr: MemBuffer) -> i32 uses (out: mut Stdout) {
+    if !repr.is_empty() {
+        println!(repr)
     }
     0
 }
 
 fn help() uses (out: mut Stdout) {
-    println!(
-        "Cobra 0.1  |  an integer scripting language for Fe and the EVM",
-    )
+    println!("Cobra 0.1  |  a scripting language for Fe and the EVM")
     println!("  cobra                        interactive shell")
     println!("  cobra -c 'sum(range(100))'")
     println!(
@@ -173,7 +173,7 @@ uses (args: Args, fs: mut Fs, input: mut Stdin, out: mut Stdout, err: mut Stderr
     }
     let ctx = Context::empty()
     if replay {
-        match execute(src.span(), ctx, DEFAULT_FUEL) {
+        match ingot::execute_repr(src.span(), ctx, DEFAULT_FUEL) {
             Ok(value) => show(value),
             Err(error) => {
                 eprintln!("instruction ", error.at, ": ", message(error.code))
@@ -181,7 +181,7 @@ uses (args: Args, fs: mut Fs, input: mut Stdin, out: mut Stdout, err: mut Stderr
             },
         }
     } else {
-        match eval(src.span(), ctx, DEFAULT_FUEL) {
+        match ingot::eval_repr(src.span(), ctx, DEFAULT_FUEL) {
             Ok(value) => show(value),
             Err(error) => report(src.span(), error),
         }
@@ -190,18 +190,23 @@ uses (args: Args, fs: mut Fs, input: mut Stdin, out: mut Stdout, err: mut Stderr
 
 // Recompile the bounded history so functions and names remain in scope, but
 // execute only the appended statements. A failing turn commits no changes.
-struct Session { history: MemBuffer, entry: usize, globals: MemVec<Value> }
+struct Session { heap: Heap, history: MemBuffer, entry: usize, globals: MemVec<Value> }
 
 impl Session {
     fn new() -> Self {
-        Session { history: MemBuffer::empty(), entry: 0, globals: ingot::vm::slots() }
+        Session {
+            heap: Heap::new(),
+            history: MemBuffer::empty(),
+            entry: 0,
+            globals: ingot::vm::slots(),
+        }
     }
 
-    fn submit(mut self, _ fragment: MemSpan) -> Result<Fault, Value> {
+    fn submit(mut self, _ fragment: MemSpan) -> Result<Fault, MemBuffer> {
         let tokens = ingot::lexer::scan(fragment)?
         let first = tokens[0]
         if first.kind == ingot::lexer::END {
-            return Ok(Value::none())
+            return Ok(MemBuffer::empty())
         }
         // A new submission cannot extend a completed compound statement.
         if first.kind == ingot::lexer::ELIF || first.kind == ingot::lexer::ELSE {
@@ -220,15 +225,18 @@ impl Session {
         for i in 0 .. self.globals.len() {
             globals.push(self.globals[i])
         }
+        let mark = self.heap.checkpoint()
         let result = ingot::vm::run_image(
             program.image.span(),
             Context::empty(),
             DEFAULT_FUEL,
             self.entry,
             mut globals,
+            mut self.heap,
         )
         match result {
             Err(e) => {
+                self.heap.rollback(mark)
                 let at = if e.at < program.offsets.len() {
                     program.offsets[e.at]
                 } else {
@@ -240,7 +248,11 @@ impl Session {
                 self.entry = program.offsets.len()
                 self.history = source
                 self.globals = globals
-                Ok(value)
+                var out = MemBuffer::empty()
+                if value.kind != ingot::NONE {
+                    self.heap.render(value, mut out)
+                }
+                Ok(out)
             },
         }
     }

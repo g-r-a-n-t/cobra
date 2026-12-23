@@ -222,3 +222,90 @@ fn address_literals_and_limits() {
     }
     assert!(e.code == ingot::LIMIT)
 }
+
+fn displays<T: std::io::Display, U: std::io::Display>(_ text: T, _ expected: U) {
+    let source = format!(text)
+    let output = format!(expected)
+    let ctx = Context::empty()
+    let direct = must(ingot::eval_repr(source.span(), ctx, DEFAULT_FUEL))
+    let program = must(compile(source.span()))
+    let replay = must(
+        ingot::execute_repr(program.image.span(), ctx, DEFAULT_FUEL),
+    )
+    assert!(
+        direct.span() == output.span() && replay.span() == direct.span(),
+    )
+}
+
+#[test]
+fn collection_values() {
+    displays(
+        "['one'] + ['two', [], {}, True]",
+        "['one', 'two', [], {}, True]",
+    )
+    displays("{1: 2, True: 3, 'x': [4]}", "{1: 3, 'x': [4]}")
+    displays(
+        "def f(n):\n    return [n, n+1]\n[f(1), f(2)]",
+        "[[1, 2], [2, 3]]",
+    )
+    flag("{'a': [1], 'b': 2} == {'b': 2, 'a': [True]}", true)
+    flag("[] or 'bra' in 'Cobra'", true)
+    flag("2 in {1: 2}", false)
+    expect(
+        "d = {'b': 2, 'a': 4}\nn = 0\nfor k in d:\n    n = n*10 + d[k]\nn",
+        24,
+    )
+}
+
+#[test]
+fn collection_iteration() {
+    displays("[n*n for n in range(8) if n%2][::-1]", "[49, 25, 9, 1]")
+    displays("{c: c+c for c in 'Fe'}", "{'F': 'FF', 'e': 'ee'}")
+    displays(
+        "x = [2, 3]\ny = [x+1 for x in x]\n[x,y]",
+        "[[2, 3], [3, 4]]",
+    )
+    expect("sum(len(s) for s in ['Fe', 'Cobra'])", 7)
+    flag("any(1 // i for i in [1, 0])", true)
+    flag("all([True, ''])", false)
+    fails("[k for k in [1, 2]]\nk", ingot::NAME)
+}
+
+#[test]
+fn sequence_bounds() {
+    displays("'abcdef'[-20:40:2]", "'ace'")
+    displays("'abcdef'[:-1:-1]", "''")
+    displays("'abcdef'[::-2]", "'fdb'")
+    displays("[1,2,3][::-2**200]", "[3]")
+    displays("[1,2,3][:-2**254*2:-1]", "[3, 2, 1]")
+    fails("[1][::0]", ingot::ZERO_STEP)
+    fails("[][-1]", ingot::INDEX_ERROR)
+    fails("{}['x']", ingot::KEY_ERROR)
+    fails("1 in '1'", ingot::TYPE_ERROR)
+    fails("{[]: 1}", ingot::TYPE_ERROR)
+    fails("len(1)", ingot::TYPE_ERROR)
+    fails("'open", ingot::SYNTAX)
+    fails("'bad\\x'", ingot::SYNTAX)
+    fails(
+        "a = [1, 2]\nfor i in range(9):\n    a = [a, a]",
+        ingot::LIMIT,
+    )
+    fails("[1]", ingot::TYPE_ERROR)
+}
+
+#[test]
+fn invalid_collection_bytecode() {
+    let source = format!("'abc'")
+    var program = must(compile(source.span()))
+    program.image[4] = 32
+    malformed(program.image)
+    program.image[4] = 3
+    program.image[5] = 255
+    malformed(program.image)
+    let other = format!("[1]")
+    var list = must(compile(other.span()))
+    list.image[4] = ingot::op::DICT
+    malformed(list.image)
+    list.image[4] = ingot::op::FINISH
+    malformed(list.image)
+}

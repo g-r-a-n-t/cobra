@@ -23,6 +23,30 @@ def expressions():
                 "sum(sum(x+y for x in range(y)) for y in range(8))",
                 "all(1 // (1-x) < 0 for x in range(3))",
                 "any(1 // (2-x) for x in range(1, 4))")
+    yield from (
+        "[]", "{}", "''", "'# not a comment'", "['a', -2, False, [3], {}]",
+        "'hello, ' + 'Cobra'", "['one'] + ['two']", "'bra' in 'Cobra'", "'' in ''",
+        "['ok' in 'okay', 0 in [False]]", "[1, True] == [True, 1]",
+        "{'a': 1, 'b': 2} == {'b': 2, 'a': 1}", "{1: 4, True: 5, 2: 6}",
+        "{'key': [[3,4], [5,6]]}['key'][-2][1]", "1 in {1: False}",
+        "len({'a': 1, 'a': 3})", "not [] and not {} and not ''", "[] or 'yes'",
+        "sum([1,2,3])", "all([1, 'x', []])", "any(['', 0, {}])",
+        "[i*i for i in range(8) if i%2][::-1]", "{x: x*x for x in range(5)}",
+        "[i+2 for i in [3, 1, -4]]", "{c: [c, c+c] for c in 'Cobra'}",
+        "[k for k in {'z':1, 'a': 2, 'z': 3}]", "sum(x for x in {1:2, 3:4})",
+        "[[x*y for y in range(3)] for x in range(4)]",
+        "[[x+1 for x in x] for x in [[1],[2,3]]]",
+        "[i for i in range(4) if i in [0,3]]", "all(s for s in 'test')",
+        "any(1 // x for x in [1, 0])", "sum(len(s) for s in ['Fe', 'Cobra'])",
+        "sum([x*x for x in range(6)])", "{i % 2: i for i in range(6)}",
+        "'x'[:0]", "['a', 'b',][-1]", "'Cobra'[0]",
+        "['a' == ['a'], [] == 0, {} != [], 'a' != 1]",
+        repr("tabs\tand\nlines\r\\'\""), repr("it's fine"), repr("x"*70),
+    )
+    for value in ("'Cobra'", "[1,2,3,4,5]", "[]"):
+        for bounds in (":", "::-1", ":-1:-1", "-1::-2", "2:-20:-1", "-40:40:2",
+                       "3:1", "4:1:-2", "::2**200", "::-2**200", "1:3:"):
+            yield f"{value}[{bounds}]"
     rng = Random(704)
     for _ in range(32):
         x = rng.randint(-10**20, 10**20)
@@ -39,7 +63,7 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         directory = Path(temp)
         for index, expression in enumerate(expressions(), start=1):
-            expected = str(eval(expression)) + "\n"
+            expected = repr(eval(expression)) + "\n"
             direct = invoke("-c", expression).stdout
             assert direct == expected, (expression, direct, expected)
             image = directory / f"{index}.cob"

@@ -1,3 +1,5 @@
+use ingot::collections::{Heap, Builder}
+use ingot::{TEXT, LIST, DICT, TYPE_ERROR}
 use ingot::{
     Context,
     Fault,
@@ -109,7 +111,7 @@ fn validate(_ code: MemSpan, _ constants: usize) -> Result<Fault, ()> {
         let arg = code.read_be<u16>(at * 3 + 1) as usize
         let valid = if tag == op::SMALL {
             true
-        } else if tag == op::BIG {
+        } else if tag == op::BIG || tag == op::TEXT {
             arg < constants
         } else if tag <= op::STORE {
             arg < MAX_SLOTS
@@ -122,7 +124,7 @@ fn validate(_ code: MemSpan, _ constants: usize) -> Result<Fault, ()> {
         } else if tag == op::CALL {
             arg < count && code[arg * 3] == op::ENTRY
         } else {
-            tag <= op::DISCARD && arg == 0
+            (tag == op::SLICE && arg <= 7) || (tag <= op::ITER_ITEM && arg == 0)
         }
         if !valid {
             return Err(Fault { code: BYTECODE, at })
@@ -131,12 +133,29 @@ fn validate(_ code: MemSpan, _ constants: usize) -> Result<Fault, ()> {
     Ok(())
 }
 
-struct Frame { resume: usize, base: usize, floor: usize }
+struct Frame { resume: usize, base: usize, floor: usize, builders: usize }
 
 /// Execute an untrusted v1 image. No program has access to caller memory.
 pub fn execute(_ image: MemSpan, _ ctx: Context, _ fuel: usize) -> Result<Fault, Value> {
     var vars = slots()
-    run_image(image, ctx, fuel, 0, mut vars)
+    var heap = Heap::new()
+    let v = run_image(image, ctx, fuel, 0, mut vars, mut heap)?
+    if v.kind >= TEXT {
+        return Err(Fault { code: TYPE_ERROR, at: 0 })
+    }
+    Ok(v)
+}
+
+/// Produce a portable representation while all referenced objects are alive.
+pub fn execute_repr(_ image: MemSpan, _ ctx: Context, _ fuel: usize) -> Result<Fault, MemBuffer> {
+    var vars = slots()
+    var heap = Heap::new()
+    let v = run_image(image, ctx, fuel, 0, mut vars, mut heap)?
+    var out = MemBuffer::empty()
+    if v.kind != NONE {
+        heap.render(v, mut out)
+    }
+    Ok(out)
 }
 
 pub(ingot) fn slots() -> MemVec<Value> {
@@ -155,6 +174,7 @@ pub(ingot) fn run_image(
     _ fuel: usize,
     _ entry: usize,
     _ locals: mut MemVec<Value>,
+    _ heap: mut Heap,
 ) -> Result<Fault, Value> {
     let malformed = Fault { code: BYTECODE, at: 0 }
     if image.len() < 4 || image[0] != 67 || image[1] != 66 || image[2] != 1 {
@@ -172,6 +192,7 @@ pub(ingot) fn run_image(
     }
     var stack: MemVec<Value> = MemVec::with_capacity(8)
     var frames: MemVec<Frame> = MemVec::new()
+    var builders: MemVec<Builder> = MemVec::new()
     var base: usize = 0
     var floor: usize = 0
     var result = Value::none()
@@ -203,7 +224,9 @@ pub(ingot) fn run_image(
             if stack.len() < floor + argc {
                 return Err(bad)
             }
-            frames.push(Frame { resume: pc, base, floor })
+            frames.push(
+                    Frame { resume: pc, base, floor, builders: builders.len() },
+                )
             base = locals.len()
             floor = stack.len() - argc
             for i in 0 .. argc {
@@ -223,7 +246,7 @@ pub(ingot) fn run_image(
             let Some(saved) = frames.pop() else {
                 return Err(bad)
             }
-            if stack.len() != floor + 1 {
+            if stack.len() != floor + 1 || builders.len() != saved.builders {
                 return Err(bad)
             }
             locals.truncate(base)
@@ -239,7 +262,77 @@ pub(ingot) fn run_image(
                 return Err(bad)
             }
         }
-        if tag == op::SMALL {
+        let type_error = Fault { code: TYPE_ERROR, at }
+        if tag == op::TEXT {
+            let pos = 4 + 32 * arg
+            let len = image[pos] as usize
+            if pos + 1 + len > start {
+                return Err(bad)
+            }
+            stack.push(heap.text(image.slice(offset: pos + 1, len: len), at)?)
+        } else if tag == op::LIST || tag == op::DICT {
+            if builders.len() >= MAX_STACK {
+                return Err(bad)
+            }
+            builders.push(Builder::new(if tag == op::LIST { LIST } else { DICT }))
+        } else if tag == op::FINISH || tag == op::APPEND || tag == op::PUT {
+            let lower = if frames.is_empty() {
+                0
+            } else {
+                frames[frames.len() - 1].builders
+            }
+            let len = builders.len()
+            if len <= lower {
+                return Err(bad)
+            }
+            if tag == op::FINISH {
+                stack.push(heap.save(builders.pop().unwrap(), at)?)
+            } else {
+                if stack.len() <= floor || builders[len - 1].items.len() >= 2048 {
+                    return Err(bad)
+                }
+                let value = stack.pop().unwrap()
+                if tag == op::APPEND {
+                    if builders[len - 1].kind != LIST {
+                        return Err(bad)
+                    }
+                    builders[len - 1].items.push(value)
+                } else {
+                    if builders[len - 1].kind != DICT || stack.len() <= floor {
+                        return Err(bad)
+                    }
+                    let key = stack.pop().unwrap()
+                    builders[len - 1].put(heap, key, value, at)?
+                }
+            }
+        } else if tag == op::SLICE {
+            var step = Value::int(1)
+            var stop = Value::none()
+            var first = Value::none()
+            if arg & 4 != 0 {
+                if stack.len() <= floor {
+                    return Err(bad)
+                }
+                step = stack.pop().unwrap()
+            }
+            if arg & 2 != 0 {
+                if stack.len() <= floor {
+                    return Err(bad)
+                }
+                stop = stack.pop().unwrap()
+            }
+            if arg & 1 != 0 {
+                if stack.len() <= floor {
+                    return Err(bad)
+                }
+                first = stack.pop().unwrap()
+            }
+            if stack.len() <= floor {
+                return Err(bad)
+            }
+            let collection = stack.pop().unwrap()
+            stack.push(heap.slice(collection, first, stop, step, at)?)
+        } else if tag == op::SMALL {
             stack.push(Value::int(arg.downcast_unchecked()))
         } else if tag == op::BIG {
             stack.push(Value::int(image.read_be<i256>(4 + 32 * arg)))
@@ -259,6 +352,11 @@ pub(ingot) fn run_image(
                 || locals[slot + 1].kind == NONE
                 || locals[slot + 2].kind == NONE {
                 return Err(unknown)
+            }
+            if locals[slot].kind >= TEXT
+                || locals[slot + 1].kind >= TEXT
+                || locals[slot + 2].kind >= TEXT {
+                return Err(type_error)
             }
             let current = locals[slot].number
             let end = locals[slot + 1].number
@@ -295,7 +393,12 @@ pub(ingot) fn run_image(
             if tag == op::DISCARD {
                 continue
             }
-            if tag == op::STORE {
+            if tag == op::LEN {
+                if rhs.kind < TEXT {
+                    return Err(type_error)
+                }
+                stack.push(Value::int(heap.size(rhs).downcast_unchecked()))
+            } else if tag == op::STORE {
                 locals[slot] = rhs
             } else if tag == op::OUT {
                 if !frames.is_empty() {
@@ -303,18 +406,22 @@ pub(ingot) fn run_image(
                 }
                 result = rhs
             } else if tag == op::ASSERT {
-                if n == 0 {
+                if !heap.truth(rhs) {
                     return Err(Fault { code: ASSERTION, at })
                 }
             } else if tag == op::IF_FALSE {
-                if n == 0 { pc = arg }
+                if !heap.truth(rhs) {
+                    pc = arg
+                }
             } else if tag == op::AND || tag == op::OR {
-                if (n == 0) == (tag == op::AND) {
+                if heap.truth(rhs) == (tag == op::OR) {
                     pc = arg
                     stack.push(rhs)
                 }
             } else if tag == op::NOT {
-                stack.push(Value::boolean(n == 0))
+                stack.push(Value::boolean(!heap.truth(rhs)))
+            } else if tag >= op::NEG && tag <= op::ABS && rhs.kind >= TEXT {
+                return Err(type_error)
             } else if tag == op::POS || (tag == op::ABS && n >= 0) {
                 stack.push(Value::int(n))
             } else if tag == op::NEG || tag == op::ABS {
@@ -326,14 +433,22 @@ pub(ingot) fn run_image(
                 let Some(lhs) = stack.pop() else {
                     return Err(bad)
                 }
-                stack.push(binary(tag, lhs, rhs, at)?)
+                if lhs.kind >= TEXT
+                    || rhs.kind >= TEXT
+                    || tag == op::IN
+                    || tag == op::INDEX
+                    || tag == op::ITER_ITEM {
+                    stack.push(heap.binary(tag, lhs, rhs, at)?)
+                } else {
+                    stack.push(binary(tag, lhs, rhs, at)?)
+                }
             }
         }
         if stack.len() > MAX_STACK {
             return Err(bad)
         }
     }
-    if !frames.is_empty() || !stack.is_empty() {
+    if !frames.is_empty() || !stack.is_empty() || !builders.is_empty() {
         return Err(Fault { code: BYTECODE, at: pc })
     }
     Ok(result)

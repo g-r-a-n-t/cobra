@@ -16,6 +16,10 @@ pub const COLON: u8 = 58
 pub const LESS: u8 = 60
 pub const ASSIGN: u8 = 61
 pub const GREATER: u8 = 62
+pub const LBRACKET: u8 = 91
+pub const RBRACKET: u8 = 93
+pub const LBRACE: u8 = 123
+pub const RBRACE: u8 = 125
 pub const IN: u8 = 128
 pub const OUT: u8 = 129
 pub const NUMBER: u8 = 130
@@ -43,6 +47,8 @@ pub const FALSE: u8 = 151
 pub const ASSERT: u8 = 152
 pub const DEF: u8 = 153
 pub const RETURN: u8 = 154
+
+pub const STRING: u8 = 155
 
 pub struct Token { pub kind: u8, pub at: usize, pub end: usize, pub n: i256 }
 impl Copy for Token {}
@@ -228,7 +234,28 @@ pub fn scan(_ src: MemSpan) -> Result<Fault, MemVec<Token>> {
             }
         }
         let at = i
-        if digit(b) {
+        if b == 34 || b == 39 {
+            i += 1
+            while i < src.len() && src[i] != b {
+                if src[i] < 32 || src[i] > 126 {
+                    return Err(Fault { code: SYNTAX, at: i })
+                }
+                if src[i] == 92 {
+                    i += 1
+                    if i == src.len() { break }
+                    let c = src[i]
+                    if c != 34 && c != 39 && c != 92 && c != 110 && c != 114 && c != 116 {
+                        return Err(Fault { code: SYNTAX, at: i })
+                    }
+                }
+                i += 1
+            }
+            if i == src.len() {
+                return Err(Fault { code: SYNTAX, at })
+            }
+            i += 1
+            tokens.push(Token { kind: STRING, at, end: i, n: 0 })
+        } else if digit(b) {
             let t = integer(src, at)?
             tokens.push(t)
             i = t.end

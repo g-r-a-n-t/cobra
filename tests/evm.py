@@ -13,6 +13,7 @@ from differential import ROOT, expressions, invoke
 
 
 ACCOUNT = "0x" + "12" * 20
+COMPILER = "0x" + "56" * 20
 SENDER = "0x" + "34" * 20
 
 
@@ -65,10 +66,18 @@ def main():
     size = len(bytes.fromhex(runtime))
     print(f"Cobra runtime {size:,} bytes")
     assert size <= 24576
-    override = {ACCOUNT: {"code": "0x" + runtime}}
+    compiler = (ROOT / "out/evm/CobraCompiler.runtime.bin").read_text().strip()
+    print(f"CobraCompiler runtime {len(bytes.fromhex(compiler)):,} bytes")
+    assert len(bytes.fromhex(compiler)) <= 24576
+    # Constructor sets the compiler address in storage slot 0.
+    override = {
+        ACCOUNT: {"code": "0x" + runtime, "stateDiff": {
+            "0x" + word(0).hex(): "0x" + word(int(COMPILER, 16)).hex()}},
+        COMPILER: {"code": "0x" + compiler},
+    }
     with local_evm() as rpc, tempfile.TemporaryDirectory() as tmp:
         selectors = {name: rpc("web3_sha3", "0x" + (name + "(bytes)").encode().hex())[:10]
-                     for name in ("compile", "eval", "execute")}
+                     for name in ("compile", "eval", "execute", "evalRepr", "executeRepr")}
 
         def request(name, data):
             args = word(32) + word(len(data)) + data + bytes(-len(data) % 32)
@@ -89,9 +98,14 @@ def main():
             native.unlink()
             encoded = call("compile", src)
             assert encoded == word(32) + word(len(image)) + image + bytes(-len(image) % 32), text
-            result = word(2 if isinstance(expected, bool) else 1) + expected.to_bytes(32, "big", signed=True)
-            assert call("eval", src) == result, text
-            assert call("execute", image) == result, text
+            if isinstance(expected, int):
+                result = word(2 if isinstance(expected, bool) else 1) + expected.to_bytes(32, "big", signed=True)
+                assert call("eval", src) == result, text
+                assert call("execute", image) == result, text
+            output = repr(expected).encode()
+            display = word(32) + word(len(output)) + output + bytes(-len(output) % 32)
+            assert call("evalRepr", src) == display, text
+            assert call("executeRepr", image) == display, text
             return image
 
         for index, expression in enumerate(expressions(), start=1):
@@ -113,6 +127,10 @@ def main():
                 raise AssertionError("expected CobraError")
 
         fault("eval", b"7 // 0", 6, 2)
+        fault("eval", b"[1]", 15, 0)
+        fault("evalRepr", b"[1][1]", 16, 3)
+        fault("evalRepr", b"{}['x']", 17, 2)
+        fault("evalRepr", b"'abc'[::0]", 8, 5)
         fault("compile", b"if True:\n1", 2, 9)
         fault("execute", b"CB\x01\x00\xff\x00\x00", 9, 0)
         fault("execute", b"CB\x01\x00\x06\x00\x00", 10, 0)
