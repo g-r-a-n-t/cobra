@@ -5,7 +5,77 @@
   </picture>
 </h1>
 
-Cobra is a small Python-like language written in Fe. Its compiler and bytecode interpreter run both on a native host and inside an EVM contract. The contract can evaluate source directly, compile it to portable bytecode, or execute bytecode produced on another machine.
+Cobra is a Python-like scripting language for the Ethereum Virtual Machine (EVM). Its compiler and interpreter are smart contracts written in Fe. You can evaluate a script on-chain with `eval` or compile it once and reuse its Cobra bytecode across calls.
+
+For example, [this script](examples/counter.cobra) counts nonzero scores and adds the result to the caller's running total.
+
+```python
+scores = [0, 5, 8, 0, 3]
+state.active += sum(1 for score in scores if score)
+state.active
+```
+
+Pass the script to `compile`, then use the returned bytes as `image`. Each caller starts at zero. `preview` shows what the new total would be. `commit` saves it.
+
+| Caller | Contract call | Integer result | Caller's saved `state.active` |
+| --- | --- | ---: | ---: |
+| Alice | `preview(image)` | 3 | 0 |
+| Alice | `commit(image)` | 3 | 3 |
+| Alice | `commit(image)` | 6 | 6 |
+| Bob | `commit(image)` | 3 | 3 |
+
+## Try it on a local EVM
+
+With Fe on your `PATH`, build the contracts and run the account state test in Fe's local EVM. The test checks that previews discard writes, successful commits persist, callers have separate fields and failed calls leave storage unchanged.
+
+```sh
+make evm
+fe test -O 2 --filter account_state .
+```
+
+Tested with Fe 26.7.0 at `38e20cfba`. The Makefile prefers the adjacent development build when present. Set `FE=/path/to/fe` to choose the compiler for `make`.
+
+## Contract interface
+
+`make evm` writes the creation code, runtime and JSON ABI for [CobraCompiler and Cobra](src/chain.fe) under `out/evm/`. The interpreter takes the compiler address as its sole constructor argument. It uses a static call for source input. A bytecode call runs entirely in the interpreter.
+
+| Solidity call | Result |
+| --- | --- |
+| `compile(bytes source)` | A bytecode image as `bytes`. |
+| `eval(bytes source)` | `(uint8 kind, int256 value)` for a source program. |
+| `execute(bytes image)` | The same result for a bytecode image. |
+| `evalRepr(bytes source)` | Python-style display as `bytes` for any value, empty for no result. |
+| `executeRepr(bytes image)` | The same display for a bytecode image. |
+| `preview(bytes image)` | Scalar result using the caller's saved fields. Discards writes. |
+| `commit(bytes image)` | Scalar result using the caller's saved fields. Persists changes on success. |
+
+The scalar methods report a type error for a collection result. Kind 0 means no result, 1 an integer and 2 a boolean encoded as 0 or 1. `CobraError(uint8 code, uint256 at)` reports a zero-based source byte offset for source methods or an instruction index for bytecode methods. [The library](src/lib.fe) defines the error codes.
+
+The EVM supplies the immediate caller as `msg.sender` and the interpreter address as `self.address`. Every call starts with fresh variables and collections. The `eval`, `execute` and display methods use temporary, zero-initialized fields. Only `preview` and `commit` load saved fields. The interpreter stages changes in memory and writes changed values only after successful execution and scalar result checking. An assertion, malformed image, invalid return type or other failure leaves storage unchanged.
+
+Cobra programs have no authority to move funds, external-call opcode or account delegation. The [allowance example](examples/allowance.cobra) returns a policy decision only. This interpreter has not been audited.
+
+## Account state
+
+Each field belongs to the **immediate EVM caller**. All scripts run by that caller on the same interpreter share a namespace. A forwarding contract is itself the caller. Fields are visible on-chain, and any program the caller commits can change its fields. Only run code you trust against your saved data. A caller can write signed 256-bit integers, including negative values, to fields with identifiers up to 31 ASCII bytes. Strings, lists, dictionaries and booleans cannot be stored. One bytecode image may reference up to 16 distinct field keys, including in skipped code. This also bounds the shell history until reset.
+
+## Language
+
+| Feature | Examples and behavior |
+| --- | --- |
+| Values | Signed 256-bit integers, booleans, ASCII strings, lists and dictionaries. Decimal, hex, binary and octal literals accept underscores. |
+| Collections | Immutable values. Use `len`, membership with `in` and `not in`, indexing, and structural equality. Strings and lists also support `+`, negative indices and slices like `items[::-2]`. |
+| Dictionaries | Integer, boolean or string keys. Iteration yields keys in insertion order. Updating a duplicate key keeps its original position. |
+| Comprehensions | Lists and dictionaries support one `for` clause and an optional `if` filter. Nested expressions have their own loop bindings. |
+| Arithmetic | `+ - * // % **`, unary signs, parentheses, right-associative powers. Division floors and remainders take the divisor's sign. |
+| Conditions | `if`, `elif`, `else`, `assert`, six comparisons and chains like `low <= price <= high`. |
+| Boolean expressions | `and` and `or` return the selected operand. They and chained comparisons short-circuit. `not` returns a boolean. |
+| Bindings | Assignment and `+=`, `-=`, `*=`. Blocks use consistent spaces. Comments start with `#`. |
+| Loops | `while` and `for i in range(start, stop, step)`. Start and step default to 0 and 1. The stop is exclusive. You can also iterate over strings, lists and dictionaries. |
+| Functions | Top-level `def`, positional parameters, explicit `return`, early returns, bounded recursion and fresh local variables per call. |
+| Built-ins | `abs(x)`, `min(a, b, ...)`, `max(a, b, ...)`, and `sum`, `any`, `all` over collections, ranges or generator expressions with an optional filter. |
+| State | Named integer fields such as `state.count` start at zero. Functions and top-level code share the same fields. |
+| EVM context | `msg.sender` and `self.address` are read-only integers. |
 
 ```python
 def odd_squares(limit):
@@ -16,19 +86,25 @@ odd_squares(10)
 
 This returns `165`. The generator walks the range once without allocating a list.
 
-## Try it
+The last expression statement executed at module level supplies the result. A program without one yields no value. Functions take their inputs explicitly. Each sees its own parameters and local variables, the context, built-ins and functions defined so far. A function that finishes without returning a value reports an error.
 
-Use Fe with the native Cranelift backend. The initial development build used Fe 26.7.0 at `38e20cfba`. The Makefile selects the adjacent development build when present, otherwise `fe` on PATH. Set `FE=/path/to/fe` to choose an executable.
+This is an experimental subset of Python. Integers have checked bounds. The positive literal limit is 2²⁵⁵ − 1. An expression can also produce −2²⁵⁵. Negative powers and true division are unsupported. A quoted string fits on one line and supports escaped quotes, backslashes, tabs and line breaks. Item assignment, imports, exceptions, classes and arbitrary Python execution are outside this version.
+
+## Develop locally
+
+The native CLI lets you try scripts in a shell, test them and compile bytecode for the EVM. It uses zero for both `msg.sender` and `self.address`. Use the local EVM to test behavior that depends on the caller or contract address.
+
+Build the CLI with Fe's native Cranelift backend.
 
 ```sh
-make
+make native
 ./out/cobra -c 'sum(range(100))'
 ./out/cobra examples/factorial.cobra
 ./out/cobra compile examples/squares.cobra out/squares.cob
 ./out/cobra run out/squares.cob
 ```
 
-The first two commands after the build print `4950` and `3628800`. The final command prints `165`. Compiling creates a new file and refuses to overwrite an existing one. Use `-` for a source or bytecode file on standard input.
+The first two commands after the build print `4950` and `3628800`. The final command prints `165`. You can also pass the contents of `out/squares.cob` to the contract’s `execute(bytes)` method. Compiling creates a new file and refuses to overwrite an existing one. Use `-` for a source or bytecode file on standard input.
 
 Run `./out/cobra` for an interactive session. Finish an indented block with a blank line.
 
@@ -59,69 +135,7 @@ totals = {name: sum(scores[name]) for name in scores}
 # ['Ada', 'Sol']
 ```
 
-The shell keeps definitions and variables. Each submission recompiles the bounded source history to preserve name bindings and executes only the new statements. An error discards the entire submission, including any changes made before the error. Use `.reset` for a fresh session or `.quit` to leave.
-
-## Language
-
-| Feature | Examples and behavior |
-| --- | --- |
-| Values | Signed 256-bit integers, booleans, ASCII strings, lists and dictionaries. Decimal, hex, binary and octal literals accept underscores. |
-| Collections | Immutable values. Use `len`, membership with `in` and `not in`, indexing, and structural equality. Strings and lists also support `+`, negative indices and slices like `items[::-2]`. |
-| Dictionaries | Integer, boolean or string keys. Iteration yields keys in insertion order. Updating a duplicate key keeps its original position. |
-| Comprehensions | Lists and dictionaries support one `for` clause and an optional `if` filter. Nested expressions have their own loop bindings. |
-| Arithmetic | `+ - * // % **`, unary signs, parentheses, right-associative powers. Division floors and remainders take the divisor's sign. |
-| Conditions | `if`, `elif`, `else`, `assert`, six comparisons and chains like `low <= price <= high`. |
-| Boolean expressions | `and` and `or` return the selected operand. They and chained comparisons short-circuit. `not` returns a boolean. |
-| Bindings | Assignment and `+=`, `-=`, `*=`. Blocks use consistent spaces. Comments start with `#`. |
-| Loops | `while` and `for i in range(start, stop, step)`. Start and step default to 0 and 1. The stop is exclusive. You can also iterate over strings, lists and dictionaries. |
-| Functions | Top-level `def`, positional parameters, explicit `return`, early returns, bounded recursion and fresh local variables per call. |
-| Built-ins | `abs(x)`, `min(a, b, ...)`, `max(a, b, ...)`, and `sum`, `any`, `all` over collections, ranges or generator expressions with an optional filter. |
-| State | Named integer fields such as `state.count` start at zero. Functions and top-level code share the same fields. |
-| Host context | `msg.sender` and `self.address` are read-only integers. The native CLI uses zero for both. |
-
-The last expression statement executed at module level supplies the result. A program without one yields no value. Functions take their inputs explicitly. Each sees its own parameters and local variables, the context, built-ins and functions defined so far. A function that finishes without returning a value reports an error.
-
-This is an experimental subset of Python. Integers have checked bounds. The positive literal limit is 2²⁵⁵ − 1. An expression can also produce −2²⁵⁵. Negative powers and true division are unsupported. A quoted string fits on one line and supports escaped quotes, backslashes, tabs and line breaks. Item assignment, imports, exceptions, classes and arbitrary Python execution are outside this version.
-
-## Account state
-
-Try [counter.cobra](examples/counter.cobra) or enter these lines in the shell.
-
-```pycon
->>> scores = [0, 5, 8, 0, 3]
->>> state.active += sum(1 for score in scores if score)
->>> state.active
-3
->>> state.active += 1
->>> state.active
-4
-```
-
-The shell retains fields until `.reset` or exit. Running a file, `-c`, or `run` starts fresh each time.
-
-On the EVM, compile the program once, then pass the resulting bytes to `preview` or `commit`. Starting with empty state, previewing the counter returns 3. The first successful commit also returns 3, the second returns 6. A different caller starts at 0. A preview reflects current stored values and discards its own writes.
-
-Each field belongs to the **immediate EVM caller**. All scripts run by that caller on the same interpreter share a namespace. A forwarding contract is itself the caller. Fields are visible on-chain, and any program the caller commits can change its fields. Only run code you trust against your saved data. A caller can write signed 256-bit integers, including negative values, to fields with identifiers up to 31 ASCII bytes. Strings, lists, dictionaries and booleans cannot be stored. One bytecode image may reference up to 16 distinct field keys, including in skipped code. This also bounds the shell history until reset.
-
-## Contract interface
-
-`make evm` writes the creation code, runtime and JSON ABI for [CobraCompiler and Cobra](src/chain.fe) under `out/evm/`. The interpreter takes the compiler address as its sole constructor argument. It uses a static call for source input. A bytecode call runs entirely in the interpreter.
-
-| Solidity call | Result |
-| --- | --- |
-| `compile(bytes source)` | A bytecode image as `bytes`. |
-| `eval(bytes source)` | `(uint8 kind, int256 value)` for a source program. |
-| `execute(bytes image)` | The same result for a bytecode image. |
-| `evalRepr(bytes source)` | Python-style display as `bytes` for any value, empty for no result. |
-| `executeRepr(bytes image)` | The same display for a bytecode image. |
-| `preview(bytes image)` | Scalar result using the caller's saved fields. Discards writes. |
-| `commit(bytes image)` | Scalar result using the caller's saved fields. Persists changes on success. |
-
-The scalar methods report a type error for a collection result. Kind 0 means no result, 1 an integer and 2 a boolean encoded as 0 or 1. `CobraError(uint8 code, uint256 at)` reports a zero-based source byte offset for source methods or an instruction index for bytecode methods. [The library](src/lib.fe) defines the error codes.
-
-The contract obtains both addresses from the EVM. Every call starts with fresh variables and collections. The `eval`, `execute` and display methods use temporary, zero-initialized fields. Only `preview` and `commit` load saved fields. The interpreter stages changes in memory and writes changed values only after successful execution and scalar result checking. An assertion, malformed image, invalid return type or other failure leaves storage unchanged.
-
-Cobra programs have no authority to move funds, external-call opcode or account delegation. The [allowance example](examples/allowance.cobra) returns a policy decision only. This interpreter has not been audited.
+The shell keeps definitions, variables and state fields. Each submission recompiles the bounded source history to preserve name bindings and executes only the new statements. An error discards the entire submission, including any changes made before the error. Use `.reset` for a fresh session or `.quit` to leave. Running a file, `-c` or `run` starts fresh each time.
 
 ## Implementation and limits
 
