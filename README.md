@@ -130,3 +130,7 @@ The initial limits are 4,096 source bytes, 2,048 instructions, 255 constant word
 
 - `make test` runs formatting, Fe checks and native and EVM tests at O0 and O2. The Fe EVM tests check persistence, caller isolation, preview and rollback in a local test VM. The command also runs [CPython comparisons](tests/differential.py), shell rollback checks and malformed-image cases using Python 3.
 - `make compare` requires Python 3 and Anvil with Osaka support. To select the executable, set `ANVIL=/path/to/anvil`. [The harness](tests/evm.py) starts its own loopback-only Anvil with mining disabled and uses per-call code overrides. It checks exact image bytes, return values, caller identity and custom errors, then prints local gas estimates. It sends no transactions.
+
+## License
+
+Cobra is licensed under [Apache-2.0](LICENSE).
