@@ -61,7 +61,7 @@ The shell keeps definitions and variables. Each submission recompiles the bounde
 | Feature | Examples and behavior |
 | --- | --- |
 | Values | Signed 256-bit integers, booleans, ASCII strings, lists and dictionaries. Decimal, hex, binary and octal literals accept underscores. |
-| Collections | Immutable values. Use `len`, membership with `in`, indexing, and structural equality. Strings and lists also support `+`, negative indices and slices like `items[::-2]`. |
+| Collections | Immutable values. Use `len`, membership with `in` and `not in`, indexing, and structural equality. Strings and lists also support `+`, negative indices and slices like `items[::-2]`. |
 | Dictionaries | Integer, boolean or string keys. Iteration yields keys in insertion order. Updating a duplicate key keeps its original position. |
 | Comprehensions | Lists and dictionaries support one `for` clause and an optional `if` filter. Nested expressions have their own loop bindings. |
 | Arithmetic | `+ - * // % **`, unary signs, parentheses, right-associative powers. Division floors and remainders take the divisor's sign. |

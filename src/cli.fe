@@ -262,6 +262,16 @@ fn relative(_ e: Fault, _ old: usize) -> Fault {
     Fault { code: e.code, at: if e.at < old { 0 } else { e.at - old } }
 }
 
+// Use the language lexer so a '#' inside a string cannot hide the colon.
+fn starts_suite(_ line: MemSpan) -> bool {
+    let Ok(tokens) = ingot::lexer::scan(line) else {
+        return false
+    }
+    let n = tokens.len()
+    // A top-level line ends with NEWLINE, END.
+    n >= 3 && tokens[n - 3].kind == ingot::lexer::COLON
+}
+
 fn shell() -> i32 uses (input: mut Stdin, out: mut Stdout, err: mut Stderr) {
     println!("Cobra 0.1   .reset clears the session   .quit exits")
     var session = Session::new()
@@ -290,14 +300,7 @@ fn shell() -> i32 uses (input: mut Stdin, out: mut Stdout, err: mut Stderr) {
         if !line.is_empty() {
             fragment.extend_from(line.span())
             fragment.push(10)
-            var end: usize = 0
-            while end < line.len() && line[end] != 35 {
-                end += 1
-            }
-            while end > 0 && line[end - 1] == 32 {
-                end -= 1
-            }
-            if !fresh || (end > 0 && line[end - 1] == 58) {
+            if !fresh || starts_suite(line.span()) {
                 continue
             }
         }

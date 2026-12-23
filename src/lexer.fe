@@ -49,6 +49,7 @@ pub const DEF: u8 = 153
 pub const RETURN: u8 = 154
 
 pub const STRING: u8 = 155
+pub const NOT_WITHIN: u8 = 156
 
 pub struct Token { pub kind: u8, pub at: usize, pub end: usize, pub n: i256 }
 impl Copy for Token {}
@@ -264,7 +265,12 @@ pub fn scan(_ src: MemSpan) -> Result<Fault, MemVec<Token>> {
                 i += 1
             }
             let kind = keyword(src.slice(offset: at, len: i - at))
-            tokens.push(Token { kind, at, end: i, n: 0 })
+            if kind == WITHIN && !tokens.is_empty() && tokens[tokens.len() - 1].kind == NOT {
+                let previous = tokens.pop().unwrap()
+                tokens.push(Token { kind: NOT_WITHIN, at: previous.at, end: i, n: 0 })
+            } else {
+                tokens.push(Token { kind, at, end: i, n: 0 })
+            }
         } else {
             i += 1
             let both = if i < src.len() { pair(b, src[i]) } else { 0 }

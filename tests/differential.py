@@ -24,6 +24,8 @@ def expressions():
                 "all(1 // (1-x) < 0 for x in range(3))",
                 "any(1 // (2-x) for x in range(1, 4))")
     yield from (
+        "1 not in [2,3]", "1 not in [2] in [[2]]", "1 not in [1] in 1//0",
+        "'x' not in {'y': 3}", "[i for i in range(5) if i not in [1, 3]]",
         "[]", "{}", "''", "'# not a comment'", "['a', -2, False, [3], {}]",
         "'hello, ' + 'Cobra'", "['one'] + ['two']", "'bra' in 'Cobra'", "'' in ''",
         "['ok' in 'okay', 0 in [False]]", "[1, True] == [True, 1]",
@@ -98,6 +100,9 @@ def main():
                      "if True:\n    a = 0\n    assert False\n\n"
                      "square(a)\n.reset\na\n.quit\n")
     assert "36\n" in p.stdout and "AssertionError" in p.stderr and "NameError" in p.stderr
+    p = invoke(stdin="if '#' in 'C#':  # suite\n    ['ok']\n\n.quit\n")
+    assert "['ok']\n" in p.stdout and not p.stderr, p
+    assert invoke("examples/scores.cobra").stdout == "['Ada', 'Sol']\n"
     print("CLI examples, diagnostics, session isolation and error rollback passed")
 
 

@@ -481,13 +481,12 @@ impl Compiler {
         None
     }
 
-    fn reduce(mut self, _ t: Token, _ depth: usize) -> Result<Fault, ()> {
+    fn reduce(mut self, _ t: Token, _ depth: usize, _ clause: Option<usize>) -> Result<Fault, ()> {
         let dict = t.kind == lex::LBRACE
         let collecting = dict || t.kind == lex::LBRACKET
         let sum = self.named(t, "sum")
         let all = self.named(t, "all")
         let body = self.pos
-        let clause = self.generator()
         if let Some(index) = clause {
             self.pos = index + 1
             self.expect(lex::WORD)?
@@ -555,7 +554,8 @@ impl Compiler {
 
     fn builtin(mut self, _ t: Token, _ depth: usize) -> Result<Fault, ()> {
         if self.named(t, "sum") || self.named(t, "any") || self.named(t, "all") {
-            self.reduce(t, depth)?
+            let clause = self.generator()
+            self.reduce(t, depth, clause)?
         } else if self.named(t, "len") {
             self.expr(1, depth + 1)?
             self.emit(op::LEN, 0, t.at)
@@ -584,8 +584,9 @@ impl Compiler {
         let dict = t.kind == lex::LBRACE
         let close = if dict { lex::RBRACE } else { lex::RBRACKET }
         self.emit(if dict { op::DICT } else { op::LIST }, 0, t.at)
-        if self.generator().is_some() {
-            self.reduce(t, depth)?
+        let clause = self.generator()
+        if clause.is_some() {
+            self.reduce(t, depth, clause)?
         } else {
             while self.kind() != close {
                 self.expr(1, depth + 1)?
@@ -740,6 +741,9 @@ impl Compiler {
                 self.emit(op::STORE, slot, t.at)
                 self.emit(op::LOAD, slot, t.at)
                 self.emit(tag, 0, t.at)
+                if t.kind == lex::NOT_WITHIN {
+                    self.emit(op::NOT, 0, t.at)
+                }
                 if let Some(previous) = pending {
                     self.patch(previous)
                 }
@@ -748,6 +752,9 @@ impl Compiler {
                 self.emit(op::LOAD, slot, t.at)
             } else {
                 self.emit(tag, 0, t.at)
+                if t.kind == lex::NOT_WITHIN {
+                    self.emit(op::NOT, 0, t.at)
+                }
                 if let Some(previous) = pending {
                     self.patch(previous)
                 }
@@ -765,7 +772,7 @@ fn infix(_ token: u8) -> (u8, u8) {
     if token == lex::AND {
         return (2, op::AND)
     }
-    if token == lex::WITHIN {
+    if token == lex::WITHIN || token == lex::NOT_WITHIN {
         return (4, op::IN)
     }
     if token == lex::EQ {
