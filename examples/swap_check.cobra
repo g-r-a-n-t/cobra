@@ -1,0 +1,9 @@
+token = 0x1001
+router = 0x1003
+amount = units("25.50", erc20.decimals(token))
+assert erc20.balance_of(token, msg.sender) >= amount
+assert erc20.approved(token, msg.sender, router, amount)
+
+quote = 0.5 ether
+tolerance_bps = 50
+muldiv_up(quote, 10_000 - tolerance_bps, 10_000)

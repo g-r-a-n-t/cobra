@@ -1,0 +1,7 @@
+total = units("100", 6)
+people = 3
+share = total // people
+extra = total % people
+payouts = [share + (i < extra) for i in range(people)]
+assert sum(payouts) == total
+[format_units(p, 6) for p in payouts]

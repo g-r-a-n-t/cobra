@@ -5,28 +5,45 @@
   </picture>
 </h1>
 
-Cobra is a Python-like scripting language for the Ethereum Virtual Machine (EVM). Its compiler and interpreter are smart contracts written in Fe. You can evaluate a script on-chain with `eval` or compile it once and reuse its Cobra bytecode across calls.
+Cobra is a Python-like scripting language for the Ethereum Virtual Machine (EVM). Its compiler and interpreter are smart contracts written in [Fe](https://github.com/argotorg/fe). Once those contracts are deployed, anyone can run a new script by sending source or precompiled bytecode to the interpreter.
 
-You can [check a token allowance](#check-a-token-allowance), [calculate fees](#calculate-amounts) or save state between calls. For example, [this script](examples/counter.cobra) counts nonzero scores and adds the result to the caller's running total.
+[Try it locally](#try-it-locally) · [Ethereum scripts](#ethereum-scripts) · [Gas usage](#gas-usage) · [Contract interface](#contract-interface) · [Language](#language)
+
+## Which swap route wins after gas?
+
+Two routes sell the same amount of a token for ETH. A second hop gets you an extra 0.0006 ETH but uses 80,000 more gas. [Compare the quotes](examples/compare_routes.cobra) at three gas prices.
 
 ```python
-scores = [0, 5, 8, 0, 3]
-state.active += sum(1 for score in scores if score)
-state.active
+def best_route(gas_price):
+    direct = 0.5000 ether - 110_000 * gas_price
+    two_hops = 0.5006 ether - 190_000 * gas_price
+    if two_hops > direct:
+        return 'two hops'
+    return 'direct'
+
+[best_route(p) for p in [5 gwei, 7.5 gwei, 10 gwei]]
 ```
 
-Pass the script to `compile`, then use the returned bytes as `image`. Each caller starts at zero. `preview` shows what the new total would be. `commit` saves it.
+The result is `['two hops', 'direct', 'direct']`. At 5 gwei the extra hop costs 0.0004 ETH, so you keep 0.0002 ETH more. At 7.5 gwei the routes tie and the script picks the direct route. At 10 gwei the direct route wins outright.
 
-| Caller | Contract call | Integer result | Caller's saved `state.active` |
-| --- | --- | ---: | ---: |
-| Alice | `preview(image)` | 3 | 0 |
-| Alice | `commit(image)` | 3 | 3 |
-| Alice | `commit(image)` | 6 | 6 |
-| Bob | `commit(image)` | 3 | 3 |
+The quotes and swap gas figures are sample inputs. Cobra does the arithmetic in integer wei. It can also read balances and allowances and save data for each caller. It cannot approve tokens, execute swaps or move funds.
 
-## Try it on a local EVM
+## Try it locally
 
-With Fe on your `PATH`, build the contracts and try two tests in Fe's local EVM. The first checks persistence, caller isolation and rollback. The second reads a sample token contract and records the sum of two balances.
+With Fe on your `PATH`, run the comparison locally and compile the same file for the EVM.
+
+```sh
+make native
+./out/cobra examples/compare_routes.cobra
+./out/cobra compile examples/compare_routes.cobra out/routes.cob
+./out/cobra run out/routes.cob
+```
+
+Both runs print the same list. To run it on the EVM, pass the contents of `out/routes.cob` to `executeRepr(bytes)` or the source file to `evalRepr(bytes)`. These methods return display text as bytes. For an integer or boolean, use `execute` or `eval`.
+
+With Python 3 and Anvil installed, run `make compare` to try all four examples on a local EVM and see their [gas usage](#gas-usage). No wallet or RPC endpoint is needed.
+
+Build the contracts and try two tests in Fe's local EVM. The first checks persistence, caller isolation and rollback. The second reads a sample token contract and records the sum of two balances.
 
 ```sh
 make evm
@@ -38,18 +55,92 @@ Tested with Fe 26.7.0 at `38e20cfba`. The Makefile prefers the adjacent developm
 
 ## Ethereum scripts
 
-### Check a token allowance
+### Check a swap before signing
 
-[check_allowance.cobra](examples/check_allowance.cobra) checks whether the caller has approved a spender for at least 25.50 tokens.
+Suppose a router quotes 0.5 ETH for 25.50 tokens. [Check the balance and allowance](examples/swap_check.cobra), then calculate the minimum output for a 50 basis point (0.5%) tolerance.
 
 ```python
 token = 0x1001
-spender = 0x1003
+router = 0x1003
 amount = units("25.50", erc20.decimals(token))
-erc20.approved(token, msg.sender, spender, amount)
+assert erc20.balance_of(token, msg.sender) >= amount
+assert erc20.approved(token, msg.sender, router, amount)
+
+quote = 0.5 ether
+tolerance_bps = 50
+muldiv_up(quote, 10_000 - tolerance_bps, 10_000)
 ```
 
-Replace the example addresses with the token and spender on your chain. Use `eval` for a one-off query or `compile` followed by `execute` to repeat it. Each execution reads the current allowance. The script never grants an approval.
+Replace the token and router addresses and supply your own quote. When simulating `eval` with `eth_call`, set `from` to the wallet you want to check. Each run reads the token's decimals, balance and allowance. Either failed assertion stops execution. With the sample quote, success returns **497,500,000,000,000,000 wei** (0.4975 ETH). If the calculation falls between two whole wei, `muldiv_up` rounds up to preserve the minimum.
+
+The result is a number you can pass to a router separately. The quote can go stale. For just the yes/no allowance check, see [check_allowance.cobra](examples/check_allowance.cobra).
+
+### Split a payment down to the last unit
+
+Suppose a token has six decimal places. If you [split 100 tokens three ways](examples/split.cobra), paying everyone 33.333333 would leave one unit behind.
+
+```python
+total = units("100", 6)
+people = 3
+share = total // people
+extra = total % people
+payouts = [share + (i < extra) for i in range(people)]
+assert sum(payouts) == total
+[format_units(p, 6) for p in payouts]
+```
+
+The result is `['33.333334', '33.333333', '33.333333']`. The first `extra` recipients each get one additional unit because `True` adds 1 and `False` adds 0. Try `./out/cobra examples/split.cobra` locally.
+
+### Record one check-in every 24 hours
+
+[check_in.cobra](examples/check_in.cobra) uses the block timestamp and two fields that start at zero for each caller.
+
+```python
+assert block.timestamp >= state.next
+state.next = block.timestamp + 1 day
+state.visits += 1
+state.visits
+```
+
+Compile the file once. Pass the bytecode to `preview` to see what would happen, or send a `commit` transaction to save the changes.
+
+| Caller | Elapsed time | Call | Result | Saved visits for caller |
+| --- | --- | --- | --- | ---: |
+| Alice | 0 | `preview` | 1 | 0 |
+| Alice | 0 | `commit` | 1 | 1 |
+| Alice | 1 second | `commit` | Assertion failed | 1 |
+| Bob | 1 second | `commit` | 1 | 1 |
+| Alice | 24 hours | `commit` | 2 | 2 |
+
+Use this as a personal log. Any other script the caller commits can also change these fields. See [account state](#account-state) for the sharing rules.
+
+## Gas usage
+
+For a read-only query, use [`eth_call`](https://ethereum.org/developers/docs/apis/json-rpc/#eth_call). It costs no ETH in network fees and discards any writes. To save fields on-chain, send a transaction to `commit`.
+
+The table shows **gas used by one simulated transaction per complete script**, including calldata and transaction overhead. Each column is an alternative way to run it once.
+
+| Program | Send source | Send precompiled bytecode |
+| --- | ---: | ---: |
+| `bps(0.025 ether, 30)` | 87,658 | 43,322 |
+| [Check an allowance](examples/check_allowance.cobra) | 261,528 | 74,472 |
+| [Check a swap and calculate minimum output](examples/swap_check.cobra) | 445,598 | 107,600 |
+| [Compare routes at three gas prices](examples/compare_routes.cobra) | 530,844 | 252,242 |
+| [Read and format two token balances](examples/portfolio.cobra) | 648,001 | 331,617 |
+| [Split a payment and format three amounts](examples/split.cobra) | 723,313 | 346,825 |
+| `sum(range(100))` | 1,029,967 | 974,546 |
+
+**Source** runs the compiler and interpreter in one call. **Bytecode** skips the on-chain compiler. Compile locally once and send the image with each call. The route, portfolio and split examples include the cost of formatting the result with the `Repr` methods. No trade takes place in either swap example.
+
+Precompiling the swap check saves about 76% of its gas. For `sum(range(100))` the saving is only 5% because the interpreter still has to run all 100 iterations.
+
+**The first check-in** used 110,435 gas to write two new fields. The next successful check-in 24 hours later used 76,235 gas because both fields already held nonzero values. At an [effective gas price](https://ethereum.org/developers/docs/gas/) of 1 gwei, the first check-in would cost 0.000110435 ETH.
+
+**Deploying the shared contracts** used **9,292,961 gas** in total. That covers `CobraCompiler` (5,072,895) and `Cobra` (4,220,066). All scripts and callers can reuse that pair.
+
+Reproduce the measurements with `make compare`. These runs used Fe 26.7.0 at `38e20cfba` with `-O 2` and Anvil 1.7.1 on Osaka. [The harness](tests/evm.py) uses local token fixtures with fixed replies. Actual costs vary with the token contracts, input, state and execution path.
+
+## Ethereum reference
 
 ### Account and token reads
 
@@ -81,7 +172,7 @@ format_units(amount - fee, 18)
 - `units('25.50', 6)` returns `25500000`. `format_units(25500000, 6)` returns `'25.500000'`. Both accept 0 through 76 decimal places. Parsing rejects any loss of precision.
 - `bps(amount, rate)` and `percent(amount, rate)` round down after multiplying by the rate and dividing by 10,000 or 100 respectively. `muldiv(a, b, d)` rounds down and `muldiv_up(a, b, d)` rounds up. Both keep the full 512-bit product until division. `ceildiv(a, b)` rounds the quotient up. These helpers take nonnegative integers and reject division by zero.
 
-Try [fees.cobra](examples/fees.cobra) locally with `./out/cobra examples/fees.cobra`. For a stateful example, [check_in.cobra](examples/check_in.cobra) uses `block.timestamp` and `1 day` to space a caller's successful check-ins at least 24 hours apart.
+Try [fees.cobra](examples/fees.cobra) locally with `./out/cobra examples/fees.cobra`.
 
 ## Contract interface
 
@@ -104,6 +195,8 @@ The EVM supplies the immediate caller as `msg.sender` and the interpreter addres
 Cobra can query tokens and update its own caller-scoped fields. Scripts cannot transfer funds, call arbitrary selectors, change another contract’s state or delegate account authority. The interpreter is nonpayable. This interpreter has not been audited.
 
 ## Account state
+
+[The counter example](examples/counter.cobra) adds the number of nonzero scores in a list to the caller's running total.
 
 Each field belongs to the **immediate EVM caller**. All scripts run by that caller on the same interpreter share a namespace. A forwarding contract is itself the caller. Fields are visible on-chain, and any program the caller commits can change its fields. Only run code you trust against your saved data. A caller can write signed 256-bit integers, including negative values, to fields with identifiers up to 31 ASCII bytes. Strings, lists, dictionaries and booleans cannot be stored. One bytecode image may reference up to 16 distinct field keys, including in skipped code. This also bounds the shell history until reset.
 
@@ -196,7 +289,7 @@ The initial limits are 4,096 source bytes, 2,048 instructions, 255 constant word
 ## Verification
 
 - `make test` runs formatting, Fe checks and native and EVM tests at O0 and O2. The Fe EVM tests check persistence, caller isolation, preview and rollback in a local test VM. The command also runs [CPython comparisons](tests/differential.py), shell rollback checks and malformed-image cases using Python 3.
-- `make compare` requires Python 3 and Anvil with Osaka support. To select the executable, set `ANVIL=/path/to/anvil`. [The harness](tests/evm.py) runs a local Anvil instance, mines one empty block and uses per-call overrides for account balances and token fixtures. It checks bytecode, results, block context, read-only token calls and errors, then prints gas estimates for compiling, evaluating source and running bytecode. The estimates include transaction overhead. Real tokens can use different amounts of gas. The harness sends no transactions.
+- `make compare` requires Python 3 and Anvil with Osaka, `debug_traceCall` and `eth_simulateV1` support. Set `ANVIL=/path/to/anvil` to select the executable. [The harness](tests/evm.py) compares native and EVM bytecode, checks results and error locations, and prints [gas usage](#gas-usage). It simulates deployment and calls on a private Anvil instance, including three blocks of check-ins. It broadcasts no transactions.
 
 ## Logo
 

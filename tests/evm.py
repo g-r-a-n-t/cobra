@@ -1,4 +1,4 @@
-"""Test the compiled runtime via local eth_call overrides. No chain writes."""
+"""Check programs and measure transaction gas on a private, ephemeral Anvil."""
 from contextlib import contextmanager
 import http.client
 import json
@@ -104,8 +104,13 @@ def main():
             response = rpc("eth_call", request(name, data), "latest", override)
             return bytes.fromhex(response[2:])
 
-        def gas(name, data):
-            return int(rpc("eth_estimateGas", request(name, data), "latest", override), 16)
+        def gas_used(tx, expected_runtime=None):
+            trace = rpc("debug_traceCall", tx, "latest",
+                        {"tracer": "callTracer", "stateOverrides": override})
+            assert "error" not in trace, trace.get("error")
+            if expected_runtime is not None:
+                assert trace["type"] == "CREATE" and trace["output"] == "0x" + expected_runtime
+            return int(trace["gasUsed"], 16)
 
         def check(text, expected):
             src = text.encode()
@@ -191,13 +196,20 @@ def main():
         check("2 weeks + 1 day + 0.5 hours", 1297800)
         check("muldiv_up(2**200, 2**100, 2**90 + 1)", -(-(2**300) // (2**90 + 1)))
         check("hex_address(msg.sender)", SENDER)
-        check((ROOT / "examples/fees.cobra").read_text(),
-              {"fee": "0.000075000000000000", "net": "0.024925000000000000"})
         visits = check((ROOT / "examples/check_in.cobra").read_text(), 1)
         assert call("preview", visits) == call("commit", visits) == word(1) + word(1)
         print("EVM context, account inspection, units and rounding agree")
 
         token = account(0x1001)
+        swap = (ROOT / "examples/swap_check.cobra").read_text()
+        # A shortfall of one base unit should stop the script at the corresponding assertion.
+        for balance, allowance, assertion in [(25_499_999, 25_500_000, "balance_of"),
+                                              (25_500_000, 25_499_999, "approved")]:
+            override[token] = responder(rpc, {
+                "decimals()": 6, "balanceOf(address)": balance, "allowance(address,address)": allowance,
+            })
+            fault("eval", swap.encode(), 11, swap.index("assert erc20." + assertion))
+
         override[token] = responder(rpc, {
             "decimals()": 6, "totalSupply()": 10**14, "balanceOf(address)": 25_500_000,
             "allowance(address,address)": 2**256 - 1, "ownerOf(uint256)": int(SENDER, 16),
@@ -205,8 +217,6 @@ def main():
         })
         second = account(0x1002)
         override[second] = responder(rpc, {"decimals()": 2, "balanceOf(address)": 35})
-        portfolio = (ROOT / "examples/portfolio.cobra").read_text()
-        portfolio_image = check(portfolio, {token: "25.500000", second: "0.35"})
         check("erc20.total_supply(0x1001)", 10**14)
         exact = account(0x1005)
         override[exact] = responder(rpc, {"allowance(address,address)": 25_500_000})
@@ -239,7 +249,13 @@ def main():
             fault("commit", script, 22, 1)
         print("Token selectors, approval checks and failed reads agree")
 
-        print("Osaka gas estimates, including transaction overhead")
+        print("Osaka gas used, including transaction overhead")
+        for contract, args, expected in [("CobraCompiler", "", compiler),
+                                         ("Cobra", word(int(COMPILER, 16)).hex(), runtime)]:
+            init = (ROOT / f"out/evm/{contract}.bin").read_text().strip()
+            cost = gas_used({"from": SENDER, "data": "0x" + init + args}, expected)
+            print(f"deploy {contract}: {cost:,}")
+
         print("program                 compile      eval   execute")
         for name, text, expected in [
             ("arithmetic", "6 * 7", 42),
@@ -250,14 +266,43 @@ def main():
             ("account", "msg.sender.balance", 10**18),
             ("token", "erc20.balance_of(0x1001, msg.sender)", 25_500_000),
             ("check allowance", (ROOT / "examples/check_allowance.cobra").read_text(), True),
+            ("swap check", swap, 497_500_000_000_000_000),
+            ("routes (repr)", (ROOT / "examples/compare_routes.cobra").read_text(),
+             ["two hops", "direct", "direct"]),
+            ("split (repr)", (ROOT / "examples/split.cobra").read_text(),
+             ["33.333334", "33.333333", "33.333333"]),
+            ("fees (repr)", (ROOT / "examples/fees.cobra").read_text(),
+             {"fee": "0.000075000000000000", "net": "0.024925000000000000"}),
+            ("portfolio (repr)", (ROOT / "examples/portfolio.cobra").read_text(),
+             {token: "25.500000", second: "0.35"}),
         ]:
             image = check(text, expected)
             src = text.encode()
-            print(f"{name:20} {gas('compile', src):10,} {gas('eval', src):9,} {gas('execute', image):9,}")
+            suffix = "" if isinstance(expected, int) else "Repr"
+            compile_cost = gas_used(request("compile", src))
+            source_cost = gas_used(request("eval" + suffix, src))
+            image_cost = gas_used(request("execute" + suffix, image))
+            print(f"{name:20} {compile_cost:10,} {source_cost:9,} {image_cost:9,}")
 
-        src = portfolio.encode()
-        print(f"{'portfolio (repr)':20} {gas('compile', src):10,} {gas('evalRepr', src):9,}"
-              f" {gas('executeRepr', portfolio_image):9,}")
+        # Replay the README check-ins, carrying storage forward across three blocks.
+        start = int(latest["timestamp"], 16) + 12
+        alice = request("commit", visits)
+        bob = {**alice, "from": account(0x2001)}
+        blocks = [
+            {"blockOverrides": {"time": hex(start)}, "stateOverrides": override,
+             "calls": [request("preview", visits), alice]},
+            {"blockOverrides": {"time": hex(start + 1)}, "calls": [alice, bob]},
+            {"blockOverrides": {"time": hex(start + 86400)}, "calls": [alice]},
+        ]
+        simulation = rpc("eth_simulateV1", {"blockStateCalls": blocks}, "latest")
+        calls = [call for block in simulation for call in block["calls"]]
+        assert [int(c["status"], 16) for c in calls] == [1, 1, 0, 1, 1]
+        preview, first, early, other, next_day = calls
+        assert preview["returnData"] == other["returnData"] == first["returnData"]
+        assert early["returnData"].startswith(signature + word(11).hex())  # AssertionError
+        for label, result, count in [("first", first, 1), ("next day", next_day, 2)]:
+            assert bytes.fromhex(result["returnData"][2:]) == word(1) + word(count)
+            print(f"check-in commit ({label}): {int(result['gasUsed'], 16):,}")
 
 
 if __name__ == "__main__":

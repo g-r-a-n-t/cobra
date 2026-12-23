@@ -1,0 +1,8 @@
+def best_route(gas_price):
+    direct = 0.5000 ether - 110_000 * gas_price
+    two_hops = 0.5006 ether - 190_000 * gas_price
+    if two_hops > direct:
+        return 'two hops'
+    return 'direct'
+
+[best_route(p) for p in [5 gwei, 7.5 gwei, 10 gwei]]

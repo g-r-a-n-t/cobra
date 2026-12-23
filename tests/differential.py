@@ -104,7 +104,7 @@ def main():
 
         # EVM reads can be compiled offline, but executing them must never
         # silently substitute zero for an unavailable balance or token.
-        for name in ("portfolio", "check_allowance", "check_in"):
+        for name in ("portfolio", "check_allowance", "check_in", "swap_check"):
             script = f"examples/{name}.cobra"
             image = directory / f"{name}.cob"
             invoke("compile", script, image)
@@ -131,6 +131,8 @@ def main():
     assert invoke("examples/factorial.cobra").stdout == "3628800\n"
     assert invoke("examples/squares.cobra").stdout == "165\n"
     assert invoke("examples/rebalance.cobra").stdout == "1\n"
+    assert invoke("examples/compare_routes.cobra").stdout == "['two hops', 'direct', 'direct']\n"
+    assert invoke("examples/split.cobra").stdout == "['33.333334', '33.333333', '33.333333']\n"
     assert invoke("examples/allowance.cobra").stdout == "False\n"
     p = invoke(stdin="a = 4\na += 2\ndef square(n):\n    return n*n\n\n"
                      "if True:\n    a = 0\n    assert False\n\n"
