@@ -1,0 +1,68 @@
+/// Cobra's interpreter is shared by the native CLI and the EVM.
+pub use vm::execute
+
+pub const MAX_SOURCE: usize = 4096
+pub const MAX_CODE: usize = 2048
+pub const MAX_SLOTS: usize = 64
+pub const MAX_STACK: usize = 64
+pub const DEFAULT_FUEL: usize = 10000
+
+/// Error codes are stable across hosts. `at` is a source byte offset for
+/// compile/eval, or a zero-based instruction index for execute.
+pub struct Fault { pub code: u8, pub at: usize }
+impl Copy for Fault {}
+
+pub const SYNTAX: u8 = 1
+pub const INDENT: u8 = 2
+pub const NAME: u8 = 3
+pub const LIMIT: u8 = 4
+pub const OVERFLOW: u8 = 5
+pub const ZERO_DIVISION: u8 = 6
+pub const NEGATIVE_POWER: u8 = 7
+pub const ZERO_STEP: u8 = 8
+pub const BYTECODE: u8 = 9
+pub const FUEL: u8 = 10
+pub const ASSERTION: u8 = 11
+pub const TRUE_DIVISION: u8 = 12
+pub const CHAINED: u8 = 13
+
+/// Only the host supplies these values. No account mutation capabilities.
+pub struct Context { pub sender: i256, pub address: i256 }
+impl Copy for Context {}
+impl Context {
+    pub fn empty() -> Self {
+        Self { sender: 0, address: 0 }
+    }
+}
+
+pub const NONE: u8 = 0
+pub const INTEGER: u8 = 1
+pub const BOOLEAN: u8 = 2
+
+pub struct Value { pub kind: u8, pub number: i256 }
+impl Copy for Value {}
+impl Value {
+    pub fn none() -> Self {
+        Self { kind: NONE, number: 0 }
+    }
+    pub fn int(_ n: i256) -> Self {
+        Self { kind: INTEGER, number: n }
+    }
+    pub fn boolean(_ b: bool) -> Self {
+        Self { kind: BOOLEAN, number: if b { 1 } else { 0 } }
+    }
+}
+pub use compiler::{compile, eval, Program}
+
+#[cfg(target = "native")]
+pub fn main() -> i32
+uses (
+    args: std::env::Args,
+    fs: mut std::fs::Fs,
+    input: mut std::io::Stdin,
+    out: mut std::io::Stdout,
+    err: mut std::io::Stderr,
+)
+{
+    cli::run()
+}

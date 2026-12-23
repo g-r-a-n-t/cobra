@@ -1,0 +1,457 @@
+use ingot::{
+    Fault,
+    Context,
+    Value,
+    SYNTAX,
+    INDENT,
+    NAME,
+    LIMIT,
+    CHAINED,
+    MAX_SLOTS,
+    MAX_CODE,
+    execute,
+    op,
+}
+use ingot::lexer as lex
+use ingot::lexer::Token
+
+/// Source locations stay with the compiler. Only the image is needed to replay.
+pub struct Program { pub image: MemBuffer, pub offsets: MemVec<usize> }
+
+struct Compiler {
+    source: MemBuffer,
+    tokens: MemVec<Token>,
+    pos: usize,
+    names: MemVec<Token>,
+    pool: MemBuffer,
+    code: MemBuffer,
+    offsets: MemVec<usize>,
+}
+
+pub fn compile(_ source: MemSpan) -> Result<Fault, Program> {
+    let tokens = lex::scan(source)?
+    var c = Compiler {
+        source: MemBuffer::from_span(source),
+        tokens,
+        pos: 0,
+        names: MemVec::new(),
+        pool: MemBuffer::empty(),
+        code: MemBuffer::empty(),
+        offsets: MemVec::new(),
+    }
+    c.lines(0)?
+    if c.pc() == 0 {
+        return Err(Fault { code: SYNTAX, at: 0 })
+    }
+    if c.pc() > MAX_CODE {
+        return Err(Fault { code: LIMIT, at: source.len() })
+    }
+    let n = c.pool.len() / 32
+    var image = MemBuffer::with_capacity(4 + c.pool.len() + c.code.len())
+    image.push(67)
+    image.push(66)
+    image.push(1)
+    image.push(n.downcast_unchecked())
+    image.extend_from(c.pool.span())
+    image.extend_from(c.code.span())
+    Ok(Program { image, offsets: c.offsets })
+}
+
+pub fn eval(_ source: MemSpan, _ ctx: Context, _ fuel: usize) -> Result<Fault, Value> {
+    let program = compile(source)?
+    match execute(program.image.span(), ctx, fuel) {
+        Ok(value) => Ok(value),
+        Err(e) => {
+            let at = if e.at < program.offsets.len() {
+                program.offsets[e.at]
+            } else {
+                source.len()
+            }
+            Err(Fault { code: e.code, at })
+        },
+    }
+}
+
+impl Compiler {
+    fn token(self) -> Token {
+        self.tokens[self.pos]
+    }
+    fn kind(self) -> u8 {
+        self.tokens[self.pos].kind
+    }
+    fn take(mut self, _ kind: u8) -> bool {
+        if self.kind() != kind {
+            return false
+        }
+        self.pos += 1
+        true
+    }
+    fn expect(mut self, _ kind: u8) -> Result<Fault, ()> {
+        if self.take(kind) {
+            return Ok(())
+        }
+        let code = if kind == lex::IN || self.kind() == lex::IN {
+            INDENT
+        } else {
+            SYNTAX
+        }
+        Err(Fault { code, at: self.token().at })
+    }
+    fn named<const N: usize>(self, _ t: Token, _ name: String<N>) -> bool {
+        self.source.slice(offset: t.at, len: t.end - t.at) == name
+    }
+    // An empty name reserves a private slot, inaccessible from source.
+    fn allocate(mut self, _ t: Token) -> Result<Fault, usize> {
+        let slot = self.names.len()
+        if slot >= MAX_SLOTS {
+            return Err(Fault { code: LIMIT, at: t.at })
+        }
+        self.names.push(t)
+        Ok(slot)
+    }
+    fn slot(mut self, _ t: Token, _ define: bool) -> Result<Fault, usize> {
+        let name = self.source.slice(offset: t.at, len: t.end - t.at)
+        for i in 0 .. self.names.len() {
+            let other = self.names[i]
+            if name == self.source.slice(offset: other.at, len: other.end - other.at) {
+                return Ok(i)
+            }
+        }
+        if define {
+            return self.allocate(t)
+        }
+        Err(Fault { code: NAME, at: t.at })
+    }
+    fn pc(self) -> usize {
+        self.offsets.len()
+    }
+    fn emit(mut self, _ tag: u8, _ arg: usize, _ at: usize) {
+        self.code.push(tag)
+        self.code.push((arg / 256).downcast_unchecked())
+        self.code.push((arg % 256).downcast_unchecked())
+        self.offsets.push(at)
+    }
+    fn patch(mut self, _ instruction: usize) {
+        let target = self.pc()
+        self.code.write_be<u16>(
+                offset: instruction * 3 + 1,
+                value: target.downcast_unchecked(),
+            )
+    }
+    fn literal(mut self, _ t: Token) -> Result<Fault, ()> {
+        if t.n <= 65535 {
+            self.emit(op::SMALL, t.n.downcast_unchecked(), t.at)
+        } else {
+            let offset = self.pool.len()
+            if offset / 32 == 255 {
+                return Err(Fault { code: LIMIT, at: t.at })
+            }
+            self.pool.resize(offset + 32)
+            self.pool.write_be<i256>(offset: offset, value: t.n)
+            self.emit(op::BIG, offset / 32, t.at)
+        }
+        Ok(())
+    }
+
+    fn lines(mut self, _ depth: usize) -> Result<Fault, ()> {
+        if depth > 8 {
+            return Err(Fault { code: LIMIT, at: self.token().at })
+        }
+        while self.kind() != lex::END && self.kind() != lex::OUT {
+            let t = self.token()
+            if self.take(lex::IF) {
+                self.branch(t.at, depth)?
+            } else if self.take(lex::WHILE) {
+                let start = self.pc()
+                self.expr(1, 0)?
+                let skip = self.pc()
+                self.emit(op::IF_FALSE, 0, t.at)
+                self.suite(depth)?
+                self.emit(op::JUMP, start, t.at)
+                self.patch(skip)
+            } else if self.take(lex::FOR) {
+                let name = self.token()
+                self.expect(lex::WORD)?
+                self.expect(lex::WITHIN)?
+                let call = self.token()
+                self.expect(lex::WORD)?
+                if !self.named(call, "range") {
+                    return Err(Fault { code: SYNTAX, at: call.at })
+                }
+                let base = self.range_args(call.at, 0)?
+                let dest = self.slot(name, true)?
+                let start = self.pc()
+                self.emit(op::MORE, base, t.at)
+                self.emit(op::IF_FALSE, 0, t.at)
+                self.emit(op::LOAD, base, t.at)
+                self.emit(op::STORE, dest, t.at)
+                self.suite(depth)?
+                self.next_iteration(base, start, t.at)
+            } else {
+                if t.kind == lex::IN {
+                    return Err(Fault { code: INDENT, at: t.at })
+                }
+                self.simple(t)?
+                self.expect(lex::NEWLINE)?
+            }
+        }
+        Ok(())
+    }
+
+    fn simple(mut self, _ t: Token) -> Result<Fault, ()> {
+        if self.take(lex::ASSERT) {
+            self.expr(1, 0)?
+            self.emit(op::ASSERT, 0, t.at)
+            return Ok(())
+        }
+        if t.kind == lex::WORD {
+            let assign = self.tokens[self.pos + 1]
+            let tag = assign.kind
+            if tag == 61 || tag == lex::PLUS_EQ || tag == lex::MINUS_EQ || tag == lex::TIMES_EQ {
+                self.pos += 2
+                let slot = self.slot(t, tag == 61)?
+                if tag != 61 {
+                    self.emit(op::LOAD, slot, t.at)
+                }
+                self.expr(1, 0)?
+                if tag != 61 {
+                    let op_code = if tag == lex::PLUS_EQ {
+                        op::ADD
+                    } else if tag == lex::MINUS_EQ {
+                        op::SUB
+                    } else {
+                        op::MUL
+                    }
+                    self.emit(op_code, 0, assign.at)
+                }
+                self.emit(op::STORE, slot, t.at)
+                return Ok(())
+            }
+        }
+        self.expr(1, 0)?
+        self.emit(op::OUT, 0, t.at)
+        Ok(())
+    }
+
+    fn suite(mut self, _ depth: usize) -> Result<Fault, ()> {
+        self.expect(58)?
+        self.expect(lex::NEWLINE)?
+        self.expect(lex::IN)?
+        self.lines(depth + 1)?
+        self.expect(lex::OUT)
+    }
+
+    fn branch(mut self, _ at: usize, _ depth: usize) -> Result<Fault, ()> {
+        if depth > 8 {
+            return Err(Fault { code: LIMIT, at })
+        }
+        self.expr(1, 0)?
+        let skip = self.pc()
+        self.emit(op::IF_FALSE, 0, at)
+        self.suite(depth)?
+        let next = self.token()
+        if next.kind == lex::ELIF || next.kind == lex::ELSE {
+            self.pos += 1
+            let done = self.pc()
+            self.emit(op::JUMP, 0, next.at)
+            self.patch(skip)
+            if next.kind == lex::ELIF {
+                self.branch(next.at, depth + 1)?
+            } else {
+                self.suite(depth)?
+            }
+            self.patch(done)
+        } else {
+            self.patch(skip)
+        }
+        Ok(())
+    }
+
+    // Evaluate all arguments once, before the first iteration.
+    fn range_args(mut self, _ at: usize, _ depth: usize) -> Result<Fault, usize> {
+        self.expect(40)?
+        let hidden = Token { kind: 0, at, end: at, n: 0 }
+        let base = self.allocate(hidden)?
+        let _ = self.allocate(hidden)?
+        let _ = self.allocate(hidden)?
+        self.expr(1, depth + 1)?
+        if self.take(44) {
+            self.emit(op::STORE, base, at)
+            self.expr(1, depth + 1)?
+            self.emit(op::STORE, base + 1, at)
+            if self.take(44) {
+                self.expr(1, depth + 1)?
+            } else {
+                self.emit(op::SMALL, 1, at)
+            }
+        } else {
+            self.emit(op::STORE, base + 1, at)
+            self.emit(op::SMALL, 0, at)
+            self.emit(op::STORE, base, at)
+            self.emit(op::SMALL, 1, at)
+        }
+        self.emit(op::STORE, base + 2, at)
+        self.expect(41)?
+        Ok(base)
+    }
+    fn next_iteration(mut self, _ base: usize, _ start: usize, _ at: usize) {
+        self.emit(op::ADVANCE, base, at)
+        self.emit(op::JUMP, start, at)
+        self.patch(start + 1)
+    }
+
+    fn builtin(mut self, _ t: Token, _ depth: usize) -> Result<Fault, ()> {
+        if self.named(t, "sum") {
+            let range = self.token()
+            self.expect(lex::WORD)?
+            if !self.named(range, "range") {
+                return Err(Fault { code: SYNTAX, at: range.at })
+            }
+            let base = self.range_args(range.at, depth)?
+            self.emit(op::SMALL, 0, t.at)
+            let start = self.pc()
+            self.emit(op::MORE, base, range.at)
+            self.emit(op::IF_FALSE, 0, t.at)
+            self.emit(op::LOAD, base, t.at)
+            self.emit(op::ADD, 0, t.at)
+            self.next_iteration(base, start, t.at)
+        } else if self.named(t, "abs") {
+            self.expr(1, depth + 1)?
+            self.emit(op::ABS, 0, t.at)
+        } else {
+            let is_min = self.named(t, "min")
+            if !is_min && !self.named(t, "max") {
+                return Err(Fault { code: NAME, at: t.at })
+            }
+            self.expr(1, depth + 1)?
+            self.expect(44)?
+            while true {
+                self.expr(1, depth + 1)?
+                self.emit(if is_min { op::MIN } else { op::MAX }, 0, t.at)
+                if !self.take(44) { break }
+            }
+        }
+        self.expect(41)
+    }
+
+    fn atom(mut self, _ level: u8, _ depth: usize) -> Result<Fault, ()> {
+        let t = self.token()
+        if self.take(lex::NUMBER) {
+            return self.literal(t)
+        }
+        if self.take(lex::TRUE) {
+            self.emit(op::TRUE, 0, t.at)
+        } else if self.take(lex::FALSE) {
+            self.emit(op::FALSE, 0, t.at)
+        } else if self.take(40) {
+            self.expr(1, depth + 1)?
+            self.expect(41)?
+        } else if t.kind == 45 || t.kind == 43 || (level <= 3 && t.kind == lex::NOT) {
+            self.pos += 1
+            let tag = if t.kind == 45 {
+                op::NEG
+            } else if t.kind == 43 { op::POS } else { op::NOT }
+            self.expr(if t.kind == lex::NOT { 3 } else { 7 }, depth + 1)?
+            self.emit(tag, 0, t.at)
+        } else if self.take(lex::WORD) {
+            if self.take(40) {
+                return self.builtin(t, depth)
+            }
+            if self.take(46) {
+                let field = self.token()
+                self.expect(lex::WORD)?
+                if self.named(t, "msg") && self.named(field, "sender") {
+                    self.emit(op::SENDER, 0, t.at)
+                } else if self.named(t, "self") && self.named(field, "address") {
+                    self.emit(op::ADDRESS, 0, t.at)
+                } else {
+                    return Err(Fault { code: NAME, at: t.at })
+                }
+            } else {
+                let slot = self.slot(t, false)?
+                self.emit(op::LOAD, slot, t.at)
+            }
+        } else {
+            return Err(Fault { code: SYNTAX, at: t.at })
+        }
+        Ok(())
+    }
+
+    // Precedence climbing. Exponentiation binds tighter than unary minus
+    // on its left and associates to the right.
+    fn expr(mut self, _ level: u8, _ depth: usize) -> Result<Fault, ()> {
+        if depth > 16 {
+            return Err(Fault { code: LIMIT, at: self.token().at })
+        }
+        self.atom(level, depth)?
+        var compared = false
+        while true {
+            let t = self.token()
+            let (prec, tag) = infix(t.kind)
+            if prec < level { break }
+            if prec == 4 && compared {
+                return Err(Fault { code: CHAINED, at: t.at })
+            }
+            compared = prec == 4
+            self.pos += 1
+            let skip = self.pc()
+            if prec <= 2 {
+                self.emit(tag, 0, t.at)
+            }
+            let right = if tag == op::POW { prec } else { prec + 1 }
+            self.expr(right, depth + 1)?
+            if prec <= 2 {
+                self.patch(skip)
+            } else {
+                self.emit(tag, 0, t.at)
+            }
+        }
+        Ok(())
+    }
+}
+
+fn infix(_ token: u8) -> (u8, u8) {
+    if token == lex::OR {
+        return (1, op::OR)
+    }
+    if token == lex::AND {
+        return (2, op::AND)
+    }
+    if token == lex::EQ {
+        return (4, op::EQ)
+    }
+    if token == lex::NE {
+        return (4, op::NE)
+    }
+    if token == 60 {
+        return (4, op::LT)
+    }
+    if token == lex::LE {
+        return (4, op::LE)
+    }
+    if token == 62 {
+        return (4, op::GT)
+    }
+    if token == lex::GE {
+        return (4, op::GE)
+    }
+    if token == 43 {
+        return (5, op::ADD)
+    }
+    if token == 45 {
+        return (5, op::SUB)
+    }
+    if token == 42 {
+        return (6, op::MUL)
+    }
+    if token == lex::FLOOR {
+        return (6, op::FLOOR)
+    }
+    if token == 37 {
+        return (6, op::MOD)
+    }
+    if token == lex::POWER {
+        return (8, op::POW)
+    }
+    (0, 0)
+}

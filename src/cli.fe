@@ -1,0 +1,170 @@
+#![cfg(target = "native")]
+use std::io::{Stdout, Stderr, Stdin}
+use std::env::Args
+use std::fs::Fs
+use ingot::{Context, Fault, Value, compile, eval, execute, DEFAULT_FUEL}
+
+fn message(_ code: u8) -> MemBuffer {
+    if code == ingot::INDENT {
+        return format!(
+            "IndentationError: expected consistent spaces and an indented block",
+        )
+    }
+    if code == ingot::NAME {
+        return format!("NameError: unknown or uninitialized name")
+    }
+    if code == ingot::LIMIT {
+        return format!(
+            "LimitError: source, slots, code or nesting limit exceeded",
+        )
+    }
+    if code == ingot::OVERFLOW {
+        return format!("OverflowError: integer outside the signed 256-bit range")
+    }
+    if code == ingot::ZERO_DIVISION {
+        return format!("ZeroDivisionError: integer division or modulo by zero")
+    }
+    if code == ingot::NEGATIVE_POWER {
+        return format!("ValueError: exponent must be nonnegative")
+    }
+    if code == ingot::ZERO_STEP {
+        return format!("ValueError: range step cannot be zero")
+    }
+    if code == ingot::BYTECODE {
+        return format!("BytecodeError: malformed Cobra image or invalid stack")
+    }
+    if code == ingot::FUEL {
+        return format!("LimitError: instruction budget exhausted")
+    }
+    if code == ingot::ASSERTION {
+        return format!("AssertionError: condition was false")
+    }
+    if code == ingot::TRUE_DIVISION {
+        return format!("SyntaxError: use // for integer division")
+    }
+    if code == ingot::CHAINED {
+        return format!("SyntaxError: join comparisons with 'and'")
+    }
+    format!("SyntaxError: unexpected token or incomplete statement")
+}
+
+fn report(_ src: MemSpan, _ error: Fault) -> i32 uses (err: mut Stderr) {
+    var line: usize = 1
+    var start: usize = 0
+    var at: usize = 0
+    while at < error.at && at < src.len() {
+        if src[at] == 10 {
+            line += 1
+            start = at + 1
+        }
+        at += 1
+    }
+    var end = at
+    while end < src.len() && src[end] != 10 && src[end] != 13 {
+        end += 1
+    }
+    var pad = MemBuffer::empty()
+    for _ in start .. at {
+        pad.push(32)
+    }
+    eprintln!("line ", line, ", column ", at - start + 1)
+    eprintln!("    ", src.slice(offset: start, len: end - start))
+    eprintln!("    ", pad, "^")
+    eprintln!(message(error.code))
+    1
+}
+
+fn show(_ v: Value) -> i32 uses (out: mut Stdout) {
+    if v.kind == ingot::BOOLEAN {
+        if v.number == 0 {
+            println!("False")
+        } else {
+            println!("True")
+        }
+    } else if v.kind == ingot::INTEGER {
+        println!(v.number)
+    }
+    0
+}
+
+fn help() uses (out: mut Stdout) {
+    println!(
+        "Cobra 0.1  |  an integer scripting language for Fe and the EVM",
+    )
+    println!("  cobra -c 'sum(range(100))'")
+    println!(
+        "  cobra script.cobra           run source (use - for stdin)",
+    )
+    println!("  cobra compile script.cobra script.cob")
+    println!("  cobra run script.cob")
+}
+
+pub fn run() -> i32
+uses (args: Args, fs: mut Fs, input: mut Stdin, out: mut Stdout, err: mut Stderr)
+{
+    let count = args.count()
+    if count < 2 || args.get(1) == "--help" {
+        help()
+        return 0
+    }
+    let mode = args.get(1)
+    let building = mode == "compile"
+    let replay = mode == "run"
+    let literal = mode == "-c"
+    let required: usize = if building {
+        4
+    } else if literal || replay { 3 } else { 2 }
+    if count != required {
+        help()
+        return 2
+    }
+    let path = args.get(if required == 2 { 1 } else { 2 })
+    var src = MemBuffer::empty()
+    if literal {
+        src.extend_from(path.span())
+    } else if path == "-" {
+        std::io::read_to_end(mut src)
+    } else {
+        match fs.read(path) {
+            Ok(bytes) => src = bytes,
+            Err(e) => {
+                eprintln!(path, ": ", e)
+                return 1
+            },
+        }
+    }
+    if building {
+        let dest = args.get(3)
+        if path.span() == dest.span() {
+            eprintln!("Input and output paths must differ")
+            return 2
+        }
+        match compile(src.span()) {
+            Err(error) => {
+                return report(src.span(), error)
+            },
+            Ok(program) => {
+                if let Err(e) = fs.write(dest, program.image.span()) {
+                    eprintln!(dest, ": ", e)
+                    return 1
+                }
+                return 0
+            },
+        }
+    }
+    let ctx = Context::empty()
+    if replay {
+        match execute(src.span(), ctx, DEFAULT_FUEL) {
+            Ok(value) => show(value),
+            Err(error) => {
+                eprintln!("instruction ", error.at, ": ", message(error.code))
+                1
+            },
+        }
+    } else {
+        match eval(src.span(), ctx, DEFAULT_FUEL) {
+            Ok(value) => show(value),
+            Err(error) => report(src.span(), error),
+        }
+    }
+}

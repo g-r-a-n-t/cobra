@@ -1,0 +1,248 @@
+use ingot::{
+    Context,
+    Fault,
+    Value,
+    op,
+    MAX_SLOTS,
+    MAX_CODE,
+    MAX_STACK,
+    BYTECODE,
+    FUEL,
+    ASSERTION,
+    ZERO_DIVISION,
+    NEGATIVE_POWER,
+    OVERFLOW,
+    ZERO_STEP,
+    NAME,
+    NONE,
+}
+use core::ops::{CheckedAdd, CheckedSub, CheckedMul, CheckedDiv}
+
+fn number(_ n: Option<i256>, _ at: usize) -> Result<Fault, Value> {
+    match n {
+        Some(v) => Ok(Value::int(v)),
+        None => Err(Fault { code: OVERFLOW, at }),
+    }
+}
+
+fn binary(_ tag: u8, _ left: Value, _ right: Value, _ at: usize) -> Result<Fault, Value> {
+    let a = left.number
+    let b = right.number
+    if tag == op::ADD {
+        return number(a.checked_add(b), at)
+    }
+    if tag == op::SUB {
+        return number(a.checked_sub(b), at)
+    }
+    if tag == op::MUL {
+        return number(a.checked_mul(b), at)
+    }
+    if tag == op::FLOOR || tag == op::MOD {
+        if b == 0 {
+            return Err(Fault { code: ZERO_DIVISION, at })
+        }
+        if b == -1 && tag == op::MOD {
+            return Ok(Value::int(0))
+        }
+        let Some(q) = a.checked_div(b) else {
+            return Err(Fault { code: OVERFLOW, at })
+        }
+        let r = a % b
+        // Python rounds down, and the remainder has the divisor's sign.
+        let adjust = r != 0 && (a < 0) != (b < 0)
+        if tag == op::MOD {
+            return Ok(Value::int(if adjust { r + b } else { r }))
+        }
+        return Ok(Value::int(if adjust { q - 1 } else { q }))
+    }
+    if tag == op::POW {
+        if b < 0 {
+            return Err(Fault { code: NEGATIVE_POWER, at })
+        }
+        var n = b
+        var base = a
+        var acc: i256 = 1
+        while n > 0 {
+            if n % 2 == 1 {
+                acc = number(acc.checked_mul(base), at)?.number
+            }
+            n = n / 2
+            if n > 0 {
+                base = number(base.checked_mul(base), at)?.number
+            }
+        }
+        return Ok(Value::int(acc))
+    }
+    if tag == op::MIN {
+        return Ok(if a <= b { left } else { right })
+    }
+    if tag == op::MAX {
+        return Ok(if a >= b { left } else { right })
+    }
+    if tag == op::EQ {
+        return Ok(Value::boolean(a == b))
+    }
+    if tag == op::NE {
+        return Ok(Value::boolean(a != b))
+    }
+    if tag == op::LT {
+        return Ok(Value::boolean(a < b))
+    }
+    if tag == op::LE {
+        return Ok(Value::boolean(a <= b))
+    }
+    if tag == op::GT {
+        return Ok(Value::boolean(a > b))
+    }
+    Ok(Value::boolean(a >= b))
+}
+
+// Check all operands, including unreachable instructions, before execution.
+// All jumps are instruction indices, so none can land inside an operand.
+fn validate(_ code: MemSpan, _ constants: usize) -> Result<Fault, ()> {
+    let count = code.len() / 3
+    if count == 0 || count > MAX_CODE || code.len() % 3 != 0 {
+        return Err(Fault { code: BYTECODE, at: 0 })
+    }
+    for at in 0 .. count {
+        let tag = code[at * 3]
+        let arg = code.read_be<u16>(at * 3 + 1) as usize
+        let valid = if tag == op::SMALL {
+            true
+        } else if tag == op::BIG {
+            arg < constants
+        } else if tag <= op::STORE {
+            arg < MAX_SLOTS
+        } else if tag <= op::ADVANCE {
+            arg + 2 < MAX_SLOTS
+        } else if tag <= op::OR {
+            arg <= count
+        } else {
+            tag <= op::GE && arg == 0
+        }
+        if !valid {
+            return Err(Fault { code: BYTECODE, at })
+        }
+    }
+    Ok(())
+}
+
+/// Execute an untrusted v1 image. No program has access to caller memory.
+pub fn execute(_ image: MemSpan, _ ctx: Context, _ fuel: usize) -> Result<Fault, Value> {
+    let malformed = Fault { code: BYTECODE, at: 0 }
+    if image.len() < 4 || image[0] != 67 || image[1] != 66 || image[2] != 1 {
+        return Err(malformed)
+    }
+    let constants = image[3] as usize
+    let start = 4 + 32 * constants
+    if start > image.len() {
+        return Err(malformed)
+    }
+    let code = image.tail(start)
+    validate(code, constants)?
+    var locals: MemVec<Value> = MemVec::with_capacity(MAX_SLOTS)
+    for _ in 0 .. MAX_SLOTS {
+        locals.push(Value::none())
+    }
+    var stack: MemVec<Value> = MemVec::with_capacity(8)
+    var result = Value::none()
+    var pc: usize = 0
+    var remaining = fuel
+    while pc < code.len() / 3 {
+        let at = pc
+        if remaining == 0 {
+            return Err(Fault { code: FUEL, at })
+        }
+        remaining -= 1
+        let tag = code[pc * 3]
+        let arg = code.read_be<u16>(pc * 3 + 1) as usize
+        pc += 1
+        let bad = Fault { code: BYTECODE, at }
+        let unknown = Fault { code: NAME, at }
+        if tag == op::SMALL {
+            stack.push(Value::int(arg.downcast_unchecked()))
+        } else if tag == op::BIG {
+            stack.push(Value::int(image.read_be<i256>(4 + 32 * arg)))
+        } else if tag == op::TRUE || tag == op::FALSE {
+            stack.push(Value::boolean(tag == op::TRUE))
+        } else if tag == op::ADDRESS {
+            stack.push(Value::int(ctx.address))
+        } else if tag == op::SENDER {
+            stack.push(Value::int(ctx.sender))
+        } else if tag == op::LOAD {
+            if locals[arg].kind == NONE {
+                return Err(unknown)
+            }
+            stack.push(locals[arg])
+        } else if tag == op::MORE || tag == op::ADVANCE {
+            if locals[arg].kind == NONE
+                || locals[arg + 1].kind == NONE
+                || locals[arg + 2].kind == NONE {
+                return Err(unknown)
+            }
+            let current = locals[arg].number
+            let end = locals[arg + 1].number
+            let step = locals[arg + 2].number
+            if step == 0 {
+                return Err(Fault { code: ZERO_STEP, at })
+            }
+            if tag == op::MORE {
+                stack.push(
+                        Value::boolean(if step > 0 {
+                                current < end
+                            } else {
+                                current > end
+                            }),
+                    )
+            } else {
+                // A step beyond the representable range also crosses the stop.
+                let next = match current.checked_add(step) {
+                    Some(n) => n,
+                    None => end,
+                }
+                locals[arg] = Value::int(next)
+            }
+        } else if tag == op::JUMP {
+            pc = arg
+        } else {
+            let Some(rhs) = stack.pop() else {
+                return Err(bad)
+            }
+            let n = rhs.number
+            if tag == op::STORE {
+                locals[arg] = rhs
+            } else if tag == op::OUT {
+                result = rhs
+            } else if tag == op::ASSERT {
+                if n == 0 {
+                    return Err(Fault { code: ASSERTION, at })
+                }
+            } else if tag == op::IF_FALSE {
+                if n == 0 { pc = arg }
+            } else if tag == op::AND || tag == op::OR {
+                if (n == 0) == (tag == op::AND) {
+                    pc = arg
+                    stack.push(rhs)
+                }
+            } else if tag == op::NOT {
+                stack.push(Value::boolean(n == 0))
+            } else if tag == op::POS || (tag == op::ABS && n >= 0) {
+                stack.push(Value::int(n))
+            } else if tag == op::NEG || tag == op::ABS {
+                stack.push(number((0 as i256).checked_sub(n), at)?)
+            } else {
+                let Some(lhs) = stack.pop() else {
+                    return Err(bad)
+                }
+                stack.push(binary(tag, lhs, rhs, at)?)
+            }
+        }
+        if stack.len() > MAX_STACK {
+            return Err(bad)
+        }
+    }
+    if !stack.is_empty() {
+        return Err(Fault { code: BYTECODE, at: pc })
+    }
+    Ok(result)
+}

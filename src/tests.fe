@@ -1,0 +1,34 @@
+use ingot::{Context, compile, eval, execute, INTEGER, BOOLEAN, DEFAULT_FUEL}
+
+fn must<T>(_ outcome: own Result<ingot::Fault, T>) -> T {
+    match outcome {
+        Ok(value) => value,
+        Err(_) => core::panic_code(1),
+    }
+}
+
+fn expect<T: std::io::Display>(_ text: T, _ answer: i256) {
+    let source = format!(text)
+    let ctx = Context::empty()
+    let direct = must(eval(source.span(), ctx, DEFAULT_FUEL))
+    assert!(direct.kind == INTEGER && direct.number == answer)
+    let program = must(compile(source.span()))
+    let again = must(execute(program.image.span(), ctx, DEFAULT_FUEL))
+    assert!(again.kind == direct.kind && again.number == direct.number)
+}
+
+#[test]
+fn arithmetic() {
+    expect("-2**2 + 3 * (4 + 5)", 23)
+    expect("2 ** 3 ** 2", 512)
+    expect("sum(range(100))", 4950)
+}
+
+#[test]
+fn control() {
+    expect(
+        "total = 0\nfor i in range(10):\n    if i % 2 == 0:\n        total += i\ntotal",
+        20,
+    )
+    expect("False and 1 // 0 or 42", 42)
+}

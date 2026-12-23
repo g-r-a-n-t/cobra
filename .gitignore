@@ -1,0 +1,4 @@
+/out/
+/target/
+*.cob
+__pycache__/

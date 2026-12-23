@@ -1,0 +1,36 @@
+// A v1 instruction is an opcode and a big-endian u16 operand.
+// The order of these groups is part of the bytecode format.
+pub const SMALL: u8 = 0
+pub const BIG: u8 = 1
+pub const LOAD: u8 = 2
+pub const STORE: u8 = 3
+pub const MORE: u8 = 4
+pub const ADVANCE: u8 = 5
+pub const JUMP: u8 = 6
+pub const IF_FALSE: u8 = 7
+pub const AND: u8 = 8
+pub const OR: u8 = 9
+pub const TRUE: u8 = 10
+pub const FALSE: u8 = 11
+pub const SENDER: u8 = 12
+pub const ADDRESS: u8 = 13
+pub const OUT: u8 = 14
+pub const ASSERT: u8 = 15
+pub const NEG: u8 = 16
+pub const POS: u8 = 17
+pub const NOT: u8 = 18
+pub const ABS: u8 = 19
+pub const ADD: u8 = 20
+pub const SUB: u8 = 21
+pub const MUL: u8 = 22
+pub const FLOOR: u8 = 23
+pub const MOD: u8 = 24
+pub const POW: u8 = 25
+pub const MIN: u8 = 26
+pub const MAX: u8 = 27
+pub const EQ: u8 = 28
+pub const NE: u8 = 29
+pub const LT: u8 = 30
+pub const LE: u8 = 31
+pub const GT: u8 = 32
+pub const GE: u8 = 33

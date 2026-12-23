@@ -1,0 +1,218 @@
+use ingot::{Fault, INDENT, SYNTAX, OVERFLOW, LIMIT, MAX_SOURCE, TRUE_DIVISION}
+use core::ops::{CheckedAdd, CheckedMul}
+
+// Single-character tokens use their ASCII byte.
+pub const END: u8 = 0
+pub const NEWLINE: u8 = 10
+pub const IN: u8 = 128
+pub const OUT: u8 = 129
+pub const NUMBER: u8 = 130
+pub const WORD: u8 = 131
+pub const EQ: u8 = 132
+pub const NE: u8 = 133
+pub const LE: u8 = 134
+pub const GE: u8 = 135
+pub const FLOOR: u8 = 136
+pub const POWER: u8 = 137
+pub const PLUS_EQ: u8 = 138
+pub const MINUS_EQ: u8 = 139
+pub const TIMES_EQ: u8 = 140
+pub const IF: u8 = 141
+pub const ELIF: u8 = 142
+pub const ELSE: u8 = 143
+pub const FOR: u8 = 144
+pub const WITHIN: u8 = 145
+pub const WHILE: u8 = 146
+pub const AND: u8 = 147
+pub const OR: u8 = 148
+pub const NOT: u8 = 149
+pub const TRUE: u8 = 150
+pub const FALSE: u8 = 151
+pub const ASSERT: u8 = 152
+
+pub struct Token { pub kind: u8, pub at: usize, pub end: usize, pub n: i256 }
+impl Copy for Token {}
+
+fn simple(_ kind: u8, _ at: usize) -> Token {
+    Token { kind, at, end: at, n: 0 }
+}
+
+fn keyword(_ word: MemSpan) -> u8 {
+    if word == "if" { return IF }
+    if word == "elif" {
+        return ELIF
+    }
+    if word == "else" {
+        return ELSE
+    }
+    if word == "for" {
+        return FOR
+    }
+    if word == "in" {
+        return WITHIN
+    }
+    if word == "while" {
+        return WHILE
+    }
+    if word == "and" {
+        return AND
+    }
+    if word == "or" { return OR }
+    if word == "not" {
+        return NOT
+    }
+    if word == "True" {
+        return TRUE
+    }
+    if word == "False" {
+        return FALSE
+    }
+    if word == "assert" {
+        return ASSERT
+    }
+    WORD
+}
+
+fn digit(_ b: u8) -> bool {
+    b >= 48 && b <= 57
+}
+fn letter(_ b: u8) -> bool {
+    (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || b == 95
+}
+
+fn integer(_ src: MemSpan, _ at: usize) -> Result<Fault, Token> {
+    var i = at
+    var n: i256 = 0
+    while i < src.len() {
+        let b = src[i]
+        if b == 95 {
+            if i + 1 >= src.len() || !digit(src[i + 1]) {
+                return Err(Fault { code: SYNTAX, at: i })
+            }
+        } else if digit(b) {
+            let overflow = Fault { code: OVERFLOW, at }
+            let Some(high) = n.checked_mul(10) else {
+                return Err(overflow)
+            }
+            let Some(sum) = high.checked_add((b - 48).downcast_unchecked()) else {
+                return Err(overflow)
+            }
+            n = sum
+        } else {
+            break
+        }
+        i += 1
+    }
+    if src[at] == 48 && n != 0 {
+        return Err(Fault { code: SYNTAX, at })
+    }
+    Ok(Token { kind: NUMBER, at, end: i, n })
+}
+
+fn pair(_ a: u8, _ b: u8) -> u8 {
+    if b == 61 {
+        if a == 61 { return EQ }
+        if a == 33 { return NE }
+        if a == 60 { return LE }
+        if a == 62 { return GE }
+        if a == 43 { return PLUS_EQ }
+        if a == 45 { return MINUS_EQ }
+        if a == 42 { return TIMES_EQ }
+    }
+    if a == 47 && b == 47 {
+        return FLOOR
+    }
+    if a == 42 && b == 42 {
+        return POWER
+    }
+    0
+}
+
+pub fn scan(_ src: MemSpan) -> Result<Fault, MemVec<Token>> {
+    if src.len() > MAX_SOURCE {
+        return Err(Fault { code: LIMIT, at: MAX_SOURCE })
+    }
+    var tokens = MemVec::new()
+    var indents: MemVec<usize> = MemVec::new()
+    indents.push(0)
+    var i: usize = 0
+    var beginning = true
+    var indent: usize = 0
+    while i < src.len() {
+        let b = src[i]
+        if b == 32 {
+            if beginning { indent += 1 }
+            i += 1
+            continue
+        }
+        if b == 35 {
+            while i < src.len() && src[i] != 10 && src[i] != 13 {
+                i += 1
+            }
+            continue
+        }
+        if b == 10 || b == 13 {
+            if !beginning {
+                tokens.push(simple(NEWLINE, i))
+            }
+            beginning = true
+            indent = 0
+            i += 1
+            continue
+        }
+        if b == 9 {
+            return Err(Fault { code: INDENT, at: i })
+        }
+        if beginning {
+            beginning = false
+            if indent > indents[indents.len() - 1] {
+                indents.push(indent)
+                tokens.push(simple(IN, i))
+            } else {
+                while indent < indents[indents.len() - 1] {
+                    let _ = indents.pop()
+                    tokens.push(simple(OUT, i))
+                }
+                if indent != indents[indents.len() - 1] {
+                    return Err(Fault { code: INDENT, at: i })
+                }
+            }
+        }
+        let at = i
+        if digit(b) {
+            let t = integer(src, at)?
+            tokens.push(t)
+            i = t.end
+        } else if letter(b) {
+            while i < src.len() && (letter(src[i]) || digit(src[i])) {
+                i += 1
+            }
+            let kind = keyword(src.slice(offset: at, len: i - at))
+            tokens.push(Token { kind, at, end: i, n: 0 })
+        } else {
+            i += 1
+            let both = if i < src.len() { pair(b, src[i]) } else { 0 }
+            if both != 0 {
+                tokens.push(simple(both, at))
+                i += 1
+            } else {
+                if b == 47 {
+                    return Err(Fault { code: TRUE_DIVISION, at })
+                }
+                if b < 32 || b > 126 {
+                    return Err(Fault { code: SYNTAX, at })
+                }
+                tokens.push(simple(b, at))
+            }
+        }
+    }
+    if !beginning {
+        tokens.push(simple(NEWLINE, i))
+    }
+    while indents.len() > 1 {
+        let _ = indents.pop()
+        tokens.push(simple(OUT, i))
+    }
+    tokens.push(simple(END, i))
+    Ok(tokens)
+}

@@ -1,0 +1,108 @@
+#![cfg(target = "evm")]
+use std::abi::Bytes
+use std::evm::{Call, Ctx, Wei}
+use ingot::{Context, Fault, Value, compile, execute, eval, DEFAULT_FUEL}
+
+#[error]
+pub struct CobraError { pub code: u8, pub at: u256 }
+
+pub msg Script {
+    #[selector = sol("compile(bytes)")]
+    Compile { source: Bytes } -> Bytes,
+    #[selector = sol("eval(bytes)")]
+    Eval { source: Bytes } -> (u8, i256),
+    #[selector = sol("execute(bytes)")]
+    Execute { image: Bytes } -> (u8, i256),
+}
+
+fn result(_ value: Result<Fault, Value>) -> (u8, i256) {
+    match value {
+        Ok(v) => (v.kind, v.number),
+        Err(e) => revert_error(CobraError { code: e.code, at: e.at as u256 }),
+    }
+}
+
+fn context() -> Context uses (ctx: Ctx) {
+    Context {
+        sender: ctx.caller().word().downcast_unchecked(),
+        address: ctx.address().word().downcast_unchecked(),
+    }
+}
+
+pub contract Cobra uses (ctx: Ctx) {
+    recv Script {
+        Compile { source } -> Bytes {
+            match compile(source.span()) {
+                Ok(program) => Bytes::from_payload(source: program.image.span()),
+                Err(e) => revert_error(CobraError { code: e.code, at: e.at as u256 }),
+            }
+        }
+        Eval { source } -> (u8, i256) uses (ctx) {
+            result(eval(source.span(), context(), DEFAULT_FUEL))
+        }
+        Execute { image } -> (u8, i256) uses (ctx) {
+            result(execute(image.span(), context(), DEFAULT_FUEL))
+        }
+    }
+}
+
+#[test]
+fn contract_roundtrip() uses (evm: mut std::evm::Evm) {
+    let addr = evm.create2<Cobra>(value: Wei::zero(), args: (), salt: 17)
+    let text = format!(
+        "total = 0\nfor n in range(1, 6):\n    total += n ** 2\ntotal",
+    )
+    let source = Bytes::from_payload(source: text.span())
+    let image: Bytes = evm
+        .call(
+            addr: addr,
+            gas: 20000000,
+            value: Wei::zero(),
+            message: Script::Compile { source },
+        )
+    let local = compile(text.span())
+    let Ok(program) = local else {
+        core::panic_code(1)
+    }
+    assert!(program.image.span() == image.span())
+    let (k, n): (u8, i256) = evm
+        .call(
+            addr: addr,
+            gas: 20000000,
+            value: Wei::zero(),
+            message: Script::Execute { image },
+        )
+    assert!(k == ingot::INTEGER && n == 55)
+    let (other, direct): (u8, i256) = evm
+        .call(
+            addr: addr,
+            gas: 20000000,
+            value: Wei::zero(),
+            message: Script::Eval { source: Bytes::from_payload(source: text.span()) },
+        )
+    assert!(k == other && n == direct)
+}
+
+#[test]
+fn contract_host_identity() uses (evm: mut std::evm::Evm) {
+    let addr = evm.create2<Cobra>(value: Wei::zero(), args: (), salt: 23)
+    let input = format!("msg.sender")
+    let (_, sender): (u8, i256) = evm
+        .call(
+            addr: addr,
+            gas: 8000000,
+            value: Wei::zero(),
+            message: Script::Eval { source: Bytes::from_payload(source: input.span()) },
+        )
+    let query = format!("self.address")
+    let (_, account): (u8, i256) = evm
+        .call(
+            addr: addr,
+            gas: 8000000,
+            value: Wei::zero(),
+            message: Script::Eval { source: Bytes::from_payload(source: query.span()) },
+        )
+    assert!(sender == evm.address().word().downcast_unchecked())
+    assert!(account == addr.word().downcast_unchecked())
+    assert!(sender != account)
+}
