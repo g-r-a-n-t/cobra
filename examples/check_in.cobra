@@ -1,0 +1,5 @@
+# Preview the next check-in or commit it once per rolling 24-hour window.
+assert block.timestamp >= state.next
+state.next = block.timestamp + 1 day
+state.visits += 1
+state.visits

@@ -61,6 +61,26 @@ def expressions():
         yield f"sum(i**2 for i in range({a}, {b}, {y}) if i % 3)"
 
 
+def amounts():
+    """Independent integer reference for amounts that exceed one product word."""
+    rng = Random(2026)
+    for _ in range(12):
+        a, b = rng.randrange(2**200, 2**254), rng.randrange(2**200, 2**254)
+        d = rng.randrange(2**254, 2**255)
+        args = f"{a}, {b}, {d}"
+        q, r = divmod(a * b, d)
+        yield f"muldiv({args})", q
+        yield f"muldiv_up({args})", q + (r != 0)
+        yield f"bps({a}, 9999)", a * 9999 // 10000
+        yield f"ceildiv({d}, {b})", (d + b - 1) // b
+    for places in (0, 2, 6, 8, 18, 36, 76):
+        for amount in (0, 1, 25_500_000, 2**255 - 1):
+            digits = str(amount).zfill(places + 1)
+            text = digits[:-places] + "." + digits[-places:] if places else digits
+            yield f"units('{text}', {places})", amount
+            yield f"format_units({amount}, {places})", text
+
+
 def main():
     with tempfile.TemporaryDirectory() as temp:
         directory = Path(temp)
@@ -74,6 +94,22 @@ def main():
             replay = invoke("run", image).stdout
             assert replay == expected, (expression, replay, expected)
         print(f"{index} expressions agree with CPython through both execution paths")
+
+        for index, (expression, expected) in enumerate(amounts(), start=1):
+            assert invoke("-c", expression).stdout == repr(expected) + "\n", expression
+            image = directory / f"amount-{index}.cob"
+            invoke("compile", "-", image, stdin=expression)
+            assert invoke("run", image).stdout == repr(expected) + "\n", expression
+        print(f"{index} exact amount and rounding cases agree with Python integers")
+
+        # EVM reads can be compiled offline, but executing them must never
+        # silently substitute zero for an unavailable balance or token.
+        for name in ("portfolio", "check_allowance", "check_in"):
+            script = f"examples/{name}.cobra"
+            image = directory / f"{name}.cob"
+            invoke("compile", script, image)
+            assert "ContextError" in invoke(script, ok=False).stderr
+            assert "ContextError" in invoke("run", image, ok=False).stderr
 
         # Each opcode byte, including unused encodings, must terminate normally
         # or produce a controlled diagnostic, never abort the native process.

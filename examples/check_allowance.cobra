@@ -1,0 +1,5 @@
+# Replace both example addresses. This only checks the current allowance.
+token = 0x1001
+spender = 0x1003
+amount = units("25.50", erc20.decimals(token))
+erc20.approved(token, msg.sender, spender, amount)

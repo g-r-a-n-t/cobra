@@ -1,0 +1,263 @@
+use ingot::{Fault, Value, INTEGER, TEXT, OVERFLOW, TYPE_ERROR, BAD_ADDRESS, DOMAIN, PRECISION}
+use ingot::collections::Heap
+use core::ops::{CheckedAdd, CheckedMul}
+use core::num::{checked_mul_div, checked_mul_div_ceil}
+
+// Stable BUILTIN operands. Each group has a fixed number of stack inputs.
+// Only the read operations below cross the VM's host boundary.
+pub const BLOCK_NUMBER: usize = 0
+pub const TIMESTAMP: usize = 1
+pub const BASE_FEE: usize = 2
+pub const GAS_LIMIT: usize = 3
+pub const CHAIN_ID: usize = 4
+pub const GAS_PRICE: usize = 5
+
+pub const ADDRESS: usize = 6
+pub const BALANCE: usize = 7
+pub const HAS_CODE: usize = 8
+pub const DECIMALS: usize = 9
+pub const TOTAL_SUPPLY: usize = 10
+pub const HEX_ADDRESS: usize = 11
+
+pub const BALANCE_OF: usize = 12
+pub const OWNER_OF: usize = 13
+pub const UNITS: usize = 14
+pub const FORMAT_UNITS: usize = 15
+pub const CEILDIV: usize = 16
+pub const BPS: usize = 17
+pub const PERCENT: usize = 18
+
+pub const MULDIV: usize = 19
+pub const MULDIV_UP: usize = 20
+pub const ALLOWANCE: usize = 21
+pub const MULTI_BALANCE: usize = 22
+
+pub const APPROVED: usize = 23
+
+pub const LAST_BUILTIN: usize = APPROVED
+
+pub fn arity(_ id: usize) -> usize {
+    if id < ADDRESS { return 0 }
+    if id < BALANCE_OF {
+        return 1
+    }
+    if id < MULDIV { return 2 }
+    if id < APPROVED { return 3 }
+    4
+}
+
+/// Validated inputs to a host read. Addresses fit in 160 bits. The host
+/// chooses the selector, gas limit and response size for each operation.
+pub(ingot) struct Query {
+    pub(ingot) id: usize,
+    pub(ingot) target: u256,
+    pub(ingot) first: u256,
+    pub(ingot) second: u256,
+    pub(ingot) at: usize,
+}
+
+pub(ingot) fn offline(_ query: Query) -> Result<Fault, u256> {
+    Err(Fault { code: ingot::NO_CHAIN, at: query.at })
+}
+
+fn unsigned(_ v: Value, _ at: usize) -> Result<Fault, u256> {
+    if v.kind != INTEGER {
+        return Err(Fault { code: TYPE_ERROR, at })
+    }
+    if v.number < 0 {
+        return Err(Fault { code: DOMAIN, at })
+    }
+    Ok(v.number.downcast_unchecked())
+}
+
+fn account(_ v: Value, _ at: usize) -> Result<Fault, u256> {
+    if v.kind != INTEGER {
+        return Err(Fault { code: TYPE_ERROR, at })
+    }
+    if v.number < 0 || v.number > 0xffffffffffffffffffffffffffffffffffffffff {
+        return Err(Fault { code: BAD_ADDRESS, at })
+    }
+    Ok(v.number.downcast_unchecked())
+}
+
+fn signed(_ n: u256, _ at: usize) -> Result<Fault, Value> {
+    if n >> 255 != 0 {
+        return Err(Fault { code: OVERFLOW, at })
+    }
+    Ok(Value::int(n.downcast_unchecked()))
+}
+
+// Parse the human amount digit by digit. Never round a nonzero digit away.
+fn units(_ heap: Heap, _ text: Value, _ decimals: u256, _ at: usize) -> Result<Fault, Value> {
+    if text.kind != TEXT {
+        return Err(Fault { code: TYPE_ERROR, at })
+    }
+    if decimals > 76 {
+        return Err(Fault { code: DOMAIN, at })
+    }
+    let invalid = Fault { code: PRECISION, at }
+    let overflow = Fault { code: OVERFLOW, at }
+    let len = heap.size(text)
+    if len == 0 {
+        return Err(invalid)
+    }
+    var dot = false
+    var places = decimals
+    var total: i256 = 0
+    for i in 0 .. len {
+        let c = heap.element(text, i).number
+        if c == 46 && !dot && i != 0 && i + 1 < len {
+            dot = true
+            continue
+        }
+        if c < 48 || c > 57 {
+            return Err(invalid)
+        }
+        if dot {
+            if places == 0 {
+                if c != 48 {
+                    return Err(invalid)
+                }
+                continue
+            }
+            places -= 1
+        }
+        let Some(base) = total.checked_mul(10) else {
+            return Err(overflow)
+        }
+        let Some(next) = base.checked_add(c - 48) else {
+            return Err(overflow)
+        }
+        total = next
+    }
+    while places > 0 {
+        let Some(next) = total.checked_mul(10) else {
+            return Err(overflow)
+        }
+        total = next
+        places -= 1
+    }
+    Ok(Value::int(total))
+}
+
+// Keep exactly the requested number of places, including trailing zeros.
+fn format_units(_ amount: u256, _ decimals: u256, _ at: usize) -> Result<Fault, MemBuffer> {
+    if decimals > 76 {
+        return Err(Fault { code: DOMAIN, at })
+    }
+    let digits = format!(amount)
+    let places: usize = decimals.downcast_unchecked()
+    if places == 0 {
+        return Ok(digits)
+    }
+    var out = MemBuffer::empty()
+    let len = digits.len()
+    if len <= places {
+        out.push(48)
+        out.push(46)
+        for _ in len .. places {
+            out.push(48)
+        }
+        out.extend_from(digits.span())
+    } else {
+        out.extend_from(digits.slice(offset: 0, len: len - places))
+        out.push(46)
+        out.extend_from(digits.span().tail(len - places))
+    }
+    Ok(out)
+}
+
+fn ratio(_ id: usize, _ a: u256, _ b: u256, _ d: u256, _ at: usize) -> Result<Fault, Value> {
+    if d == 0 {
+        return Err(Fault { code: ingot::ZERO_DIVISION, at })
+    }
+    let result = if id == MULDIV_UP || id == CEILDIV {
+        checked_mul_div_ceil(a, b, d)
+    } else {
+        checked_mul_div(a, b, d)
+    }
+    let Some(n) = result else {
+        return Err(Fault { code: OVERFLOW, at })
+    }
+    signed(n, at)
+}
+
+pub(ingot) fn apply<F: Fn(Query) -> Result<Fault, u256>>(
+    _ id: usize,
+    _ stack: mut MemVec<Value>,
+    _ floor: usize,
+    _ heap: mut Heap,
+    _ at: usize,
+    _ read: F,
+) -> Result<Fault, Value>
+uses F::E
+{
+    let count = arity(id)
+    if stack.len() < floor + count {
+        return Err(Fault { code: ingot::BYTECODE, at })
+    }
+    let pos = stack.len() - count
+    let a = if count > 0 { stack[pos] } else { Value::none() }
+    let b = if count > 1 {
+        stack[pos + 1]
+    } else {
+        Value::none()
+    }
+    let c = if count > 2 {
+        stack[pos + 2]
+    } else {
+        Value::none()
+    }
+    let amount = if count > 3 {
+        unsigned(stack[pos + 3], at)?
+    } else {
+        0
+    }
+    stack.truncate(pos)
+
+    if id == ADDRESS {
+        return signed(account(a, at)?, at)
+    }
+    if id == HEX_ADDRESS {
+        let digits = core::text::hex(account(a, at)?, 20)
+        let text = format!("0x", digits.span())
+        return heap.text(text.span(), at)
+    }
+    if id == FORMAT_UNITS {
+        let text = format_units(unsigned(a, at)?, unsigned(b, at)?, at)?
+        return heap.text(text.span(), at)
+    }
+    if id == UNITS {
+        return units(heap, a, unsigned(b, at)?, at)
+    }
+    if id >= CEILDIV && id <= MULDIV_UP {
+        let x = unsigned(a, at)?
+        let y = unsigned(b, at)?
+        if id == CEILDIV {
+            return ratio(id, x, 1, y, at)
+        }
+        let d = if id == BPS {
+            10000
+        } else if id == PERCENT { 100 } else { unsigned(c, at)? }
+        return ratio(id, x, y, d, at)
+    }
+
+    let target = if count > 0 { account(a, at)? } else { 0 }
+    let first = if id == OWNER_OF {
+        unsigned(b, at)?
+    } else if count > 1 { account(b, at)? } else { 0 }
+    let second = if id == MULTI_BALANCE {
+        unsigned(c, at)?
+    } else if count > 2 { account(c, at)? } else { 0 }
+    let word = read(Query { id, target, first, second, at })?
+    if id == APPROVED {
+        return Ok(Value::boolean(word >= amount))
+    }
+    if id == HAS_CODE {
+        return Ok(Value::boolean(word != 0))
+    }
+    if (id == DECIMALS && word > 255) || (id == OWNER_OF && word >> 160 != 0) {
+        return Err(Fault { code: ingot::READ_FAILED, at })
+    }
+    signed(word, at)
+}

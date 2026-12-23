@@ -1,7 +1,141 @@
 #![cfg(target = "evm")]
 use std::abi::Bytes
 use std::evm::{Address, Call, Ctx, Wei}
-use ingot::{Context, Fault, Value, compile, execute, execute_repr, DEFAULT_FUEL}
+use ingot::{Context, Fault, Value, compile, DEFAULT_FUEL}
+use ingot::ethereum as eth
+use ingot::collections::Heap
+use ingot::vm::{self, Prepared}
+
+// These are the only selectors the interpreter can request. Keep the call
+// static even for a script submitted through commit.
+msg TokenRead {
+    #[selector = sol("balanceOf(address)")]
+    Balance { owner: Address } -> u256,
+    #[selector = sol("allowance(address,address)")]
+    Allowance { owner: Address, spender: Address } -> u256,
+    #[selector = sol("decimals()")]
+    Decimals -> u8,
+    #[selector = sol("totalSupply()")]
+    TotalSupply -> u256,
+    #[selector = sol("ownerOf(uint256)")]
+    Owner { id: u256 } -> Address,
+    #[selector = sol("balanceOf(address,uint256)")]
+    MultiBalance { owner: Address, id: u256 } -> u256,
+}
+
+fn read(_ q: eth::Query) -> Result<Fault, u256> uses (ctx: Ctx, call: Call) {
+    let id = q.id
+    if id == eth::BLOCK_NUMBER {
+        return Ok(ctx.block_number())
+    }
+    if id == eth::TIMESTAMP {
+        return Ok(ctx.timestamp().as_seconds())
+    }
+    if id == eth::BASE_FEE {
+        return Ok(ctx.basefee())
+    }
+    if id == eth::GAS_LIMIT {
+        return Ok(ctx.gaslimit())
+    }
+    if id == eth::CHAIN_ID {
+        return Ok(ctx.chainid())
+    }
+    if id == eth::GAS_PRICE {
+        return Ok(ctx.gasprice())
+    }
+
+    let addr = Address::new(q.target)
+    if id == eth::BALANCE {
+        return Ok(ctx.balance(addr).as_wei())
+    }
+    if id == eth::HAS_CODE {
+        return Ok(ctx.extcodesize(addr))
+    }
+
+    let failed = Fault { code: ingot::READ_FAILED, at: q.at }
+    if ctx.extcodesize(addr) == 0 {
+        return Err(failed)
+    }
+    let gas: u256 = 100_000
+    var ret = MemBuffer::with_capacity(32)
+    let outcome = if id == eth::DECIMALS {
+        call.try_static_into(addr, gas, message: TokenRead::Decimals {}, ret: mut ret)
+    } else if id == eth::TOTAL_SUPPLY {
+        call.try_static_into(
+            addr,
+            gas,
+            message: TokenRead::TotalSupply {},
+            ret: mut ret,
+        )
+    } else if id == eth::OWNER_OF {
+        call.try_static_into(
+            addr,
+            gas,
+            message: TokenRead::Owner { id: q.first },
+            ret: mut ret,
+        )
+    } else {
+        let owner = Address::new(q.first)
+        if id == eth::BALANCE_OF {
+            call.try_static_into(
+                addr,
+                gas,
+                message: TokenRead::Balance { owner },
+                ret: mut ret,
+            )
+        } else if id == eth::MULTI_BALANCE {
+            let message = TokenRead::MultiBalance { owner, id: q.second }
+            call.try_static_into(addr, gas, message, ret: mut ret)
+        } else if id == eth::ALLOWANCE || id == eth::APPROVED {
+            let message = TokenRead::Allowance { owner, spender: Address::new(q.second) }
+            call.try_static_into(addr, gas, message, ret: mut ret)
+        } else {
+            return Err(failed)
+        }
+    }
+    if !outcome.success() || outcome.returndata_len() != 32 {
+        return Err(failed)
+    }
+    Ok(ret.span().word_at(0))
+}
+
+// Route source, bytecode and stateful calls through one instantiation
+// of the VM so the reader and dispatch loop occur only once on-chain.
+fn interpret(_ work: mut Prepared, _ heap: mut Heap) -> Result<Fault, Value>
+uses (ctx: Ctx, call: Call)
+{
+    var vars = vm::slots()
+    vm::run_image(
+        mut work,
+        context(),
+        DEFAULT_FUEL,
+        0,
+        mut vars,
+        mut heap,
+        read,
+    )
+}
+
+fn scalar(_ work: mut Prepared) -> Result<Fault, Value>
+uses (ctx: Ctx, call: Call)
+{
+    var heap = Heap::new()
+    vm::scalar(interpret(mut work, mut heap)?)
+}
+
+fn run(_ image: MemSpan) -> Result<Fault, Value> uses (ctx: Ctx, call: Call) {
+    var work = vm::prepare(image)?
+    scalar(mut work)
+}
+
+fn display(_ image: MemSpan) -> Result<Fault, MemBuffer>
+uses (ctx: Ctx, call: Call)
+{
+    var work = vm::prepare(image)?
+    var heap = Heap::new()
+    let v = interpret(mut work, mut heap)?
+    Ok(vm::render(heap, v))
+}
 
 #[error]
 pub struct CobraError { pub code: u8, pub at: u256 }
@@ -97,10 +231,10 @@ fn mapped(_ data: MemSpan, _ e: Fault) -> CobraError {
 
 // Bind every key to the immediate EVM caller. Programs never supply an
 // owner address, a storage slot or a callback to execute during a write.
-fn staged(_ image: MemSpan) -> ingot::vm::Prepared
+fn staged(_ image: MemSpan) -> Prepared
 uses (ctx: Ctx, records: StorageMap<(Address, u256), i256>)
 {
-    var work = match ingot::vm::prepare(image) {
+    var work = match vm::prepare(image) {
         Ok(prepared) => prepared,
         Err(e) => revert_error(CobraError { code: e.code, at: e.at as u256 }),
     }
@@ -129,10 +263,8 @@ pub contract Cobra uses (ctx: Ctx, call: Call) {
         }
         Eval { source } -> (u8, i256) uses (compiler, ctx, call) {
             let packet = assembled(compiler, source)
-            match execute(
+            match run(
                 packet.span().slice(offset: 2, len: packet.span().read_be<u16>(0) as usize),
-                context(),
-                DEFAULT_FUEL,
             ) {
                 Ok(v) => (v.kind, v.number),
                 Err(e) => revert_error(mapped(packet.span(), e)),
@@ -140,28 +272,26 @@ pub contract Cobra uses (ctx: Ctx, call: Call) {
         }
         EvalRepr { source } -> Bytes uses (compiler, ctx, call) {
             let packet = assembled(compiler, source)
-            match execute_repr(
+            match display(
                 packet.span().slice(offset: 2, len: packet.span().read_be<u16>(0) as usize),
-                context(),
-                DEFAULT_FUEL,
             ) {
                 Ok(text) => Bytes::from_payload(source: text.span()),
                 Err(e) => revert_error(mapped(packet.span(), e)),
             }
         }
-        ExecuteRepr { image } -> Bytes uses (ctx) {
-            match execute_repr(image.span(), context(), DEFAULT_FUEL) {
+        ExecuteRepr { image } -> Bytes uses (ctx, call) {
+            match display(image.span()) {
                 Ok(text) => Bytes::from_payload(source: text.span()),
                 Err(e) => revert_error(CobraError { code: e.code, at: e.at as u256 }),
             }
         }
-        Preview { image } -> (u8, i256) uses (ctx, records) {
+        Preview { image } -> (u8, i256) uses (ctx, call, records) {
             var work = staged(image.span())
-            result(ingot::vm::execute_in(mut work, context(), DEFAULT_FUEL))
+            result(scalar(mut work))
         }
-        Commit { image } -> (u8, i256) uses (ctx, mut records) {
+        Commit { image } -> (u8, i256) uses (ctx, call, mut records) {
             var work = staged(image.span())
-            let answer = result(ingot::vm::execute_in(mut work, context(), DEFAULT_FUEL))
+            let answer = result(scalar(mut work))
             let owner = ctx.caller()
             for i in 0 .. work.fields.len() {
                 let field = work.fields[i]
@@ -171,8 +301,8 @@ pub contract Cobra uses (ctx: Ctx, call: Call) {
             }
             answer
         }
-        Execute { image } -> (u8, i256) uses (ctx) {
-            result(execute(image.span(), context(), DEFAULT_FUEL))
+        Execute { image } -> (u8, i256) uses (ctx, call) {
+            result(run(image.span()))
         }
     }
 }
@@ -340,4 +470,83 @@ fn account_state() uses (evm: mut std::evm::Evm) {
             message: Script::Preview { image: bytecode("state.total * 100 + state.debt") },
         )
     assert!(retained == 1798)
+}
+
+// Read fixture with different answers for each signature, including the two
+// balanceOf overloads. A max allowance must be comparable without narrowing.
+contract ExampleToken {
+    recv TokenRead {
+        Balance { owner } -> u256 {
+            owner.word() + 1
+        }
+        Allowance { owner, spender } -> u256 {
+            if owner.word() == 1 && spender.word() == 2 {
+                u256::max()
+            } else {
+                0
+            }
+        }
+        Decimals -> u8 {
+            6
+        }
+        TotalSupply -> u256 {
+            25_500_000
+        }
+        Owner { id } -> Address {
+            Address::new(id + 1)
+        }
+        MultiBalance { owner, id } -> u256 {
+            owner.word() * 10 + id
+        }
+    }
+}
+
+#[test]
+fn token_queries() uses (evm: mut std::evm::Evm) {
+    let addr = fixture(81)
+    let token = evm.create2<ExampleToken>(value: Wei::zero(), args: (), salt: 82)
+    let query = format!(
+        "t = ",
+        token.word(),
+        "\n",
+        "assert t.has_code and self.address.has_code\n",
+        "assert erc20.total_supply(t) == units('25.50', erc20.decimals(t))\n",
+        "assert erc20.approved(t, 1, 2, 2**254)\n",
+        "assert erc20.allowance(t, 2, 1) == 0\n",
+        "assert erc721.owner_of(t, 7) == 8\n",
+        "assert erc721.balance_of(t, 8) == 9\n",
+        "assert erc1155.balance_of(t, 4, 2) == 42\n",
+        "state.saved += sum(erc20.balance_of(t, a) for a in [1, 2])\n",
+        "state.saved",
+    )
+    let (_, first): (u8, i256) = evm
+        .call(
+            addr: addr,
+            gas: 20_000_000,
+            value: Wei::zero(),
+            message: Script::Commit { image: bytecode(query.span()) },
+        )
+    assert!(first == 5)
+    let (_, next): (u8, i256) = evm
+        .static(
+            addr: addr,
+            gas: 20_000_000,
+            message: Script::Preview { image: bytecode(query.span()) },
+        )
+    assert!(next == 10)
+    let failed = evm
+        .try_call(
+            addr: addr,
+            gas: 8_000_000,
+            value: Wei::zero(),
+            message: Script::Commit { image: bytecode("state.saved = 0\nerc20.decimals(0)") },
+        )
+    assert!(!failed.success())
+    let (_, saved): (u8, i256) = evm
+        .static(
+            addr: addr,
+            gas: 8_000_000,
+            message: Script::Preview { image: bytecode("state.saved") },
+        )
+    assert!(saved == first)
 }

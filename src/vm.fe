@@ -1,3 +1,4 @@
+use ingot::ethereum::{self, Query}
 use ingot::collections::{Heap, Builder}
 use ingot::{TEXT, LIST, DICT, TYPE_ERROR}
 use ingot::{
@@ -161,6 +162,8 @@ pub(ingot) fn prepare(_ image: MemSpan) -> Result<Fault, Prepared> {
             arg + 2 < MAX_SLOTS
         } else if tag <= op::OR {
             arg <= count
+        } else if tag == op::BUILTIN {
+            arg <= ethereum::LAST_BUILTIN
         } else if tag == op::ENTRY {
             arg % 256 <= MAX_SLOTS && arg / 256 <= arg % 256
         } else if tag == op::CALL {
@@ -182,16 +185,21 @@ struct Frame { resume: usize, base: usize, floor: usize, builders: usize }
 /// Execute an untrusted v1 image. No program has access to caller memory.
 pub fn execute(_ image: MemSpan, _ ctx: Context, _ fuel: usize) -> Result<Fault, Value> {
     var prepared = prepare(image)?
-    execute_in(mut prepared, ctx, fuel)
-}
-
-pub(ingot) fn execute_in(_ prepared: mut Prepared, _ ctx: Context, _ fuel: usize) -> Result<
-    Fault,
-    Value,
-> {
     var vars = slots()
     var heap = Heap::new()
-    let v = run_image(mut prepared, ctx, fuel, 0, mut vars, mut heap)?
+    let v = run_image(
+        mut prepared,
+        ctx,
+        fuel,
+        0,
+        mut vars,
+        mut heap,
+        ethereum::offline,
+    )?
+    scalar(v)
+}
+
+pub(ingot) fn scalar(_ v: Value) -> Result<Fault, Value> {
     if v.kind >= TEXT {
         return Err(Fault { code: TYPE_ERROR, at: 0 })
     }
@@ -203,12 +211,24 @@ pub fn execute_repr(_ image: MemSpan, _ ctx: Context, _ fuel: usize) -> Result<F
     var prepared = prepare(image)?
     var vars = slots()
     var heap = Heap::new()
-    let v = run_image(mut prepared, ctx, fuel, 0, mut vars, mut heap)?
+    let v = run_image(
+        mut prepared,
+        ctx,
+        fuel,
+        0,
+        mut vars,
+        mut heap,
+        ethereum::offline,
+    )?
+    Ok(render(heap, v))
+}
+
+pub(ingot) fn render(_ heap: Heap, _ v: Value) -> MemBuffer {
     var out = MemBuffer::empty()
     if v.kind != NONE {
         heap.render(v, mut out)
     }
-    Ok(out)
+    out
 }
 
 pub(ingot) fn slots() -> MemVec<Value> {
@@ -221,14 +241,17 @@ pub(ingot) fn slots() -> MemVec<Value> {
 
 // The native shell reuses a private copy of the previous globals. Contract
 // entry points always start at instruction zero with fresh slots.
-pub(ingot) fn run_image(
+pub(ingot) fn run_image<F: Fn(Query) -> Result<Fault, u256>>(
     _ prepared: mut Prepared,
     _ ctx: Context,
     _ fuel: usize,
     _ entry: usize,
     _ locals: mut MemVec<Value>,
     _ heap: mut Heap,
-) -> Result<Fault, Value> {
+    _ read: F,
+) -> Result<Fault, Value>
+uses F::E
+{
     let malformed = Fault { code: BYTECODE, at: 0 }
     let start = prepared.start
     let image = prepared.image.span()
@@ -405,6 +428,9 @@ pub(ingot) fn run_image(
             stack.push(Value::int(ctx.address))
         } else if tag == op::SENDER {
             stack.push(Value::int(ctx.sender))
+        } else if tag == op::BUILTIN {
+            let value = ethereum::apply(arg, mut stack, floor, mut heap, at, read)?
+            stack.push(value)
         } else if tag == op::LOAD {
             if locals[slot].kind == NONE {
                 return Err(unknown)

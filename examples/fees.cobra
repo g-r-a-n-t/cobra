@@ -1,0 +1,4 @@
+# A 30 basis point fee and the remainder, in ETH.
+amount = 0.025 ether
+fee = bps(amount, 30)
+{'fee': format_units(fee, 18), 'net': format_units(amount - fee, 18)}

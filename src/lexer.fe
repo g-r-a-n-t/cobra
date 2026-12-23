@@ -162,7 +162,92 @@ fn integer(_ src: MemSpan, _ at: usize) -> Result<Fault, Token> {
     if i == first || (radix == 10 && src[at] == 48 && n != 0) {
         return Err(Fault { code: SYNTAX, at })
     }
-    Ok(Token { kind: NUMBER, at, end: i, n })
+    let whole = Token { kind: NUMBER, at, end: i, n }
+    if radix == 10 && i < src.len() && (src[i] == DOT || src[i] == 32) {
+        return quantity(src, whole)
+    }
+    Ok(whole)
+}
+
+// Units are contextual suffixes, not reserved words. Emit a single integer
+// in wei or seconds so replay costs exactly the same as a plain literal.
+fn scale(_ unit: MemSpan) -> i256 {
+    if unit == "ether" {
+        return 1_000_000_000_000_000_000
+    }
+    if unit == "gwei" {
+        return 1_000_000_000
+    }
+    if unit == "wei" || unit == "seconds" || unit == "second" {
+        return 1
+    }
+    if unit == "minutes" || unit == "minute" {
+        return 60
+    }
+    if unit == "hours" || unit == "hour" {
+        return 3600
+    }
+    if unit == "days" || unit == "day" {
+        return 86400
+    }
+    if unit == "weeks" || unit == "week" {
+        return 604800
+    }
+    0
+}
+
+fn quantity(_ src: MemSpan, _ whole: Token) -> Result<Fault, Token> {
+    var i = whole.end
+    let dot = i
+    var fraction: i256 = 0
+    var divisor: i256 = 1
+    let invalid = Fault { code: ingot::PRECISION, at: dot }
+    if i + 1 < src.len() && src[i] == DOT && digit(src[i + 1]) {
+        i += 1
+        while i < src.len() && digit(src[i]) {
+            if divisor == 1_000_000_000_000_000_000 {
+                return Err(invalid)
+            }
+            fraction = fraction * 10 + (src[i] - 48).downcast_unchecked()
+            divisor *= 10
+            i += 1
+        }
+    }
+    let end = i
+    while i < src.len() && src[i] == 32 {
+        i += 1
+    }
+    let start = i
+    if start > end {
+        while i < src.len() && (letter(src[i]) || digit(src[i])) {
+            i += 1
+        }
+    }
+    let unit = if start == i {
+        0
+    } else {
+        scale(src.slice(offset: start, len: i - start))
+    }
+    if unit == 0 {
+        if divisor != 1 {
+            return Err(invalid)
+        }
+        return Ok(whole)
+    }
+    // Both factors are at most 10^18. Even fractional time literals
+    // have to resolve to a whole number of seconds.
+    let part = fraction * unit
+    if part % divisor != 0 {
+        return Err(invalid)
+    }
+    let overflow = Fault { code: OVERFLOW, at: whole.at }
+    let Some(base) = whole.n.checked_mul(unit) else {
+        return Err(overflow)
+    }
+    let Some(n) = base.checked_add(part / divisor) else {
+        return Err(overflow)
+    }
+    Ok(Token { kind: NUMBER, at: whole.at, end: i, n })
 }
 
 fn pair(_ a: u8, _ b: u8) -> u8 {

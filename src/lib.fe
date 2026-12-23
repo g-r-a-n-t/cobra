@@ -29,6 +29,11 @@ pub const NO_RETURN: u8 = 14
 pub const TYPE_ERROR: u8 = 15
 pub const INDEX_ERROR: u8 = 16
 pub const KEY_ERROR: u8 = 17
+pub const PRECISION: u8 = 18
+pub const DOMAIN: u8 = 19
+pub const BAD_ADDRESS: u8 = 20
+pub const NO_CHAIN: u8 = 21
+pub const READ_FAILED: u8 = 22
 pub const MAX_CALLS: usize = 16
 
 /// Only the host supplies these values. No account mutation capabilities.

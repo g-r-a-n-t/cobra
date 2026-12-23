@@ -1,0 +1,9 @@
+# Replace these example addresses with tokens on the current chain.
+# Use evalRepr or executeRepr to see the whole dictionary.
+tokens = [0x1001, 0x1002]
+
+def holding(token, owner):
+    raw = erc20.balance_of(token, owner)
+    return format_units(raw, erc20.decimals(token))
+
+{hex_address(t): holding(t, msg.sender) for t in tokens}

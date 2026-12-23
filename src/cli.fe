@@ -7,6 +7,22 @@ use std::io::Write
 use ingot::{Context, Fault, Value, compile, DEFAULT_FUEL}
 
 fn message(_ code: u8) -> MemBuffer {
+    if code == ingot::PRECISION {
+        return format!("ValueError: expected an exact amount in whole base units")
+    }
+    if code == ingot::DOMAIN {
+        return format!(
+            "ValueError: expected a nonnegative amount or valid decimal scale",
+        )
+    }
+    if code == ingot::BAD_ADDRESS {
+        return format!("ValueError: address must fit in 160 unsigned bits")
+    }
+    if code == ingot::NO_CHAIN {
+        return format!(
+            "ContextError: this read needs the EVM, compile the script and run it there",
+        )
+    }
     if code == ingot::TYPE_ERROR {
         return format!("TypeError: unsupported operand types")
     }
@@ -96,8 +112,11 @@ fn show(_ repr: MemBuffer) -> i32 uses (out: mut Stdout) {
 }
 
 fn help() uses (out: mut Stdout) {
-    println!("Cobra 0.1  |  a scripting language for Fe and the EVM")
+    println!(
+        "Cobra 0.1  |  a Python-like scripting language for the EVM",
+    )
     println!("  cobra                        interactive shell")
+    println!("  cobra -c 'bps(0.025 ether, 30)'")
     println!("  cobra -c 'sum(range(100))'")
     println!(
         "  cobra script.cobra           run source (use - for stdin)",
@@ -254,6 +273,7 @@ impl Session {
             self.entry,
             mut globals,
             mut self.heap,
+            ingot::ethereum::offline,
         )
         match result {
             Err(e) => {

@@ -12,6 +12,7 @@ use ingot::{
     execute,
     op,
 }
+use ingot::ethereum as eth
 use ingot::lexer as lex
 use ingot::lexer::Token
 
@@ -576,6 +577,24 @@ impl Compiler {
         Ok(())
     }
 
+    fn extension(mut self, _ id: usize, _ at: usize, _ depth: usize) -> Result<Fault, ()> {
+        let n = eth::arity(id)
+        if n > 0 {
+            for i in 0 .. n {
+                if self.kind() == lex::CLOSE || (i > 0 && !self.take(lex::COMMA)) {
+                    return Err(Fault { code: ARITY, at })
+                }
+                self.expr(1, depth + 1)?
+            }
+            if self.kind() == lex::COMMA {
+                return Err(Fault { code: ARITY, at })
+            }
+            self.expect(lex::CLOSE)?
+        }
+        self.emit(op::BUILTIN, id, at)
+        Ok(())
+    }
+
     fn builtin(mut self, _ t: Token, _ depth: usize) -> Result<Fault, ()> {
         if self.named(t, "sum") || self.named(t, "any") || self.named(t, "all") {
             let clause = self.generator()
@@ -587,6 +606,10 @@ impl Compiler {
             self.expr(1, depth + 1)?
             self.emit(op::ABS, 0, t.at)
         } else {
+            let name = self.source.slice(offset: t.at, len: t.end - t.at)
+            if let Some(id) = helper(name) {
+                return self.extension(id, t.at, depth)
+            }
             let is_min = self.named(t, "min")
             if !is_min && !self.named(t, "max") {
                 return Err(Fault { code: NAME, at: t.at })
@@ -707,7 +730,13 @@ impl Compiler {
                 }
                 return self.builtin(t, depth)
             }
-            if self.take(lex::DOT) {
+            // Account properties bind to any expression, including a local
+            // variable. Leave them for the postfix loop in expr.
+            let qualified = self.kind() == lex::DOT
+                && (self.named(t, "state")
+                    || property(self.source.span(), self.tokens[self.pos + 1]).is_none())
+            if qualified {
+                self.pos += 1
                 let field = self.token()
                 self.expect(lex::WORD)?
                 if self.named(t, "state") {
@@ -718,7 +747,15 @@ impl Compiler {
                 } else if self.named(t, "self") && self.named(field, "address") {
                     self.emit(op::ADDRESS, 0, t.at)
                 } else {
-                    return Err(Fault { code: NAME, at: t.at })
+                    let scope = self.source.slice(offset: t.at, len: t.end - t.at)
+                    let name = self.source.slice(offset: field.at, len: field.end - field.at)
+                    let Some(id) = member(scope, name) else {
+                        return Err(Fault { code: NAME, at: t.at })
+                    }
+                    if eth::arity(id) > 0 {
+                        self.expect(lex::OPEN)?
+                    }
+                    return self.extension(id, t.at, depth)
                 }
             } else {
                 let slot = self.slot(t)?
@@ -737,10 +774,19 @@ impl Compiler {
             return Err(Fault { code: LIMIT, at: self.token().at })
         }
         self.atom(level, depth)?
-        while self.kind() == lex::LBRACKET {
+        while self.kind() == lex::LBRACKET || self.kind() == lex::DOT {
             let at = self.token().at
-            self.pos += 1
-            self.subscript(at, depth)?
+            if self.take(lex::LBRACKET) {
+                self.subscript(at, depth)?
+            } else {
+                self.pos += 1
+                let field = self.token()
+                self.expect(lex::WORD)?
+                let Some(id) = property(self.source.span(), field) else {
+                    return Err(Fault { code: NAME, at: field.at })
+                }
+                self.emit(op::BUILTIN, id, field.at)
+            }
         }
         var pending: Option<usize> = None
         var middle: Option<usize> = None
@@ -790,6 +836,100 @@ impl Compiler {
         }
         Ok(())
     }
+}
+
+fn helper(_ name: MemSpan) -> Option<usize> {
+    if name == "address" {
+        return Some(eth::ADDRESS)
+    }
+    if name == "hex_address" {
+        return Some(eth::HEX_ADDRESS)
+    }
+    if name == "format_units" {
+        return Some(eth::FORMAT_UNITS)
+    }
+    if name == "units" {
+        return Some(eth::UNITS)
+    }
+    if name == "ceildiv" {
+        return Some(eth::CEILDIV)
+    }
+    if name == "muldiv" {
+        return Some(eth::MULDIV)
+    }
+    if name == "muldiv_up" {
+        return Some(eth::MULDIV_UP)
+    }
+    if name == "bps" {
+        return Some(eth::BPS)
+    }
+    if name == "percent" {
+        return Some(eth::PERCENT)
+    }
+    None
+}
+
+fn property(_ src: MemSpan, _ field: Token) -> Option<usize> {
+    let name = src.slice(offset: field.at, len: field.end - field.at)
+    if name == "balance" {
+        return Some(eth::BALANCE)
+    }
+    if name == "has_code" {
+        return Some(eth::HAS_CODE)
+    }
+    None
+}
+
+fn member(_ scope: MemSpan, _ name: MemSpan) -> Option<usize> {
+    if scope == "block" {
+        if name == "number" {
+            return Some(eth::BLOCK_NUMBER)
+        }
+        if name == "timestamp" {
+            return Some(eth::TIMESTAMP)
+        }
+        if name == "basefee" {
+            return Some(eth::BASE_FEE)
+        }
+        if name == "gaslimit" {
+            return Some(eth::GAS_LIMIT)
+        }
+    }
+    if scope == "chain" && name == "id" {
+        return Some(eth::CHAIN_ID)
+    }
+    if scope == "tx" && name == "gasprice" {
+        return Some(eth::GAS_PRICE)
+    }
+    if scope == "erc20" {
+        if name == "balance_of" {
+            return Some(eth::BALANCE_OF)
+        }
+        if name == "allowance" {
+            return Some(eth::ALLOWANCE)
+        }
+        if name == "approved" {
+            return Some(eth::APPROVED)
+        }
+        if name == "decimals" {
+            return Some(eth::DECIMALS)
+        }
+        if name == "total_supply" {
+            return Some(eth::TOTAL_SUPPLY)
+        }
+    }
+    if scope == "erc721" {
+        if name == "balance_of" {
+            return Some(eth::BALANCE_OF)
+        }
+        if name == "owner_of" {
+            return Some(eth::OWNER_OF)
+        }
+    }
+    if scope == "erc1155" && name == "balance_of" {
+        return Some(eth::MULTI_BALANCE)
+    }
+    None
 }
 
 fn infix(_ token: u8) -> (u8, u8) {

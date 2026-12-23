@@ -7,7 +7,7 @@
 
 Cobra is a Python-like scripting language for the Ethereum Virtual Machine (EVM). Its compiler and interpreter are smart contracts written in Fe. You can evaluate a script on-chain with `eval` or compile it once and reuse its Cobra bytecode across calls.
 
-For example, [this script](examples/counter.cobra) counts nonzero scores and adds the result to the caller's running total.
+You can [check a token allowance](#check-a-token-allowance), [calculate fees](#calculate-amounts) or save state between calls. For example, [this script](examples/counter.cobra) counts nonzero scores and adds the result to the caller's running total.
 
 ```python
 scores = [0, 5, 8, 0, 3]
@@ -26,14 +26,62 @@ Pass the script to `compile`, then use the returned bytes as `image`. Each calle
 
 ## Try it on a local EVM
 
-With Fe on your `PATH`, build the contracts and run the account state test in Fe's local EVM. The test checks that previews discard writes, successful commits persist, callers have separate fields and failed calls leave storage unchanged.
+With Fe on your `PATH`, build the contracts and try two tests in Fe's local EVM. The first checks persistence, caller isolation and rollback. The second reads a sample token contract and records the sum of two balances.
 
 ```sh
 make evm
 fe test -O 2 --filter account_state .
+fe test -O 2 --filter token_queries .
 ```
 
 Tested with Fe 26.7.0 at `38e20cfba`. The Makefile prefers the adjacent development build when present. Set `FE=/path/to/fe` to choose the compiler for `make`.
+
+## Ethereum scripts
+
+### Check a token allowance
+
+[check_allowance.cobra](examples/check_allowance.cobra) checks whether the caller has approved a spender for at least 25.50 tokens.
+
+```python
+token = 0x1001
+spender = 0x1003
+amount = units("25.50", erc20.decimals(token))
+erc20.approved(token, msg.sender, spender, amount)
+```
+
+Replace the example addresses with the token and spender on your chain. Use `eval` for a one-off query or `compile` followed by `execute` to repeat it. Each execution reads the current allowance. The script never grants an approval.
+
+### Account and token reads
+
+| Read | Result |
+| --- | --- |
+| `account.balance`, `account.has_code` | Balance in wei and whether the address has nonempty code. Try `msg.sender.balance` or `self.address.has_code`. |
+| `block.number`, `block.timestamp`, `chain.id` | Block height, Unix time in seconds and chain ID. |
+| `block.basefee`, `block.gaslimit`, `tx.gasprice` | Base fee per gas, block gas limit and effective transaction gas price. Prices are in wei per gas. |
+| `erc20.balance_of(token, owner)`, `erc20.total_supply(token)` | Amounts in the token's smallest unit. |
+| `erc20.decimals(token)` | Decimal places reported by the token. Some tokens omit this method. |
+| `erc20.allowance(token, owner, spender)` | Raw remaining allowance. Use `erc20.approved(token, owner, spender, amount)` to compare the full unsigned allowance, including unlimited approvals. |
+| `erc721.balance_of(token, owner)`, `erc721.owner_of(token, id)` | NFT count or the owner address for one token ID. |
+| `erc1155.balance_of(token, owner, id)` | Amount held for one token ID. |
+
+Addresses are integers. `address(x)` checks the unsigned 160-bit range and `hex_address(x)` returns the lowercase, zero-padded hex string. Account and token reads check addresses automatically. Use [portfolio.cobra](examples/portfolio.cobra) with `evalRepr` or `executeRepr` to read a list of token balances as a dictionary.
+
+Token reads use fixed selectors and `STATICCALL`, including during `commit`. Each read forwards at most 100,000 gas and expects exactly one 32-byte result. Missing code, reverts and malformed replies fail the script with error 22. A token can still report inaccurate data. Numeric results above 2²⁵⁵ − 1 raise overflow. Choose `approved` when you only need a comparison.
+
+### Calculate amounts
+
+```python
+amount = 0.025 ether
+fee = bps(amount, 30)
+format_units(amount - fee, 18)
+# '0.024925000000000000'
+```
+
+- Write `wei`, `gwei` or `ether` after a decimal literal separated by a space. Time units are `second`, `minute`, `hour`, `day` and `week`, with optional plural `s`. Literals compile to integers in wei or seconds. Up to 18 fractional digits are allowed. `1.5 hours` is 5,400 seconds. `0.1 wei` fails because it would require rounding.
+- `units('25.50', 6)` returns `25500000`. `format_units(25500000, 6)` returns `'25.500000'`. Both accept 0 through 76 decimal places. Parsing rejects any loss of precision.
+- `bps(amount, rate)` and `percent(amount, rate)` round down after multiplying by the rate and dividing by 10,000 or 100 respectively. `muldiv(a, b, d)` rounds down and `muldiv_up(a, b, d)` rounds up. Both keep the full 512-bit product until division. `ceildiv(a, b)` rounds the quotient up. These helpers take nonnegative integers and reject division by zero.
+
+Try [fees.cobra](examples/fees.cobra) locally with `./out/cobra examples/fees.cobra`. For a stateful example, [check_in.cobra](examples/check_in.cobra) uses `block.timestamp` and `1 day` to space a caller's successful check-ins at least 24 hours apart.
 
 ## Contract interface
 
@@ -49,11 +97,11 @@ Tested with Fe 26.7.0 at `38e20cfba`. The Makefile prefers the adjacent developm
 | `preview(bytes image)` | Scalar result using the caller's saved fields. Discards writes. |
 | `commit(bytes image)` | Scalar result using the caller's saved fields. Persists changes on success. |
 
-The scalar methods report a type error for a collection result. Kind 0 means no result, 1 an integer and 2 a boolean encoded as 0 or 1. `CobraError(uint8 code, uint256 at)` reports a zero-based source byte offset for source methods or an instruction index for bytecode methods. [The library](src/lib.fe) defines the error codes.
+The scalar methods report a type error for a string, list or dictionary result. Kind 0 means no result, 1 an integer and 2 a boolean encoded as 0 or 1. `CobraError(uint8 code, uint256 at)` reports a zero-based source byte offset for source methods or an instruction index for bytecode methods. [The library](src/lib.fe) defines the error codes.
 
 The EVM supplies the immediate caller as `msg.sender` and the interpreter address as `self.address`. Every call starts with fresh variables and collections. The `eval`, `execute` and display methods use temporary, zero-initialized fields. Only `preview` and `commit` load saved fields. The interpreter stages changes in memory and writes changed values only after successful execution and scalar result checking. An assertion, malformed image, invalid return type or other failure leaves storage unchanged.
 
-Cobra programs have no authority to move funds, external-call opcode or account delegation. The [allowance example](examples/allowance.cobra) returns a policy decision only. This interpreter has not been audited.
+Cobra can query tokens and update its own caller-scoped fields. Scripts cannot transfer funds, call arbitrary selectors, change another contract’s state or delegate account authority. The interpreter is nonpayable. This interpreter has not been audited.
 
 ## Account state
 
@@ -92,7 +140,7 @@ This is an experimental subset of Python. Integers have checked bounds. The posi
 
 ## Develop locally
 
-The native CLI lets you try scripts in a shell, test them and compile bytecode for the EVM. It uses zero for both `msg.sender` and `self.address`. Use the local EVM to test behavior that depends on the caller or contract address.
+The native CLI lets you try scripts in a shell, test them and compile bytecode for the EVM. It uses zero for both `msg.sender` and `self.address`. You can compile a script containing chain reads offline. Executing a block, transaction, balance, code or token read locally raises `ContextError`. Use the EVM to supply these values.
 
 Build the CLI with Fe's native Cranelift backend.
 
@@ -141,14 +189,14 @@ The shell keeps definitions, variables and state fields. Each submission recompi
 
 [The lexer](src/lexer.fe) produces indentation tokens. [The compiler](src/compiler.fe) parses expressions by precedence and emits bytecode with a separate source map. [The VM](src/vm.fe) checks the image layout and all instruction operands before execution. Stack depth, local initialization, frame boundaries and instruction budget are checked as execution proceeds.
 
-A v1 image begins with the bytes `43 42 01` in hex, then a one-byte constant count, that many 32-byte words and a sequence of three-byte instructions. Each instruction has a one-byte [opcode](src/op.fe) and a big-endian unsigned 16-bit operand. Jumps use absolute instruction indices. Numbers use big-endian words. A string starts with a one-byte length and occupies whole words. A source field key is one word containing its length byte, identifier and zero padding. Raw bytecode may use any 32-byte key in the caller’s namespace. Source evaluation carries a separate mapping from instruction indices to source offsets. This format can change before a stable release.
+A v1 image begins with the bytes `43 42 01` in hex, then a one-byte constant count, that many 32-byte words and a sequence of three-byte instructions. Each instruction has a one-byte [opcode](src/op.fe) and a big-endian unsigned 16-bit operand. Jumps use absolute instruction indices. Numbers use big-endian words. A string starts with a one-byte length and occupies whole words. A source field key is one word containing its length byte, identifier and zero padding. Raw bytecode may use any 32-byte key in the caller’s namespace. Source evaluation carries a separate mapping from instruction indices to source offsets. The `BUILTIN` opcode takes a fixed-arity [operation number](src/ethereum.fe). Earlier v1 images still run on this interpreter. Older interpreters reject images with the new opcode. This format can change before a stable release.
 
 The initial limits are 4,096 source bytes, 2,048 instructions, 255 constant words, 64 slots per frame, 64 live operand values, 16 nested function calls and 10,000 executed instructions per CLI submission or contract call. Compiler-generated temporaries share the slots. The immutable heap holds up to 512 objects and 4,096 elements, counting each dictionary entry twice and each string byte once. A value can be at most eight objects deep with an expanded size of 2,048 nodes including repeated references. A string literal holds up to 255 decoded bytes. The shell shares these limits across successful submissions until `.reset`. The parser also bounds block and expression nesting. The instruction budget is independent of EVM gas. A transaction can exhaust gas sooner.
 
 ## Verification
 
 - `make test` runs formatting, Fe checks and native and EVM tests at O0 and O2. The Fe EVM tests check persistence, caller isolation, preview and rollback in a local test VM. The command also runs [CPython comparisons](tests/differential.py), shell rollback checks and malformed-image cases using Python 3.
-- `make compare` requires Python 3 and Anvil with Osaka support. To select the executable, set `ANVIL=/path/to/anvil`. [The harness](tests/evm.py) starts its own loopback-only Anvil with mining disabled and uses per-call code overrides. It checks exact image bytes, return values, caller identity and custom errors, then prints local gas estimates. It sends no transactions.
+- `make compare` requires Python 3 and Anvil with Osaka support. To select the executable, set `ANVIL=/path/to/anvil`. [The harness](tests/evm.py) runs a local Anvil instance, mines one empty block and uses per-call overrides for account balances and token fixtures. It checks bytecode, results, block context, read-only token calls and errors, then prints gas estimates for compiling, evaluating source and running bytecode. The estimates include transaction overhead. Real tokens can use different amounts of gas. The harness sends no transactions.
 
 ## Logo
 
