@@ -235,6 +235,15 @@ def main():
         fault("eval", b"muldiv(1, 2, 0)", 6, 0)
         fault("execute", b"CB\x01\x00\x34\xff\xff", 9, 0)
         fixture = account(0x1004)
+        # Check both sides of each reflected return-width boundary. Token IDs
+        # occupy either ABI input slot and can be wider than an address.
+        override[fixture] = responder(rpc, {
+            "decimals()": 255, "ownerOf(uint256)": 2**160 - 1,
+            "balanceOf(address,uint256)": 2**200,
+        })
+        check("erc20.decimals(0x1004)", 255)
+        check("erc721.owner_of(0x1004, 2**200)", 2**160 - 1)
+        check("erc1155.balance_of(0x1004, 1, 2**200)", 2**200)
         override[fixture] = responder(rpc, {"decimals()": 256, "ownerOf(uint256)": 2**160})
         fault("eval", b"erc20.decimals(0x1004)", 22, 0)
         fault("eval", b"erc721.owner_of(0x1004, 1)", 22, 0)

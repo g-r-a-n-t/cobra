@@ -2,26 +2,9 @@
 use std::abi::Bytes
 use std::evm::{Address, Call, Ctx, Wei}
 use ingot::{Context, Fault, Value, compile, DEFAULT_FUEL}
-use ingot::ethereum as eth
+use ingot::ethereum::{self as eth, TokenRead}
 use ingot::collections::Heap
 use ingot::vm::{self, Prepared}
-
-// These are the only selectors the interpreter can request. Keep the call
-// static even for a script submitted through commit.
-msg TokenRead {
-    #[selector = sol("balanceOf(address)")]
-    Balance { owner: Address } -> u256,
-    #[selector = sol("allowance(address,address)")]
-    Allowance { owner: Address, spender: Address } -> u256,
-    #[selector = sol("decimals()")]
-    Decimals -> u8,
-    #[selector = sol("totalSupply()")]
-    TotalSupply -> u256,
-    #[selector = sol("ownerOf(uint256)")]
-    Owner { id: u256 } -> Address,
-    #[selector = sol("balanceOf(address,uint256)")]
-    MultiBalance { owner: Address, id: u256 } -> u256,
-}
 
 fn read(_ q: eth::Query) -> Result<Fault, u256> uses (ctx: Ctx, call: Call) {
     let id = q.id

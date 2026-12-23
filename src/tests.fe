@@ -467,3 +467,25 @@ fn account_reads() {
     short.image[6] = ingot::ethereum::ALLOWANCE.downcast_unchecked()
     malformed(short.image)
 }
+
+#[test]
+fn builtin_signatures() {
+    // Preserve the stack effects of previously compiled v1 images.
+    let ends: [usize; 5] = [6, 12, 19, 23, 24]
+    var start: usize = 0
+    for inputs in 0 .. 5 {
+        for id in start .. ends[inputs] {
+            assert!(ingot::ethereum::arity(id) == inputs)
+        }
+        start = ends[inputs]
+    }
+
+    // IDs can exceed 160 bits in either position. Addresses cannot.
+    fails("erc721.owner_of(1, 2**200)", ingot::NO_CHAIN)
+    fails("erc1155.balance_of(1, 2, 2**200)", ingot::NO_CHAIN)
+    fails("erc1155.balance_of(1, 2**160, 3)", ingot::BAD_ADDRESS)
+    fails("erc20.allowance(1, 2, 2**160)", ingot::BAD_ADDRESS)
+    fails("erc20.approved(1, 2, 3, 2**200)", ingot::NO_CHAIN)
+    fails("erc20.approved(1, 2, 3)", ingot::ARITY)
+    fails("erc20.allowance(1, 2, 3, 4)", ingot::ARITY)
+}

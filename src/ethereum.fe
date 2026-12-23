@@ -1,10 +1,13 @@
 use ingot::{Fault, Value, INTEGER, TEXT, OVERFLOW, TYPE_ERROR, BAD_ADDRESS, DOMAIN, PRECISION}
 use ingot::collections::Heap
+use core::message::MsgVariant
+use core::reflect::{Reflect, describe, field_type, type_eq}
 use core::ops::{CheckedAdd, CheckedMul}
 use core::num::{checked_mul_div, checked_mul_div_ceil}
+use std::abi::Sol
+use std::evm::Address
 
-// Stable BUILTIN operands. Each group has a fixed number of stack inputs.
-// Only the read operations below cross the VM's host boundary.
+// Stable v1 bytecode operands. Append new IDs without renumbering existing calls.
 pub const BLOCK_NUMBER: usize = 0
 pub const TIMESTAMP: usize = 1
 pub const BASE_FEE: usize = 2
@@ -36,14 +39,112 @@ pub const APPROVED: usize = 23
 
 pub const LAST_BUILTIN: usize = APPROVED
 
-pub fn arity(_ id: usize) -> usize {
-    if id < ADDRESS { return 0 }
-    if id < BALANCE_OF {
-        return 1
+// These are the only selectors the interpreter can request. Keep the call
+// static even for a script submitted through commit.
+pub(ingot) msg TokenRead {
+    #[selector = sol("balanceOf(address)")]
+    Balance { owner: Address } -> u256,
+    #[selector = sol("allowance(address,address)")]
+    Allowance { owner: Address, spender: Address } -> u256,
+    #[selector = sol("decimals()")]
+    Decimals -> u8,
+    #[selector = sol("totalSupply()")]
+    TotalSupply -> u256,
+    #[selector = sol("ownerOf(uint256)")]
+    Owner { id: u256 } -> Address,
+    #[selector = sol("balanceOf(address,uint256)")]
+    MultiBalance { owner: Address, id: u256 } -> u256,
+}
+
+// The compiler and the VM both need the arity. The VM also needs to tell
+// full-width token IDs from addresses and reject malformed narrow results.
+// Store one byte per v1 operand so neither contract needs descriptor arrays.
+const ARITY_MASK: u256 = 0x07
+const FIRST_UINT: u256 = 0x08
+const SECOND_UINT: u256 = 0x10
+const RETURNS_BYTE: u256 = 0x20
+const RETURNS_ADDRESS: u256 = 0x40
+
+fn token_signature<M: MsgVariant<Sol>>() -> u256 uses (Reflect) {
+    let n = describe(M).field_count
+    assert!(
+        n <= 2,
+        "Cobra token reads support at most two ABI arguments",
+    )
+    // The token contract address is always the first Cobra argument.
+    var spec = (1 + n) as u256
+    for i in 0 .. n {
+        let ty = field_type(M, i)
+        if type_eq(ty, u256) {
+            spec |= if i == 0 { FIRST_UINT } else { SECOND_UINT }
+        } else {
+            assert!(type_eq(ty, Address), "unsupported token argument type")
+        }
     }
-    if id < MULDIV { return 2 }
-    if id < APPROVED { return 3 }
-    4
+    if type_eq(M::Return, u8) {
+        return spec | RETURNS_BYTE
+    }
+    if type_eq(M::Return, Address) {
+        return spec | RETURNS_ADDRESS
+    }
+    assert!(type_eq(M::Return, u256), "unsupported token return type")
+    spec
+}
+
+const SIGNATURES: u256 uses (Reflect) = {
+    let allowance = token_signature<TokenRead::Allowance>()
+    // The fourth argument to approved is compared locally with the full u256
+    // allowance. Only the owner and spender go to the token contract.
+    assert!(
+        allowance == 3,
+        "approved requires two address arguments and a u256 result",
+    )
+    let entries: [(usize, u256); LAST_BUILTIN + 1] = [
+        (BLOCK_NUMBER, 0),
+        (TIMESTAMP, 0),
+        (BASE_FEE, 0),
+        (GAS_LIMIT, 0),
+        (CHAIN_ID, 0),
+        (GAS_PRICE, 0),
+        (ADDRESS, 1),
+        (BALANCE, 1),
+        (HAS_CODE, 1),
+        (DECIMALS, token_signature<TokenRead::Decimals>()),
+        (TOTAL_SUPPLY, token_signature<TokenRead::TotalSupply>()),
+        (HEX_ADDRESS, 1),
+        (BALANCE_OF, token_signature<TokenRead::Balance>()),
+        (OWNER_OF, token_signature<TokenRead::Owner>()),
+        (UNITS, 2),
+        (FORMAT_UNITS, 2),
+        (CEILDIV, 2),
+        (BPS, 2),
+        (PERCENT, 2),
+        (MULDIV, 3),
+        (MULDIV_UP, 3),
+        (ALLOWANCE, allowance),
+        (MULTI_BALANCE, token_signature<TokenRead::MultiBalance>()),
+        (APPROVED, allowance + 1),
+    ]
+    assert!(LAST_BUILTIN < 32, "builtin table exceeds one word")
+    var table: u256 = 0
+    for i in 0 .. LAST_BUILTIN + 1 {
+        let (id, spec) = entries[i]
+        assert!(id == i, "missing or reordered builtin")
+        assert!(
+            spec <= 0xff && (spec & ARITY_MASK) <= 4,
+            "invalid builtin signature",
+        )
+        table |= spec << ((8 * id) as u256)
+    }
+    table
+}
+
+fn signature(_ id: usize) -> u256 {
+    (SIGNATURES >> ((id as u256) << 3)) & 0xff
+}
+
+pub fn arity(_ id: usize) -> usize {
+    (signature(id) & ARITY_MASK).downcast_unchecked()
 }
 
 /// Validated inputs to a host read. Addresses fit in 160 bits. The host
@@ -243,10 +344,11 @@ uses F::E
     }
 
     let target = if count > 0 { account(a, at)? } else { 0 }
-    let first = if id == OWNER_OF {
+    let spec = signature(id)
+    let first = if spec & FIRST_UINT != 0 {
         unsigned(b, at)?
     } else if count > 1 { account(b, at)? } else { 0 }
-    let second = if id == MULTI_BALANCE {
+    let second = if spec & SECOND_UINT != 0 {
         unsigned(c, at)?
     } else if count > 2 { account(c, at)? } else { 0 }
     let word = read(Query { id, target, first, second, at })?
@@ -256,7 +358,8 @@ uses F::E
     if id == HAS_CODE {
         return Ok(Value::boolean(word != 0))
     }
-    if (id == DECIMALS && word > 255) || (id == OWNER_OF && word >> 160 != 0) {
+    if (spec & RETURNS_BYTE != 0 && word > 255)
+        || (spec & RETURNS_ADDRESS != 0 && word >> 160 != 0) {
         return Err(Fault { code: ingot::READ_FAILED, at })
     }
     signed(word, at)
