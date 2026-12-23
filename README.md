@@ -7,6 +7,8 @@
 
 Cobra is a Python-like scripting language for the Ethereum Virtual Machine (EVM). Its compiler and interpreter are smart contracts written in [Fe](https://github.com/argotorg/fe). Once those contracts are deployed, anyone can run a new script by sending source or precompiled bytecode to the interpreter.
 
+**Experimental branch** — `experimental/fe-exp` uses preview features of Fe to build Cobra. The [token signature table](src/ethereum.fe) uses compile-time field handles. Cobra scripts still use integer arithmetic on both the EVM and the native CLI.
+
 [Try it locally](#try-it-locally) · [Ethereum scripts](#ethereum-scripts) · [Gas usage](#gas-usage) · [Contract interface](#contract-interface) · [Language](#language)
 
 ## Which swap route wins after gas?
@@ -30,7 +32,9 @@ The quotes and swap gas figures are sample inputs. Cobra does the arithmetic in 
 
 ## Try it locally
 
-With Fe on your `PATH`, run the comparison locally and compile the same file for the EVM.
+Run `make compiler` to see which compiler this checkout uses. The Makefile looks for the local `fe-exp` build at `../fe-exp-cobra/target/release/fe` and otherwise runs `fe-exp` from your `PATH`. To select a compatible build explicitly, set `export FE=/path/to/fe-exp`. It must provide `field_count`, `field` and `field_ty` in `core::reflect`.
+
+Run the comparison locally and compile the same file for the EVM.
 
 ```sh
 make native
@@ -43,15 +47,11 @@ Both runs print the same list. To run it on the EVM, pass the contents of `out/r
 
 With Python 3 and Anvil installed, run `make compare` to try all four examples on a local EVM and see their [gas usage](#gas-usage). No wallet or RPC endpoint is needed.
 
-Build the contracts and try two tests in Fe's local EVM. The first checks persistence, caller isolation and rollback. The second reads a sample token contract and records the sum of two balances.
+Build the contracts and run the native and EVM tests. The EVM tests include account isolation, rollback and token balance queries.
 
 ```sh
-make evm
-fe test -O 2 --filter account_state .
-fe test -O 2 --filter token_queries .
+make evm test
 ```
-
-Use a build of Fe with `core::reflect`. We tested Fe 26.7.0 at [`38e20cfba`](https://github.com/argotorg/fe/commit/38e20cfbafc74267a8f70cc9e07e2cb1d4dfeffc). The Makefile prefers the adjacent development build when present. Set `FE=/path/to/fe` to choose the compiler for `make`.
 
 ## Ethereum scripts
 

@@ -1,7 +1,7 @@
 use ingot::{Fault, Value, INTEGER, TEXT, OVERFLOW, TYPE_ERROR, BAD_ADDRESS, DOMAIN, PRECISION}
 use ingot::collections::Heap
 use core::message::MsgVariant
-use core::reflect::{Reflect, describe, field_type, type_eq}
+use core::reflect::{Reflect, field, field_count, field_ty, type_eq}
 use core::ops::{CheckedAdd, CheckedMul}
 use core::num::{checked_mul_div, checked_mul_div_ceil}
 use std::abi::Sol
@@ -66,7 +66,7 @@ const RETURNS_BYTE: u256 = 0x20
 const RETURNS_ADDRESS: u256 = 0x40
 
 fn token_signature<M: MsgVariant<Sol>>() -> u256 uses (Reflect) {
-    let n = describe(M).field_count
+    let n = field_count(M)
     assert!(
         n <= 2,
         "Cobra token reads support at most two ABI arguments",
@@ -74,7 +74,7 @@ fn token_signature<M: MsgVariant<Sol>>() -> u256 uses (Reflect) {
     // The token contract address is always the first Cobra argument.
     var spec = (1 + n) as u256
     for i in 0 .. n {
-        let ty = field_type(M, i)
+        let ty = field_ty(field(M, i))
         if type_eq(ty, u256) {
             spec |= if i == 0 { FIRST_UINT } else { SECOND_UINT }
         } else {
