@@ -1,4 +1,9 @@
-# Cobra
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/cobra-dark.svg">
+    <img src="assets/cobra-light.svg" width="424" alt="Cobra">
+  </picture>
+</h1>
 
 Cobra is a small Python-like language written in Fe. Its compiler and bytecode interpreter run both on a native host and inside an EVM contract. The contract can evaluate source directly, compile it to portable bytecode, or execute bytecode produced on another machine.
 
@@ -130,6 +135,13 @@ The initial limits are 4,096 source bytes, 2,048 instructions, 255 constant word
 
 - `make test` runs formatting, Fe checks and native and EVM tests at O0 and O2. The Fe EVM tests check persistence, caller isolation, preview and rollback in a local test VM. The command also runs [CPython comparisons](tests/differential.py), shell rollback checks and malformed-image cases using Python 3.
 - `make compare` requires Python 3 and Anvil with Osaka support. To select the executable, set `ANVIL=/path/to/anvil`. [The harness](tests/evm.py) starts its own loopback-only Anvil with mining disabled and uses per-call code overrides. It checks exact image bytes, return values, caller identity and custom errors, then prints local gas estimates. It sends no transactions.
+
+## Logo
+
+The iron cobra is a nod to Fe. Download the [scalable logo](assets/cobra.svg),
+[transparent PNG](assets/cobra-transparent.png) or [original artwork](assets/cobra.png).
+The [logo files](assets/README.md) also include an avatar, browser icons, light
+and dark headers, and a social preview.
 
 ## License
 

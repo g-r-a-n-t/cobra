@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Cobra">
+  <rect width="64" height="64" rx="11" fill="#000"/>
+  <!-- Small-size version of the mark. -->
+  <path fill="#e4e5e7" d="M24 37C3 22 9 6 28 5L22 4Q26 2 33 2C11 -1 -9 18 24 37Z"/>
+  <path fill="#8591a5" d="M28 9C10 9 7 20 20 32Q11 17 28 9Z"/>
+  <path fill="#858fa2" d="M23 5Q31 1 40 6Q35 5 29 7Z
+    M29 8Q39 4 46 12L45 14C38 12 35 14 29 8Z"/>
+  <path d="M34 8Q39 7 44 12L39 11Q36 12 34 8Z"/>
+  <path fill="#ffab00" d="M36 8Q38 8 40 10Q37 13 36 8Z"/>
+  <path fill="#ff500a" d="M44 15L46 13C51 20 55 17 59 24L52 21Q54 24 53 28C50 21 48 20 44 15Z"/>
+  <path fill="#828690" d="M37 15Q25 19 34 29Q31 21 37 15Z"/>
+  <path fill="#efeff1" d="M32 14Q21 13 20 22Q23 26 29 25Q25 19 32 14Z
+    M20 23Q24 28 30 26L36 33Q23 39 20 23Z
+    M27 35Q33 37 37 34Q40 38 40 41Q36 44 30 42Q30 39 27 35Z
+    M30 43Q35 46 40 42Q40 53 22 51Q29 49 30 43Z"/>
+  <path fill="#798398" d="M26 42C0 40 0 62 30 62Q46 62 51 55L47 61
+    C60 55 53 45 41 44C60 53 5 57 19 45Z"/>
+</svg>
