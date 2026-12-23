@@ -122,21 +122,21 @@ The table shows **gas used by one simulated transaction per complete script**, i
 
 | Program | Send source | Send precompiled bytecode |
 | --- | ---: | ---: |
-| `bps(0.025 ether, 30)` | 87,529 | 43,278 |
-| [Check an allowance](examples/check_allowance.cobra) | 260,911 | 74,278 |
-| [Check a swap and calculate minimum output](examples/swap_check.cobra) | 444,552 | 107,256 |
-| [Compare routes at three gas prices](examples/compare_routes.cobra) | 530,844 | 252,242 |
-| [Read and format two token balances](examples/portfolio.cobra) | 647,121 | 331,169 |
-| [Split a payment and format three amounts](examples/split.cobra) | 722,943 | 346,625 |
-| `sum(range(100))` | 1,029,967 | 974,546 |
+| `bps(0.025 ether, 30)` | 86,587 | 43,278 |
+| [Check an allowance](examples/check_allowance.cobra) | 257,460 | 74,278 |
+| [Check a swap and calculate minimum output](examples/swap_check.cobra) | 436,793 | 107,256 |
+| [Compare routes at three gas prices](examples/compare_routes.cobra) | 523,900 | 252,242 |
+| [Read and format two token balances](examples/portfolio.cobra) | 641,742 | 331,169 |
+| [Split a payment and format three amounts](examples/split.cobra) | 714,014 | 346,625 |
+| `sum(range(100))` | 1,029,342 | 974,546 |
 
 **Source** runs the compiler and interpreter in one call. **Bytecode** skips the on-chain compiler. Compile locally once and send the image with each call. The route, portfolio and split examples include the cost of formatting the result with the `Repr` methods. No trade takes place in either swap example.
 
-Precompiling the swap check saves about 76% of its gas. For `sum(range(100))` the saving is only 5% because the interpreter still has to run all 100 iterations.
+Precompiling the swap check saves about 75% of its gas. For `sum(range(100))` the saving is only 5% because the interpreter still has to run all 100 iterations.
 
 **The first check-in** used 110,379 gas to write two new fields. The next successful check-in 24 hours later used 76,179 gas because both fields already held nonzero values. At an [effective gas price](https://ethereum.org/developers/docs/gas/) of 1 gwei, the first check-in would cost 0.000110379 ETH.
 
-**Deploying the shared contracts** used **9,278,483 gas** in total. That covers `CobraCompiler` (5,070,807) and `Cobra` (4,207,676). All scripts and callers can reuse that pair.
+**Deploying the shared contracts** used **9,233,457 gas** in total. That covers `CobraCompiler` (5,025,781) and `Cobra` (4,207,676). All scripts and callers can reuse that pair.
 
 Reproduce the measurements with `make compare`. These runs used Fe 26.7.0 at `38e20cfba` with `-O 2` and Anvil 1.7.1 on Osaka. [The harness](tests/evm.py) uses local token fixtures with fixed replies. Actual costs vary with the token contracts, input, state and execution path.
 
@@ -281,6 +281,8 @@ The shell keeps definitions, variables and state fields. Each submission recompi
 ## Implementation and limits
 
 [The lexer](src/lexer.fe) produces indentation tokens. [The compiler](src/compiler.fe) parses expressions by precedence and emits bytecode with a separate source map. [The VM](src/vm.fe) checks the image layout and all instruction operands before execution. Stack depth, local initialization, frame boundaries and instruction budget are checked as execution proceeds.
+
+The parser defines each infix operator's precedence and opcode in one Fe `match`. Fe evaluates that function at build time to produce four lookup words and a bit mask for chained comparisons. The parser can tell whether the next token continues a chain like `low <= price < high` with one bit test. The `infix_lookup` test checks every possible token byte against the original function.
 
 At build time, Fe's `Reflect` capability reads the [token message declarations](src/ethereum.fe). For example, `ownerOf(uint256)` takes a token ID and returns an address. Cobra adds the target contract as the first argument, so `erc721.owner_of(token, id)` takes two inputs. The VM checks that the token address and the reply fit in 160 bits while allowing a wider ID. Fe packs these rules and the other built-in argument counts into one 256-bit constant shared by the compiler and VM. Reflection runs only when building Cobra.
 

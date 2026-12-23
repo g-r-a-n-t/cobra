@@ -801,10 +801,9 @@ impl Compiler {
             }
             let right = if tag == op::POW { prec } else { prec + 1 }
             self.expr(right, depth + 1)?
-            let (next, _) = infix(self.kind())
             if prec <= 2 {
                 self.patch(skip)
-            } else if prec == 4 && next == 4 {
+            } else if prec == COMPARISON_PREC && is_comparison(self.kind()) {
                 // a < b < c evaluates b once and skips c when a < b is false.
                 let slot = match middle {
                     Some(index) => index,
@@ -932,51 +931,88 @@ fn member(_ scope: MemSpan, _ name: MemSpan) -> Option<usize> {
     None
 }
 
+const COMPARISON_PREC: u8 = 4
+
+fn infix_rule(_ token: u8) -> (u8, u8) {
+    match token {
+        lex::OR => (1, op::OR),
+        lex::AND => (2, op::AND),
+        lex::WITHIN => (COMPARISON_PREC, op::IN),
+        lex::NOT_WITHIN => (COMPARISON_PREC, op::IN),
+        lex::EQ => (COMPARISON_PREC, op::EQ),
+        lex::NE => (COMPARISON_PREC, op::NE),
+        lex::LESS => (COMPARISON_PREC, op::LT),
+        lex::LE => (COMPARISON_PREC, op::LE),
+        lex::GREATER => (COMPARISON_PREC, op::GT),
+        lex::GE => (COMPARISON_PREC, op::GE),
+        lex::PLUS => (5, op::ADD),
+        lex::MINUS => (5, op::SUB),
+        lex::STAR => (6, op::MUL),
+        lex::FLOOR => (6, op::FLOOR),
+        lex::PERCENT => (6, op::MOD),
+        lex::POWER => (8, op::POW),
+        _ => (0, 0),
+    }
+}
+
+// Lookahead for a chained comparison only needs one bit per token.
+const COMPARISON_MASK: u256 = {
+    var mask: u256 = 0
+    for i in 0 .. 256 {
+        if infix_rule(i.downcast_unchecked()).0 == COMPARISON_PREC {
+            mask |= 1 << (i as u256)
+        }
+    }
+    mask
+}
+
+fn is_comparison(_ token: u8) -> bool {
+    (COMPARISON_MASK >> (token as u256)) & 1 != 0
+}
+
+// At build time, Fe packs each group of sixteen (precedence, opcode)
+// pairs into a single word. A zero pair ends the expression.
+fn infix_page(_ page: u8) -> u256 {
+    var word: u256 = 0
+    for i in 0 .. 16 {
+        let (prec, tag) = infix_rule((page << 4) | i.downcast_unchecked())
+        let pair = ((prec as u256) << 8) | (tag as u256)
+        word |= pair << ((i as u256) << 4)
+    }
+    word
+}
+
+// Only four groups contain infix operators. The lexer uses ASCII for
+// punctuation (0x20..0x3f here) and 0x80..0x9f for compound tokens and keywords.
+const PUNCTUATION: u256 = infix_page(2)
+const ANGLE_BRACKETS: u256 = infix_page(3)
+const COMPOUND: u256 = infix_page(8)
+const KEYWORDS: u256 = infix_page(9)
+
 fn infix(_ token: u8) -> (u8, u8) {
-    if token == lex::OR {
-        return (1, op::OR)
+    let page = token >> 4
+    // Check keyword and compound operators first to keep long boolean and
+    // equality chains cheap.
+    let word = if page == 9 {
+        KEYWORDS
+    } else if page == 8 {
+        COMPOUND
+    } else if page == 2 {
+        PUNCTUATION
+    } else if page == 3 { ANGLE_BRACKETS } else { 0 }
+    let pair = word >> (((token & 15) as u256) << 4)
+    ((pair >> 8).downcast_truncate(), pair.downcast_truncate())
+}
+
+#[test]
+fn infix_lookup() {
+    // Include empty groups so moving an operator into one can't silently
+    // turn it into an expression terminator.
+    for i in 0 .. 256 {
+        let token: u8 = i.downcast_unchecked()
+        let (prec, tag) = infix_rule(token)
+        let (actual_prec, actual_tag) = infix(token)
+        assert!(prec == actual_prec && tag == actual_tag)
+        assert!(is_comparison(token) == (prec == COMPARISON_PREC))
     }
-    if token == lex::AND {
-        return (2, op::AND)
-    }
-    if token == lex::WITHIN || token == lex::NOT_WITHIN {
-        return (4, op::IN)
-    }
-    if token == lex::EQ {
-        return (4, op::EQ)
-    }
-    if token == lex::NE {
-        return (4, op::NE)
-    }
-    if token == lex::LESS {
-        return (4, op::LT)
-    }
-    if token == lex::LE {
-        return (4, op::LE)
-    }
-    if token == lex::GREATER {
-        return (4, op::GT)
-    }
-    if token == lex::GE {
-        return (4, op::GE)
-    }
-    if token == lex::PLUS {
-        return (5, op::ADD)
-    }
-    if token == lex::MINUS {
-        return (5, op::SUB)
-    }
-    if token == lex::STAR {
-        return (6, op::MUL)
-    }
-    if token == lex::FLOOR {
-        return (6, op::FLOOR)
-    }
-    if token == lex::PERCENT {
-        return (6, op::MOD)
-    }
-    if token == lex::POWER {
-        return (8, op::POW)
-    }
-    (0, 0)
 }

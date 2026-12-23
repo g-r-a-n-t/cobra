@@ -45,6 +45,14 @@ def expressions():
         "['a' == ['a'], [] == 0, {} != [], 'a' != 1]",
         repr("tabs\tand\nlines\r\\'\""), repr("it's fine"), repr("x"*70),
     )
+    # Exercise both orders of every pair of numeric infix operators.
+    # Keep the exponent chain small and division operands nonzero.
+    operators = ("or", "and", "==", "!=", "<", "<=", ">", ">=", "+", "-", "*", "//", "%", "**")
+    for left in operators:
+        for right in operators:
+            yield f"7 {left} 2 {right} 3"
+    yield from ("1 < 2 in [2]", "1 in [1] == [1]", "1 not in [1] == 1 // 0",
+                "2 in [2] not in [[1]]", "not 3 in [1] and 7", "-2 ** 2 ** 3")
     for value in ("'Cobra'", "[1,2,3,4,5]", "[]"):
         for bounds in (":", "::-1", ":-1:-1", "-1::-2", "2:-20:-1", "-40:40:2",
                        "3:1", "4:1:-2", "::2**200", "::-2**200", "1:3:"):
