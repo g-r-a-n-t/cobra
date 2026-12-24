@@ -13,7 +13,7 @@ That's a complete script. The last expression supplies the answer. `ether` conve
 
 **Once Cobra is deployed**, pass that line as text to the interpreter's `evalRepr(bytes)` method through [one RPC call](rpc.md). The contracts compile and execute it. You need neither the Fe toolchain nor a wallet for a read.
 
-**Today**, use a [compatible Fe build](development.md) from the repository root to try the native shell or a local EVM. There is no public interpreter address yet.
+**Today**, paste the line into the [offline playground](playground.md) and press **Run**. For the native shell, use a [compatible Fe build](development.md) from the repository root. There is no public interpreter address yet.
 
 ```sh
 make native

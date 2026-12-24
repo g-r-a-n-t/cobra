@@ -10,6 +10,7 @@ Cobra runs small Python-like programs on the Ethereum Virtual Machine. A script 
 
 | I want to… | Start with | What I need |
 | --- | --- | --- |
+| Run and edit examples offline | [Browser playground](playground.md) | A built HTML file and a browser |
 | Try syntax, formulas or functions | [Native shell](development.md#interactive-shell) | A local build of the CLI |
 | Read a real vault or quote a swap today | [Ethereum fork](quickstart.md#read-a-real-vault) | Fe, Anvil, Python 3 and an RPC endpoint |
 | Send source to an existing interpreter | [Call Cobra over RPC](rpc.md) | Its address and an RPC endpoint on the same chain |

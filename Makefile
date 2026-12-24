@@ -36,3 +36,11 @@ compare: all
 
 fork: all
 	ANVIL="$(ANVIL)" python3 -B tests/mainnet.py
+
+# Build a single, offline browser file. Node is only needed to package it.
+.PHONY: playground
+playground: private export PATH := $(PATH):$(HOME)/.local/bin
+playground: evm
+	npm --prefix playground ci --ignore-scripts --no-fund --no-audit
+	npm --prefix playground test
+	npm --prefix playground run build

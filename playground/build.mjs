@@ -1,0 +1,61 @@
+import { readFileSync, writeFileSync, readdirSync } from 'node:fs'
+import { build } from 'esbuild'
+import { icons } from 'lucide'
+import { contracts } from './contracts.mjs'
+import { examples } from './examples.mjs'
+
+const read = path => readFileSync(path, 'utf8')
+const url = (path, type) => 'data:' + type + ';base64,' + readFileSync(path).toString('base64')
+const font = family => url('node_modules/@fontsource-variable/' + family + '/files/' + family + '-latin-wght-normal.woff2', 'font/woff2')
+const escape = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+const packages = new Set(['lucide', '@fontsource-variable/inter', '@fontsource-variable/jetbrains-mono'])
+
+function icon(name) {
+  const elements = icons[name].map(([tag, props]) => {
+    const attrs = Object.entries(props).map(([k, v]) => k + '="' + v + '"').join(' ')
+    return '<' + tag + ' ' + attrs + '/>'
+  })
+  return '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">' + elements.join('') + '</svg>'
+}
+
+function button(item) {
+  return '<button class="example" data-script="' + item.name + '">' + icon(item.icon) + escape(item.title) + '</button>'
+}
+
+async function bundle(entry, values) {
+  const define = Object.fromEntries(Object.entries(values).map(([k, v]) => [k, JSON.stringify(v)]))
+  const result = await build({
+    entryPoints: [entry], platform: 'browser', target: 'es2022', format: 'iife',
+    bundle: true, minify: true, write: false, metafile: true, define,
+  })
+  for (const path of Object.keys(result.metafile.inputs)) {
+    const name = path.match(/^node_modules\/((?:@[^/]+\/)?[^/]+)\//)
+    if (name) packages.add(name[1])
+  }
+  return result.outputFiles[0].text
+}
+
+const worker = await bundle('worker.mjs', { CONTRACTS: contracts })
+const script = await bundle('app.mjs', { WORKER_SOURCE: worker, EXAMPLES: examples })
+const lock = JSON.parse(read('package-lock.json'))
+const licenses = ['Cobra\nhttps://github.com/g-r-a-n-t/cobra\n' + read('../LICENSE')]
+for (const name of [...packages].sort()) {
+  const folder = 'node_modules/' + name + '/'
+  const file = readdirSync(folder).find(s => /^license(\.md|\.txt)?$/i.test(s))
+  if (!file) throw Error('Missing license for ' + name)
+  const entry = lock.packages['node_modules/' + name]
+  licenses.push(name + ' ' + entry.version + '\n' + entry.resolved + '\n' + read(folder + file))
+}
+
+const fields = {
+  favicon: url('../assets/favicon.svg', 'image/svg+xml'),
+  logo: url('../assets/cobra-dark.svg', 'image/svg+xml'),
+  styles: read('style.css').replace('{{inter}}', font('inter')).replace('{{mono}}', font('jetbrains-mono')),
+  defi: examples.slice(0, 7).map(button).join(''),
+  language: examples.slice(7).map(button).join(''),
+  licenses: escape(licenses.join('\n\n')),
+  script: script.replace(/<\/script/gi, '<\\/script'),
+}
+const page = read('index.html').replace(/\{\{(\w+)\}\}/g, (_, name) => fields[name] ?? icon(name))
+writeFileSync('../out/cobra-playground.html', page)
+console.log('Wrote out/cobra-playground.html (' + Buffer.byteLength(page) + ' bytes)')

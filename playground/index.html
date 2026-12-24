@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; worker-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Cobra Playground</title>
+<link rel="icon" href="{{favicon}}">
+<style>{{styles}}</style>
+</head>
+<body>
+<header>
+  <button class="icon" id="menu" aria-label="Open examples" aria-expanded="false">{{Menu}}</button>
+  <img class="logo" src="{{logo}}" alt="Cobra">
+  <h1>Playground</h1>
+  <div class="fill"></div>
+  <button id="network" aria-label="Local EVM" class="subtle" data-open="market"><i class="light"></i>Local EVM {{ChevronDown}}</button>
+  <span class="divider"></span>
+  <button data-open="guide" class="subtle" aria-label="Quick reference">{{BookOpen}}<span>Quick reference</span></button>
+  <button id="run" class="run">{{Play}}<span>Run</span><kbd>Ctrl ↵</kbd></button>
+</header>
+
+<div id="workspace">
+  <div id="scrim"></div>
+  <nav id="sidebar" aria-label="Examples">
+    <div class="nav-heading"><h2>Examples</h2>
+      <button id="close-menu" class="icon" aria-label="Close examples">{{X}}</button>
+    </div>
+    <div class="groups">
+      <h3>DeFi</h3>
+      <div id="defi">{{defi}}</div>
+      <h3>Language</h3>
+      <div id="language">{{language}}</div>
+      <h3>Workspace</h3>
+      <button data-script="scratch" class="example">{{SquarePen}}Scratchpad</button>
+    </div>
+    <div class="nav-bottom">
+      <a href="https://github.com/g-r-a-n-t/cobra/tree/main/docs" target="_blank" rel="noopener noreferrer">
+        {{BookOpenText}} Documentation {{ArrowUpRight}}
+      </a>
+    </div>
+  </nav>
+
+  <main>
+    <div class="file-bar bar">
+      {{FileCode2}}<h2 id="filename"></h2><i id="dirty" title="Modified" hidden></i>
+      <div class="fill"></div>
+      <button id="reset" class="icon" title="Reset this example" aria-label="Reset this example">{{RotateCcw}}</button>
+      <button id="copy-code" class="icon" title="Copy code" aria-label="Copy code">{{Copy}}</button>
+      <button id="save" class="icon" title="Download script" aria-label="Download script">{{Download}}</button>
+    </div>
+    <div id="editor"></div>
+    <div id="arguments">
+      <div>
+        <label for="args">{{SlidersHorizontal}}Arguments</label>
+        <code>msg.args</code>
+      </div>
+      <input id="args" type="text" placeholder="Comma-separated integers or addresses" spellcheck="false"
+        autocapitalize="off" autocomplete="off" aria-describedby="hint" maxlength="6600">
+      <div id="hint"></div>
+    </div>
+  </main>
+
+  <aside aria-label="Results">
+    <div class="bar results-bar">
+      <button id="show-output" aria-pressed="true">{{Terminal}}Output</button>
+      <button id="show-image" aria-pressed="false">{{Binary}}Bytecode</button>
+      <div class="fill"></div>
+      <button id="copy-result" class="icon" title="Copy exact result" aria-label="Copy exact result">{{Copy}}</button>
+    </div>
+    <div class="inspector">
+      <section id="result" aria-live="polite">
+        <div class="status" id="status" data-state="running">
+          <span id="success">{{CircleCheck}}</span>
+          <span id="failure">{{CircleAlert}}</span>
+          <span id="waiting">{{Clock3}}</span>
+          <span id="state">Running</span>
+        </div>
+        <pre id="value"></pre>
+        <button id="location" class="link" hidden></button>
+      </section>
+      <section id="bytecode" hidden>
+        <div class="row"><h2 id="size">Cobra v1</h2><button class="icon" id="download-image" aria-label="Download bytecode" title="Download bytecode">{{Download}}</button></div>
+        <pre id="hex"></pre>
+      </section>
+      <section id="gas">
+        <div class="row"><h2>{{Fuel}}Gas used</h2><strong id="total">—</strong></div>
+        <div class="meter"><div id="compiled"></div><div id="executed"></div></div>
+        <div class="cost"><i></i>Compile<span id="compile-cost">—</span></div>
+        <div class="cost"><i></i>Execute<span id="run-cost">—</span></div>
+        <p>Local EVM calls, excluding transaction overhead.</p>
+      </section>
+      <section id="data">
+        <div class="row"><h2>{{Database}}Sample market</h2>
+          <button data-open="market" class="icon" title="View sample contracts" aria-label="View sample contracts">{{Info}}</button>
+        </div>
+        <div class="pair"><span class="token eth">♦</span><span class="token usd">$</span> WETH / USDC <code>0x2001</code></div>
+        <div class="reserve">WETH reserve <span>1,000</span></div>
+        <div class="reserve">USDC reserve <span>2,500,000</span></div>
+        <button data-open="market" class="link">All sample contracts {{ArrowRight}}</button>
+      </section>
+    </div>
+  </aside>
+</div>
+<footer>
+  <span>{{Cpu}}Osaka</span><span>Chain 31337</span>
+  <div class="fill"></div><span id="cursor"></span><span id="bytes"></span>
+  <button data-open="about">About Cobra</button>
+</footer>
+<div id="notice" role="status" hidden></div>
+
+<dialog id="market">
+  <form method="dialog"><h2>Local EVM</h2><button class="icon" aria-label="Close">{{X}}</button></form>
+  <p>Each run starts with a fresh simulated chain in this tab. Prices and balances are fixed examples. No wallet, live RPC requests or real transactions.</p>
+  <h3>Sample contracts</h3>
+  <dl>
+    <dt>0x1001 · USDC</dt><dd>6 decimals, balance 2,500 and allowance 1,000.</dd>
+    <dt>0x1002 · WETH</dt><dd>18 decimals, balance 2 and zero allowance.</dd>
+    <dt>0x2001 · V2 pool</dt><dd>Token 0 is USDC (2,500,000). Token 1 is WETH (1,000). Use raw units for quotes.</dd>
+    <dt>0x3001 · ETH / USD feed</dt><dd>2,500 USD, 8 decimals. Updated 30 seconds before the sample block.</dd>
+  </dl>
+  <p>Tokens return the same sample values for every owner and spender. Only the methods above are available. Try <code>erc20.try_balance_of</code> for an unknown address.</p>
+  <h3>Context</h3>
+  <p>Chain 31337, block 1, timestamp 1700000000. Base fee 1 gwei, gas price 2 gwei. The sender is <code>0xcafe</code> with 3 ETH. Cobra runs at <code>0xc002</code>.</p>
+</dialog>
+<dialog id="guide">
+  <form method="dialog"><h2>Quick reference</h2><button class="icon" aria-label="Close">{{X}}</button></form>
+  <p>The last expression is the result. Use spaces to indent blocks. Ctrl or ⌘ + Enter runs your code. Every run starts with empty state.</p>
+  <h3>Amounts and rounding</h3>
+  <pre>amount = units('12.50', 6)
+format_units(amount, 6)  # '12.500000'
+min_out(2_000, 50)       # 1990
+muldiv(5, 3, 2)          # 7
+ceildiv(7, 2)            # 4</pre>
+  <h3>Collections and functions</h3>
+  <pre>def double(x):
+    return 2 * x
+
+[double(i) for i in range(3)]</pre>
+  <h3>Arguments and checks</h3>
+  <p>Enter <code>2000, 50</code> in Arguments and try this script.</p>
+  <pre>quote, bps_limit = msg.args
+assert quote &gt; 0
+min_out(quote, bps_limit)</pre>
+  <h3>Read the sample market</h3>
+  <pre>raw = erc20.balance_of(0x1001, msg.sender)
+format_units(raw, 6)</pre>
+  <p>Numbers are signed 256-bit integers. Use <code>//</code> for division. Each script has 4,096 source bytes and 10,000 VM steps.</p>
+  <a href="https://github.com/g-r-a-n-t/cobra/blob/main/docs/language.md" target="_blank" rel="noopener noreferrer">Full language reference {{ArrowUpRight}}</a>
+</dialog>
+<dialog id="about">
+  <form method="dialog"><h2>About Cobra</h2><button class="icon" aria-label="Close">{{X}}</button></form>
+  <p>Cobra is a Python-like scripting language for the EVM. Both contracts are written in Fe. This file contains the actual compiler and interpreter running inside EthereumJS.</p>
+  <p>Compile gas covers <code>assemble(bytes)</code>, including its source map. Execute gas covers <code>executeReprWithArgs</code>. These are simulated call costs. Deployment, transaction fees and live protocols are excluded.</p>
+  <p>Edits stay in this tab until you close it. Download your script to keep it.</p>
+  <a href="https://github.com/g-r-a-n-t/cobra" target="_blank" rel="noopener noreferrer">Cobra on GitHub {{ArrowUpRight}}</a>
+  <details><summary>Licenses and sources</summary><p>Source archives for the included packages are listed with each license.</p><pre>{{licenses}}</pre></details>
+</dialog>
+<dialog id="confirm-reset">
+  <form method="dialog"><h2>Discard your edits?</h2></form>
+  <p>This resets only the active script and its arguments.</p>
+  <form method="dialog"><button value="cancel" class="subtle">Cancel</button><button value="reset" class="run">Reset script</button></form>
+</dialog>
+<script>{{script}}</script>
+</body>
+</html>

@@ -2,3 +2,4 @@
 /target/
 *.cob
 __pycache__/
+/playground/node_modules/
