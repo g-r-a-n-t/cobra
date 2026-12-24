@@ -161,107 +161,11 @@ impl Compiler {
                 self.emit(op::ADDRESS, 0, t.at)
                 return Ok(())
             },
-            "block" => match method {
-                "number" => eth::BLOCK_NUMBER,
-                "timestamp" => eth::TIMESTAMP,
-                "basefee" => eth::BASE_FEE,
-                "gaslimit" => eth::GAS_LIMIT,
-                _ => {
-                    return Err(unknown)
-                },
-            },
-            "chain" => {
-                if method != "id" {
-                    return Err(unknown)
-                }
-                eth::CHAIN_ID
-            },
-            "tx" => {
-                if method != "gasprice" {
-                    return Err(unknown)
-                }
-                eth::GAS_PRICE
-            },
-            "erc20" => match protocol_method {
-                "balance_of" => eth::BALANCE_OF,
-                "allowance" => eth::ALLOWANCE,
-                "approved" => eth::APPROVED,
-                "decimals" => eth::DECIMALS,
-                "total_supply" => eth::TOTAL_SUPPLY,
-                _ => {
-                    return Err(unknown)
-                },
-            },
-            "erc721" => match protocol_method {
-                "balance_of" => eth::BALANCE_OF,
-                "owner_of" => eth::OWNER_OF,
-                _ => {
-                    return Err(unknown)
-                },
-            },
-            "erc1155" => {
-                if protocol_method != "balance_of" {
-                    return Err(unknown)
-                }
-                eth::MULTI_BALANCE
-            },
-            "erc4626" => match protocol_method {
-                "asset" => eth::ASSET,
-                "total_assets" => eth::TOTAL_ASSETS,
-                "max_deposit" => eth::MAX_DEPOSIT,
-                "max_mint" => eth::MAX_MINT,
-                "max_withdraw" => eth::MAX_WITHDRAW,
-                "max_redeem" => eth::MAX_REDEEM,
-                "preview_deposit" => eth::PREVIEW_DEPOSIT,
-                "preview_mint" => eth::PREVIEW_MINT,
-                "preview_withdraw" => eth::PREVIEW_WITHDRAW,
-                "preview_redeem" => eth::PREVIEW_REDEEM,
-                "convert_to_assets" => eth::TO_ASSETS,
-                "convert_to_shares" => eth::TO_SHARES,
-                _ => {
-                    return Err(unknown)
-                },
-            },
-            "chainlink" => match protocol_method {
-                "latest" => eth::LATEST,
-                "decimals" => eth::DECIMALS,
-                _ => {
-                    return Err(unknown)
-                },
-            },
-            "uniswap_v2" => match protocol_method {
-                "reserves" => eth::RESERVES,
-                "quote" => eth::V2_QUOTE,
-                "token0" => eth::TOKEN0,
-                "token1" => eth::TOKEN1,
-                _ => {
-                    return Err(unknown)
-                },
-            },
-            "uniswap_v3" => match protocol_method {
-                "slot0" => eth::SLOT0,
-                "liquidity" => eth::LIQUIDITY,
-                "fee" => eth::POOL_FEE,
-                "token0" => eth::TOKEN0,
-                "token1" => eth::TOKEN1,
-                _ => {
-                    return Err(unknown)
-                },
-            },
-            "adapter" => match protocol_method {
-                "snapshot" => eth::SNAPSHOT,
-                _ => {
-                    return Err(unknown)
-                },
-            },
-            "aave" => match protocol_method {
-                "account" => eth::AAVE_ACCOUNT,
-                _ => {
-                    return Err(unknown)
-                },
-            },
             _ => {
-                return Err(unknown)
+                let Some(id) = qualified_builtin(scope, method, protocol_method) else {
+                    return Err(unknown)
+                }
+                id
             },
         }
         if eth::arity(id) > 0 {
@@ -280,20 +184,21 @@ impl Compiler {
 
     fn atom(mut self, _ level: u8, _ depth: usize) -> Result<Fault, ()> {
         let t = self.token()
-        if self.take(lex::STRING) {
+        self.pos += 1
+        if t.kind == lex::STRING {
             return self.text_literal(t)
         }
-        if self.take(lex::LBRACKET) || self.take(lex::LBRACE) {
+        if t.kind == lex::LBRACKET || t.kind == lex::LBRACE {
             return self.collection(t, depth)
         }
-        if self.take(lex::NUMBER) {
+        if t.kind == lex::NUMBER {
             return self.literal(t)
         }
-        if self.take(lex::TRUE) {
+        if t.kind == lex::TRUE {
             self.emit(op::TRUE, 0, t.at)
-        } else if self.take(lex::FALSE) {
+        } else if t.kind == lex::FALSE {
             self.emit(op::FALSE, 0, t.at)
-        } else if self.take(lex::OPEN) {
+        } else if t.kind == lex::OPEN {
             if self.take(lex::CLOSE) {
                 self.emit(op::TUPLE, 0, t.at)
             } else {
@@ -304,7 +209,6 @@ impl Compiler {
             || t.kind == lex::PLUS
             || t.kind == lex::INVERT
             || (level <= 3 && t.kind == lex::NOT) {
-            self.pos += 1
             let tag = if t.kind == lex::MINUS {
                 op::NEG
             } else if t.kind == lex::PLUS {
@@ -319,7 +223,7 @@ impl Compiler {
                 depth + 1,
             )?
             self.emit(tag, 0, t.at)
-        } else if self.take(lex::WORD) {
+        } else if t.kind == lex::WORD {
             if self.take(lex::OPEN) {
                 if let Some(f) = self.find_function(t) {
                     self.arguments(f.arity, t.at, depth)?
@@ -471,6 +375,102 @@ fn property(_ name: lex::Name) -> Option<(u8, usize)> {
         "keys" => Some((op::KEYS, 0)),
         "items" => Some((op::ITEMS, 0)),
         "values" => Some((op::VALUES, 0)),
+        _ => None,
+    }
+}
+
+// Block and transaction properties require the exact spelling. Only
+// protocol methods are matched with a leading try_ removed.
+fn qualified_builtin(
+    _ scope: lex::Name,
+    _ method: lex::Name,
+    _ protocol_method: lex::Name,
+) -> Option<usize> {
+    match scope {
+        "block" => match method {
+            "number" => Some(eth::BLOCK_NUMBER),
+            "timestamp" => Some(eth::TIMESTAMP),
+            "basefee" => Some(eth::BASE_FEE),
+            "gaslimit" => Some(eth::GAS_LIMIT),
+            _ => None,
+        },
+        "chain" => {
+            if method == "id" {
+                Some(eth::CHAIN_ID)
+            } else {
+                None
+            }
+        },
+        "tx" => {
+            if method == "gasprice" {
+                Some(eth::GAS_PRICE)
+            } else {
+                None
+            }
+        },
+        "erc20" => match protocol_method {
+            "balance_of" => Some(eth::BALANCE_OF),
+            "allowance" => Some(eth::ALLOWANCE),
+            "approved" => Some(eth::APPROVED),
+            "decimals" => Some(eth::DECIMALS),
+            "total_supply" => Some(eth::TOTAL_SUPPLY),
+            _ => None,
+        },
+        "erc721" => match protocol_method {
+            "balance_of" => Some(eth::BALANCE_OF),
+            "owner_of" => Some(eth::OWNER_OF),
+            _ => None,
+        },
+        "erc1155" => {
+            if protocol_method == "balance_of" {
+                Some(eth::MULTI_BALANCE)
+            } else {
+                None
+            }
+        },
+        "erc4626" => match protocol_method {
+            "asset" => Some(eth::ASSET),
+            "total_assets" => Some(eth::TOTAL_ASSETS),
+            "max_deposit" => Some(eth::MAX_DEPOSIT),
+            "max_mint" => Some(eth::MAX_MINT),
+            "max_withdraw" => Some(eth::MAX_WITHDRAW),
+            "max_redeem" => Some(eth::MAX_REDEEM),
+            "preview_deposit" => Some(eth::PREVIEW_DEPOSIT),
+            "preview_mint" => Some(eth::PREVIEW_MINT),
+            "preview_withdraw" => Some(eth::PREVIEW_WITHDRAW),
+            "preview_redeem" => Some(eth::PREVIEW_REDEEM),
+            "convert_to_assets" => Some(eth::TO_ASSETS),
+            "convert_to_shares" => Some(eth::TO_SHARES),
+            _ => None,
+        },
+        "chainlink" => match protocol_method {
+            "latest" => Some(eth::LATEST),
+            "decimals" => Some(eth::DECIMALS),
+            _ => None,
+        },
+        "uniswap_v2" => match protocol_method {
+            "reserves" => Some(eth::RESERVES),
+            "quote" => Some(eth::V2_QUOTE),
+            "token0" => Some(eth::TOKEN0),
+            "token1" => Some(eth::TOKEN1),
+            _ => None,
+        },
+        "uniswap_v3" => match protocol_method {
+            "slot0" => Some(eth::SLOT0),
+            "liquidity" => Some(eth::LIQUIDITY),
+            "fee" => Some(eth::POOL_FEE),
+            "token0" => Some(eth::TOKEN0),
+            "token1" => Some(eth::TOKEN1),
+            _ => None,
+        },
+        "adapter" => match protocol_method {
+            "snapshot" => Some(eth::SNAPSHOT),
+            _ => None,
+        },
+        "aave" => match protocol_method {
+            "account" => Some(eth::AAVE_ACCOUNT),
+            _ => None,
+        },
         _ => None,
     }
 }

@@ -200,8 +200,7 @@ impl Compiler {
             if offset / 32 == 255 {
                 return Err(Fault { code: LIMIT, at: t.at })
             }
-            self.pool.resize(offset + 32)
-            self.pool.write_be<i256>(offset: offset, value: n)
+            self.pool.extend_from_word(n.downcast_unchecked(), len: 32)
             self.emit(op::BIG, offset / 32, t.at)
         }
         Ok(())

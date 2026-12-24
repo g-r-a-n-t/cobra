@@ -166,6 +166,23 @@ fn name_lookup() {
 }
 
 #[test]
+fn constant_pool_layout() {
+    // v1 stores integers right-aligned and field names immediately after
+    // their length byte. A full-length name occupies the whole word.
+    let source = format!(
+        "state._A9 + 65536 + state.abcdefghijklmnopqrstuvwxyz12345",
+    )
+    let program = must(compile(source.span()))
+    assert!(program.image[3] == 3)
+    assert!(program.image.read_word(4) == 0x035f4139 << 224)
+    assert!(program.image.read_word(36) == 65536)
+    assert!(
+        program.image.read_word(68)
+            == 0x1f6162636465666768696a6b6c6d6e6f707172737475767778797a3132333435,
+    )
+}
+
+#[test]
 fn state_fields() {
     expect("state.missing", 0)
     expect(

@@ -23,8 +23,7 @@ impl Compiler {
             || self.find_function(t).is_some() {
             return self.iterable(depth, scoped)
         }
-        self.pos += 1
-        self.expect(lex::OPEN)?
+        self.pos += 2
         var plan = self.iterable(depth + 1, false)?
         if self.more_args() {
             let offset = self.allocate(Token::hidden(t.at))?
@@ -56,7 +55,7 @@ impl Compiler {
         if t.kind == lex::WORD
             && t.word() == "range"
             && self.tokens[self.pos + 1].kind == lex::OPEN {
-            self.pos += 1
+            self.pos += 2
             let base = self.range_args(t.at, depth)?
             return Ok(
                 Iteration { base, sequence: false, position: NO_SLOT, offset: NO_SLOT },
@@ -187,9 +186,9 @@ impl Compiler {
         }
     }
 
-    // Evaluate all arguments once, before the first iteration.
+    // The caller consumed range and its opening parenthesis. Evaluate all
+    // arguments once, before the first iteration.
     fn range_args(mut self, _ at: usize, _ depth: usize) -> Result<Fault, usize> {
-        self.expect(lex::OPEN)?
         let base = self.iter_slots(at, 3)?
         self.expr(depth + 1)?
         if self.more_args() {
@@ -240,10 +239,10 @@ impl Compiler {
                     break
                 }
             }
-            if kind == lex::OPEN || kind == lex::LBRACKET || kind == lex::LBRACE {
+            if lex::opens(kind) {
                 parens += 1
             }
-            if kind == lex::CLOSE || kind == lex::RBRACKET || kind == lex::RBRACE {
+            if lex::closes(kind) {
                 if parens == 0 { break }
                 parens -= 1
             }

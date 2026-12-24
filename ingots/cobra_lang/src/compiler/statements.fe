@@ -47,16 +47,22 @@ impl Compiler {
         if depth > 8 {
             return Err(Fault { code: LIMIT, at: self.token().at })
         }
-        while self.kind() != lex::END && self.kind() != lex::OUT {
+        while true {
             let t = self.token()
-            if self.take(lex::DEF) {
+            if t.kind == lex::END || t.kind == lex::OUT {
+                break
+            }
+            if t.kind == lex::DEF {
+                self.pos += 1
                 if depth > 0 || self.inside {
                     return Err(Fault { code: SYNTAX, at: t.at })
                 }
                 self.function()?
-            } else if self.take(lex::IF) {
+            } else if t.kind == lex::IF {
+                self.pos += 1
                 self.branch(t.at, depth)?
-            } else if self.take(lex::WHILE) {
+            } else if t.kind == lex::WHILE {
+                self.pos += 1
                 let start = self.pc()
                 self.expr(0)?
                 let skip = self.placeholder(op::IF_FALSE, t.at)
@@ -65,7 +71,8 @@ impl Compiler {
                 self.emit(op::JUMP, start, t.at)
                 self.patch(skip)
                 self.loop_else(jumps, depth)?
-            } else if self.take(lex::FOR) {
+            } else if t.kind == lex::FOR {
+                self.pos += 1
                 let targets = self.targets(false, 0)?
                 let plan = self.for_source(0, false)?
                 let base = plan.base
@@ -96,9 +103,9 @@ impl Compiler {
         if n > 31 || offset == 255 * 32 {
             return Err(Fault { code: LIMIT, at: field.at })
         }
-        self.pool.push(n.downcast_unchecked())
-        self.pool.extend_from(self.source.slice(offset: field.at, len: n))
-        self.pool.resize(offset + 32)
+        // A key is a length byte, the identifier and trailing zeroes.
+        let key = ((n as u256) << 248) | ((field.word() as u256) << (((31 - n) as u256) << 3))
+        self.pool.extend_from_word(key, len: 32)
         Ok(offset / 32)
     }
 
