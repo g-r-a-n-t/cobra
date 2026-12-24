@@ -1,0 +1,43 @@
+#![cfg(target = "evm")]
+use std::evm::{Call, Address}
+use cobra_lang::ethereum::{TokenRead, MarketRead, AdapterRead}
+
+// A reference adapter. Each field is measured in raw vault shares or
+// underlying units. Report a limited exit separately from book value.
+pub contract CobraVaultAdapter uses (call: Call) {
+    recv AdapterRead {
+        Snapshot { market, owner } -> (u256, u256, u256, u256)
+        uses (call)
+        {
+            let shares: u256 = call
+                .static(
+                    addr: market,
+                    gas: 150000,
+                    message: TokenRead::Balance { owner },
+                )
+            let assets: u256 = call
+                .static(
+                    addr: market,
+                    gas: 200000,
+                    message: MarketRead::ToAssets { amount: shares },
+                )
+            let limit: u256 = call
+                .static(
+                    addr: market,
+                    gas: 200000,
+                    message: MarketRead::MaxRedeem { account: owner },
+                )
+            let liquid = if shares < limit { shares } else { limit }
+            let proceeds: u256 = if liquid == 0 {
+                0
+            } else {
+                call.static(
+                    addr: market,
+                    gas: 200000,
+                    message: MarketRead::PreviewRedeem { amount: liquid },
+                )
+            }
+            (shares, assets, liquid, proceeds)
+        }
+    }
+}

@@ -3,13 +3,17 @@ from pathlib import Path
 import tempfile
 
 from differential import ROOT, amounts, assignment_cases, expressions, invoke, loop_cases, unpack_cases
+from markets import arithmetic, markets
 from evm_host import ACCOUNT, COMPILER, SENDER, account, local_evm, responder, script_requests, word
 
 
 def main():
     runtime = (ROOT / "out/evm/Cobra.runtime.bin").read_text().strip()
     compiler = (ROOT / "out/evm/CobraCompiler.runtime.bin").read_text().strip()
-    for name, code in (("Cobra", runtime), ("CobraCompiler", compiler)):
+    adapter = (ROOT / "out/evm/CobraVaultAdapter.runtime.bin").read_text().strip()
+    trader = (ROOT / "out/evm/CobraTrader.runtime.bin").read_text().strip()
+    for name, code in (("Cobra", runtime), ("CobraCompiler", compiler),
+                       ("CobraVaultAdapter", adapter), ("CobraTrader", trader)):
         size = len(bytes.fromhex(code))
         print(f"{name} runtime {size:,} bytes ({24_576 - size:,} bytes remaining)")
         assert size <= 24_576, name
@@ -325,6 +329,9 @@ def main():
         assert swapped["returnData"] == "0x" + (word(1) + word(21)).hex()
         print("Failed nested unpacking preserves previously committed fields")
 
+        arithmetic(check, fault)
+        rows = markets(rpc, override, check, fault, int(latest["timestamp"], 16))
+
         print("Osaka gas used, including transaction overhead")
         for contract, args, expected in [("CobraCompiler", "", compiler),
                                          ("Cobra", word(int(COMPILER, 16)).hex(), runtime)]:
@@ -332,6 +339,14 @@ def main():
             cost = gas_used({"from": SENDER, "data": "0x" + init + args}, expected)
             print(f"deploy {contract}: {cost:,}")
 
+        # Constructor checks that both addresses have code. Reuse the
+        # fixture address here. No swaps run during this cost measurement.
+        constructor = word(int(ACCOUNT, 16)) + word(int(COMPILER, 16))
+        for contract, args, expected in (("CobraVaultAdapter", "", adapter),
+                                         ("CobraTrader", constructor.hex(), trader)):
+            init = (ROOT / f"out/evm/{contract}.bin").read_text().strip()
+            cost = gas_used({"from": SENDER, "data": "0x" + init + args}, expected)
+            print(f"optional {contract}: {cost:,}")
         print("program                 compile      eval   execute")
         for name, text, expected in [
             ("arithmetic", "6 * 7", 42),
@@ -368,6 +383,12 @@ def main():
         source_cost = gas_used(request("evalRepr", watch.encode(), watch_args))
         image_cost = gas_used(request("executeRepr", watch_image, watch_args))
         print(f"{'watch (repr)':20} {compile_cost:10,} {source_cost:9,} {image_cost:9,}")
+
+        for name, text, image, args in rows:
+            cost = gas_used(request("compile", text.encode()))
+            source = gas_used(request("evalRepr", text.encode(), args))
+            replay = gas_used(request("executeRepr", image, args))
+            print(f"{name:20} {cost:10,} {source:9,} {replay:9,}")
 
         # Replay the README check-ins, carrying storage forward across three blocks.
         start = int(latest["timestamp"], 16) + 12

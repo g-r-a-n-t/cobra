@@ -1,0 +1,164 @@
+#![cfg(target = "evm")]
+use std::abi::{Bytes, dyn_array_from}
+use std::evm::{Address, Call, Ctx, erc20}
+use cobra_lang::ethereum::TokenRead
+use cobra_evm::Script
+use ingot::pair::Leg
+
+pub msg Trade {
+    #[selector = sol(
+        "swap(bytes,address,address,address,uint256,uint256,uint256)",
+    )]
+    Swap {
+        policy: Bytes,
+        input: Address,
+        via: Address,
+        output: Address,
+        amount: u256,
+        minimum: u256,
+        deadline: u256,
+    } -> u256,
+}
+
+fn balance(_ token: Address, _ owner: Address) -> u256 uses (call: Call) {
+    call.static(
+        addr: token,
+        gas: 100000,
+        message: TokenRead::Balance { owner },
+    )
+}
+
+// The policy is a read-only veto and may impose a stricter minimum.
+// It cannot select the spender, route, recipient or size of the trade.
+fn check_policy(
+    _ runtime: Address,
+    _ policy: own Bytes,
+    _ owner: Address,
+    _ input: Address,
+    _ via: Address,
+    _ output: Address,
+    _ amount: u256,
+    _ quote: u256,
+    _ minimum: u256,
+    _ deadline: u256,
+)
+uses (call: Call)
+{
+    let fields: [i256; 8] = [
+        owner.word().downcast_unchecked(),
+        input.word().downcast_unchecked(),
+        via.word().downcast_unchecked(),
+        output.word().downcast_unchecked(),
+        amount.downcast_unchecked(),
+        quote.downcast_unchecked(),
+        minimum.downcast_unchecked(),
+        deadline.downcast_unchecked(),
+    ]
+    let args = dyn_array_from(fields)
+    let (kind, floor): (u8, i256) = call
+        .static(
+            addr: runtime,
+            gas: 5000000,
+            message: Script::ExecuteWithArgs { image: policy, args },
+        )
+    assert!(
+        kind == cobra_lang::INTEGER && floor > 0,
+        "expected positive minimum",
+    )
+    assert!(floor <= quote.downcast_unchecked(), "policy minimum")
+}
+
+// One trader per owner. Tokens move from the owner straight to the
+// first pair and from the last pair straight back to the owner.
+pub contract CobraTrader uses (ctx: Ctx, call: mut Call) {
+    mut owner: Address,
+    mut runtime: Address,
+    mut factory: Address,
+    mut busy: bool,
+
+    init(interpreter: Address, market: Address)
+    uses (ctx, mut owner, mut runtime, mut factory)
+    {
+        assert!(
+            ctx.extcodesize(interpreter) > 0 && ctx.extcodesize(market) > 0,
+            "missing contract",
+        )
+        owner = ctx.caller()
+        runtime = interpreter
+        factory = market
+    }
+
+    recv Trade {
+        Swap { policy, input, via, output, amount, minimum, deadline } -> u256
+        uses (ctx, mut call, owner, runtime, factory, mut busy)
+        {
+            assert!(
+                ctx.caller().word() == owner.word() && !busy,
+                "unauthorized",
+            )
+            busy = true
+            assert!(
+                ctx.timestamp().as_seconds() <= deadline && deadline >> 255 == 0,
+                "deadline",
+            )
+            assert!(
+                amount > 0 && amount >> 112 == 0 && minimum > 0,
+                "invalid size",
+            )
+            assert!(
+                input.word() != 0 && output.word() != 0 && input.word() != output.word(),
+                "tokens",
+            )
+            assert!(
+                via.word() != input.word() && via.word() != output.word(),
+                "route",
+            )
+
+            let direct = via.word() == 0
+            let first = Leg::quote(factory, input, if direct { output } else { via }, amount)
+            let second = if direct {
+                None
+            } else {
+                Some(Leg::quote(factory, via, output, first.out))
+            }
+            let quote = match second {
+                Some(leg) => leg.out,
+                None => first.out,
+            }
+            assert!(quote >= minimum, "owner minimum")
+            check_policy(
+                runtime,
+                policy,
+                owner,
+                input,
+                via,
+                output,
+                amount,
+                quote,
+                minimum,
+                deadline,
+            )
+
+            let before = balance(input, owner)
+            let initial = balance(output, owner)
+            let sent = erc20::try_transfer_from(token: input, owner, receiver: first.pair, amount)
+            assert!(sent.is_ok(), "transfer failed")
+            if let Some(leg) = second {
+                first.swap(leg.pair)
+                leg.swap(owner)
+            } else {
+                first.swap(owner)
+            }
+            assert!(
+                balance(input, owner) + amount == before,
+                "unexpected debit",
+            )
+            assert!(
+                balance(output, owner) == initial + quote,
+                "unexpected credit",
+            )
+            busy = false
+            quote
+        }
+    }
+}

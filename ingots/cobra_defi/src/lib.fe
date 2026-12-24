@@ -1,0 +1,3 @@
+#![cfg(target = "evm")]
+pub use vault::CobraVaultAdapter
+pub use trader::{CobraTrader, Trade}

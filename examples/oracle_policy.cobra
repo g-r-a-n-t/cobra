@@ -1,0 +1,26 @@
+# Example for a pinned Ethereum fork. Require both USD feeds to have
+# eight decimals and round every intermediate floor toward the owner.
+def price(feed, max_age):
+    answer, updated = chainlink.latest(feed)
+    assert chainlink.decimals(feed) == 8 and answer > 0
+    assert 0 < updated <= block.timestamp
+    assert block.timestamp - updated <= max_age
+    return answer
+
+owner, token_in, via, token_out, amount, quote, minimum, deadline = msg.args
+assert chain.id == 1 and block.timestamp <= deadline <= block.timestamp + 10 minutes
+assert token_in == 0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2  # WETH
+dai = 0x6b175474e89094c44da98b954eedeac495271d0f
+usdc = 0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48
+eth_price = price(0x5f4ec3df9cbd43714fe2740f5e3616155c5b8419, 1 hour)
+if token_out == dai:
+    assert via == 0
+    out_price = price(0xaed0c38402a5d19df6e4c03f4e2dced6e29c1ee9, 1 day)
+    places = 18
+else:
+    assert token_out == usdc and via == dai
+    out_price = price(0x8fffffd4afb6115b954bd326cbe7b4ba576818f6, 1 day)
+    places = 6
+
+equivalent = scale_up(muldiv_up(amount, eth_price, out_price), 18, places)
+max(minimum, min_out(equivalent, 150))

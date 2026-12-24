@@ -1,9 +1,9 @@
 # The adjacent development build is optional. Override with make FE=/path/to/fe.
 FE ?= $(if $(wildcard ../fe-cobra-toolchain/target/release/fe),../fe-cobra-toolchain/target/release/fe,fe)
 ANVIL ?= $(if $(wildcard $(HOME)/.local/bin/anvil),$(HOME)/.local/bin/anvil,anvil)
-.PHONY: all native evm test compare check
+.PHONY: all native evm defi test compare check fork
 
-all: native evm
+all: native evm defi
 
 native:
 	$(FE) build --backend native -O 2 --out-dir out cobra
@@ -13,6 +13,11 @@ evm:
 	$(FE) build -O s --contract CobraCompiler --emit bytecode,runtime-bytecode,abi,sizes --out-dir out/evm cobra_evm
 	$(FE) build -O s --contract Cobra --emit bytecode,runtime-bytecode,abi,sizes --out-dir out/evm cobra_evm
 
+# Independent, optional contracts. The core interpreter only reads.
+defi:
+	$(FE) build -O s --contract CobraVaultAdapter --emit bytecode,runtime-bytecode,abi,sizes --out-dir out/evm cobra_defi
+	$(FE) build -O s --contract CobraTrader --emit bytecode,runtime-bytecode,abi,sizes --out-dir out/evm cobra_defi
+
 check:
 	$(FE) fmt --check ingots
 	$(FE) check --backend native .
@@ -21,9 +26,12 @@ check:
 test: check native
 	$(FE) test --backend native --grouped --jobs 1 -O 0 ingots/cobra_lang ingots/cobra
 	$(FE) test --backend native --grouped --jobs 1 -O 2 ingots/cobra_lang ingots/cobra
-	$(FE) test --grouped --jobs 1 -O 0 ingots/cobra_lang ingots/cobra_evm
-	$(FE) test --grouped --jobs 1 -O 2 ingots/cobra_lang ingots/cobra_evm
+	$(FE) test --grouped --jobs 1 -O 0 ingots/cobra_lang ingots/cobra_evm ingots/cobra_defi
+	$(FE) test --grouped --jobs 1 -O 2 ingots/cobra_lang ingots/cobra_evm ingots/cobra_defi
 	python3 -B tests/differential.py
 
 compare: all
 	ANVIL="$(ANVIL)" python3 -B tests/evm.py
+
+fork: all
+	ANVIL="$(ANVIL)" python3 -B tests/mainnet.py

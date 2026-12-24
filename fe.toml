@@ -5,4 +5,5 @@ members = [
     { path = "ingots/cobra_lang", name = "cobra_lang" },
     { path = "ingots/cobra", name = "cobra" },
     { path = "ingots/cobra_evm", name = "cobra_evm" },
+    { path = "ingots/cobra_defi", name = "cobra_defi" },
 ]

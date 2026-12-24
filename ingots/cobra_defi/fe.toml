@@ -1,0 +1,7 @@
+[ingot]
+name = "cobra_defi"
+version = "0.1.0"
+
+[dependencies]
+cobra_lang = true
+cobra_evm = true

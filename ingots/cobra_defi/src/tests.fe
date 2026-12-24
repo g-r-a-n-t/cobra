@@ -1,0 +1,229 @@
+#![cfg(target = "evm")]
+use std::abi::Bytes
+use std::evm::{Address, Call, Ctx, Wei, erc20}
+use ingot::{CobraTrader, Trade}
+use ingot::pair::{Factory, Exchange}
+use cobra_evm::{Cobra, CobraCompiler}
+use cobra_lang::ethereum::TokenRead
+
+// Test balances and allowances are real storage. Check that an
+// unsuccessful second leg undoes the first transfer and swap.
+msg Coin {
+    #[selector = sol("balanceOf(address)")]
+    Balance { holder: Address } -> u256,
+    #[selector = sol("transfer(address,uint256)")]
+    Send { dest: Address, amount: u256 } -> bool,
+    #[selector = sol("transferFrom(address,address,uint256)")]
+    Spend { holder: Address, dest: Address, amount: u256 } -> bool,
+    #[selector = sol("approve(address,uint256)")]
+    Approve { spender: Address, amount: u256 } -> bool,
+}
+
+contract TestCoin uses (ctx: Ctx) {
+    mut balances: StorageMap<Address, u256>,
+    mut limits: StorageMap<(Address, Address), u256>,
+
+    init() uses (ctx, mut balances) { balances.set(key: ctx.caller(), value: 100000) }
+
+    recv Coin {
+        Balance { holder } -> u256 uses (balances) {
+            balances.get(key: holder)
+        }
+        Send { dest, amount } -> bool uses (mut balances, ctx) {
+            let sender = ctx.caller()
+            let debit = balances.get(key: sender) - amount
+            balances.set(key: sender, value: debit)
+            let credit = balances.get(key: dest) + amount
+            balances.set(key: dest, value: credit)
+            true
+        }
+        Spend { holder, dest, amount } -> bool uses (mut balances, mut limits, ctx) {
+            let key = (holder, ctx.caller())
+            let remaining = limits.get(key) - amount
+            limits.set(key, value: remaining)
+            let debit = balances.get(key: holder) - amount
+            balances.set(key: holder, value: debit)
+            let credit = balances.get(key: dest) + amount
+            balances.set(key: dest, value: credit)
+            true
+        }
+        Approve { spender, amount } -> bool uses (mut limits, ctx) {
+            limits.set(key: (ctx.caller(), spender), value: amount)
+            true
+        }
+    }
+}
+
+msg PairView {
+    #[selector = sol("token0()")]
+    First -> Address,
+    #[selector = sol("token1()")]
+    Second -> Address,
+    #[selector = sol("getReserves()")]
+    Reserves -> (u256, u256, u256),
+}
+
+contract TestPair uses (ctx: Ctx, call: mut Call) {
+    mut a: Address,
+    mut b: Address,
+
+    init(first: Address, second: Address)
+    uses (mut a, mut b)
+    {
+        a = first
+        b = second
+    }
+
+    recv PairView {
+        First -> Address uses (a) {
+            a
+        }
+        Second -> Address uses (b) {
+            b
+        }
+        Reserves -> (u256, u256, u256) {
+            (10000, 10000, 0)
+        }
+    }
+
+    recv Exchange {
+        Swap { amount0, amount1, recipient, data }
+        uses (a, b, ctx, mut call)
+        {
+            assert!(data.span().is_empty())
+            let token = if amount0 > 0 { a } else { b }
+            erc20::safe_transfer(token, receiver: recipient, amount: amount0 + amount1)
+        }
+    }
+}
+
+contract TestFactory {
+    mut x: Address,
+    mut y: Address,
+    mut start: Address,
+
+    init(first: Address, second: Address, input: Address)
+    uses (mut x, mut y, mut start)
+    {
+        x = first
+        y = second
+        start = input
+    }
+
+    recv Factory {
+        Pair { input, output } -> Address uses (start, x, y) {
+            if input.word() == start.word() { x } else { y }
+        }
+    }
+}
+
+fn balance(_ asset: Address, _ who: Address) -> u256
+uses (evm: mut std::evm::Evm)
+{
+    evm.static(
+        addr: asset,
+        gas: 100000,
+        message: TokenRead::Balance { owner: who },
+    )
+}
+
+fn order<T: std::io::Display>(
+    _ input: Address,
+    _ via: Address,
+    _ output: Address,
+    _ text: T,
+    _ minimum: u256,
+) -> Trade::Swap {
+    let src = format!(text)
+    let Ok(program) = cobra_lang::compile(src.span()) else {
+        core::panic_code(1)
+    }
+    let policy = Bytes::from_payload(source: program.image.span())
+    Trade::Swap { policy, input, via, output, amount: 100, minimum, deadline: 9999999999 }
+}
+
+#[test]
+fn atomic_trade() uses (evm: mut std::evm::Evm) {
+    let owner = evm.address()
+    let a = evm.create2<TestCoin>(value: Wei::zero(), args: (), salt: 1)
+    let b = evm.create2<TestCoin>(value: Wei::zero(), args: (), salt: 2)
+    let c = evm.create2<TestCoin>(value: Wei::zero(), args: (), salt: 3)
+    let x = evm.create2<TestPair>(value: Wei::zero(), args: (a, b), salt: 4)
+    let y = evm.create2<TestPair>(value: Wei::zero(), args: (c, b), salt: 5)
+    let factory = evm.create2<TestFactory>(value: Wei::zero(), args: (x, y, a), salt: 6)
+    let compiler = evm.create2<CobraCompiler>(value: Wei::zero(), args: (), salt: 7)
+    let interpreter = evm.create2<Cobra>(value: Wei::zero(), args: (compiler,), salt: 8)
+    let trader = evm.create2<CobraTrader>(value: Wei::zero(), args: (interpreter, factory), salt: 9)
+    assert!(
+        evm.call(
+            addr: a,
+            gas: 100000,
+            value: Wei::zero(),
+            message: Coin::Approve { spender: trader, amount: 100 },
+        ),
+    )
+    assert!(
+        evm.call(
+            addr: b,
+            gas: 100000,
+            value: Wei::zero(),
+            message: Coin::Send { dest: x, amount: 10000 },
+        ),
+    )
+
+    // With no output tokens at the second pair, the swap reverts.
+    let failed = evm
+        .try_call(
+            addr: trader,
+            gas: 8000000,
+            value: Wei::zero(),
+            message: order(a, b, c, "msg.args[6]", 90),
+        )
+    assert!(!failed.success())
+    assert!(balance(a, owner) == 100000 && balance(a, x) == 0)
+    assert!(balance(b, x) == 10000 && balance(b, y) == 0)
+    assert!(
+        evm.call(
+            addr: c,
+            gas: 100000,
+            value: Wei::zero(),
+            message: Coin::Send { dest: y, amount: 10000 },
+        ),
+    )
+    let strict = evm
+        .try_call(
+            addr: trader,
+            gas: 8000000,
+            value: Wei::zero(),
+            message: order(a, b, c, "1000", 90),
+        )
+    assert!(!strict.success())
+    let low = evm
+        .try_call(
+            addr: trader,
+            gas: 8000000,
+            value: Wei::zero(),
+            message: order(a, b, c, "1", 1000),
+        )
+    assert!(!low.success())
+    let wrong = evm
+        .try_call(
+            addr: trader,
+            gas: 8000000,
+            value: Wei::zero(),
+            message: order(a, b, c, "True", 90),
+        )
+    assert!(!wrong.success())
+    // The original allowance must still be usable. Both paths through
+    // the pair's token ordering are exercised by the opposite second leg.
+    let result: u256 = evm
+        .call(
+            addr: trader,
+            gas: 8000000,
+            value: Wei::zero(),
+            message: order(a, b, c, "assert msg.args[4]==100\nmsg.args[5]", 90),
+        )
+    assert!(result == 96 && balance(c, owner) == 90096)
+    assert!(balance(a, x) == 100 && balance(a, owner) == 99900)
+    assert!(balance(b, y) == 98 && balance(b, x) == 9902)
+}

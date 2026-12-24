@@ -1,0 +1,7 @@
+# The trader supplies these values. The caller sets the hard minimum.
+owner, token_in, via, token_out, amount, quote, minimum, deadline = msg.args
+assert block.timestamp <= deadline <= block.timestamp + 10 minutes
+assert erc20.balance_of(token_in, owner) >= amount
+assert erc20.approved(token_in, owner, msg.sender, amount)
+assert quote >= minimum
+minimum

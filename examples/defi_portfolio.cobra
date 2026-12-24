@@ -1,0 +1,29 @@
+# One wallet, one token, one vault denominated in that token, one
+# configured price feed, and one Aave V3 pool. Keep pool units separate.
+owner, token, vault, feed, pool, max_age = msg.args
+assert erc4626.asset(vault) == token and vault != token
+price, updated = chainlink.latest(feed)
+assert price > 0 and 0 < updated <= block.timestamp
+assert block.timestamp - updated <= max_age
+
+places = erc20.decimals(token)
+price_places = chainlink.decimals(feed)
+assert places <= 76 and price_places <= 76
+cash = erc20.balance_of(token, owner)
+shares = erc20.balance_of(vault, owner)
+assets = erc4626.convert_to_assets(vault, shares)
+liquid = min(shares, erc4626.max_redeem(vault, owner))
+redeemable = erc4626.preview_redeem(vault, liquid) if liquid else 0
+value = muldiv(cash + assets, price, 10 ** places)
+
+collateral, debt, credit, threshold, ltv, health = aave.account(pool, owner)
+{
+    'wallet': format_units(cash, places),
+    'vault': format_units(assets, places),
+    'redeemable': format_units(redeemable, places),
+    'wallet_and_vault_value': format_units(value, price_places),
+    'price_updated': updated,
+    'aave_collateral_base': collateral,
+    'aave_debt_base': debt,
+    'health_factor': format_units(health, 18) if debt else 'no debt',
+}

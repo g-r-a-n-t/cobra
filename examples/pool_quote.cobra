@@ -1,0 +1,11 @@
+# Exact input, in raw token units. Check direction before quoting.
+pair, token_in, token_out, amount, tolerance = msg.args
+a, b = uniswap_v2.token0(pair), uniswap_v2.token1(pair)
+assert a != b
+assert (token_in, token_out) in [(a, b), (b, a)]
+x, y, updated = uniswap_v2.reserves(pair)
+if token_in == b:
+    x, y = y, x
+quote = uniswap_v2.quote(amount, x, y)
+assert quote > 0
+quote, min_out(quote, tolerance), price_impact(muldiv(amount, y, x), quote)

@@ -1,0 +1,70 @@
+#![cfg(target = "evm")]
+use std::abi::Bytes
+use std::evm::{Address, Call, Wei}
+use cobra_lang::ethereum::MarketRead
+
+pub(ingot) msg Factory {
+    #[selector = sol("getPair(address,address)")]
+    Pair { input: Address, output: Address } -> Address,
+}
+
+pub(ingot) msg Exchange {
+    #[selector = sol("swap(uint256,uint256,address,bytes)")]
+    Swap { amount0: u256, amount1: u256, recipient: Address, data: Bytes },
+}
+
+pub(ingot) struct Leg { pub(ingot) pair: Address, pub(ingot) out: u256, reverse: bool }
+
+impl Copy for Leg {}
+
+impl Leg {
+    // Resolve only through the deployment's factory. Reject a pair that
+    // reports different tokens or cannot fit the post-swap input reserve.
+    pub(ingot) fn quote(
+        _ factory: Address,
+        _ input: Address,
+        _ output: Address,
+        _ amount: u256,
+    ) -> Self
+    uses (call: Call)
+    {
+        let pair: Address = call
+            .static(
+                addr: factory,
+                gas: 80000,
+                message: Factory::Pair { input, output },
+            )
+        assert!(pair.word() != 0, "missing pair")
+        let a: Address = call.static(addr: pair, gas: 50000, message: MarketRead::Token0 {})
+        let b: Address = call.static(addr: pair, gas: 50000, message: MarketRead::Token1 {})
+        let reverse = a.word() == output.word()
+        if reverse {
+            assert!(b.word() == input.word(), "pair input")
+        } else {
+            assert!(
+                a.word() == input.word() && b.word() == output.word(),
+                "pair tokens",
+            )
+        }
+        let (r0, r1, _): (u256, u256, u256) = call
+            .static(addr: pair, gas: 80000, message: MarketRead::Reserves {})
+        let (x, y) = if reverse { (r1, r0) } else { (r0, r1) }
+        let Some(out) = cobra_lang::ethereum::v2_quote(amount, x, y) else {
+            revert("bad reserves")
+        }
+        assert!(out > 0, "empty quote")
+        Self { pair, out, reverse }
+    }
+
+    pub(ingot) fn swap(self, _ recipient: Address) uses (call: mut Call) {
+        let amount0 = if self.reverse { self.out } else { 0 }
+        let amount1 = if self.reverse { 0 } else { self.out }
+        let data = Bytes::from_payload(source: MemSpan::empty())
+        call.call(
+            addr: self.pair,
+            gas: 500000,
+            value: Wei::zero(),
+            message: Exchange::Swap { amount0, amount1, recipient, data },
+        )
+    }
+}

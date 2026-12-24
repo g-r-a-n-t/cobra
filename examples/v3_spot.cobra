@@ -1,0 +1,24 @@
+# Bound the V3 spot value in raw output units. This excludes fees and
+# price impact. It cannot predict execution across liquidity changes.
+pool, token_in, amount = msg.args
+a, b = uniswap_v3.token0(pool), uniswap_v3.token1(pool)
+assert a != b and token_in in (a, b) and amount > 0
+root, tick = uniswap_v3.slot0(pool)
+assert root > 0 and uniswap_v3.liquidity(pool) > 0
+
+# Price is root squared over 2**192. When the square exceeds 254 bits,
+# divide both sides by 2**66 and keep both rounding directions.
+factor = 1 if root < 2**127 else 2**66
+base = 2**192 // factor
+lower = muldiv(root, root, factor)
+upper = muldiv_up(root, root, factor)
+if token_in == a:
+    token_out = b
+    low = muldiv(amount, lower, base)
+    high = muldiv_up(amount, upper, base)
+else:
+    # Inverting the price also reverses the bounds.
+    token_out = a
+    low = muldiv(amount, base, upper)
+    high = muldiv_up(amount, base, lower)
+token_out, low, high, tick, uniswap_v3.fee(pool)
