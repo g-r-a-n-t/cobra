@@ -1,0 +1,132 @@
+use super::{must, compile, eval, Context, DEFAULT_FUEL}
+use ingot::{op, prepare, interpret, ethereum}
+
+// Two references to the same two-word literal, both skipped at runtime.
+// Its last byte is the last byte before the first instruction.
+#[test]
+fn check_text_during_preparation() {
+    var raw = MemBuffer::new(4 + 64 + 9)
+    raw.write_be<u32>(offset: 0, value: 0x43420102)
+    raw[4] = 63
+    for i in 5 .. 68 {
+        raw[i] = 65
+    }
+    raw[68] = op::JUMP
+    raw[70] = 3
+    raw[71] = op::TEXT
+    raw[74] = op::TEXT
+    for b in [9, 10, 13, 32, 126] {
+        raw[67] = b
+        let _ = must(prepare(raw.span()))
+    }
+    for b in [0, 8, 11, 12, 14, 31, 127, 255] {
+        raw[67] = b
+        let Err(e) = prepare(raw.span()) else {
+            core::panic_code(1)
+        }
+        assert!(e.code == ingot::BYTECODE && e.at == 1)
+    }
+    raw[67] = 65
+    raw[4] = 64
+    let Err(e) = prepare(raw.span()) else {
+        core::panic_code(1)
+    }
+    assert!(e.code == ingot::BYTECODE && e.at == 1)
+}
+
+#[test]
+fn failed_runs_preserve_prepared_fields() {
+    let src = format!(
+        "state.a += 1\nstate.b = 2 * state.a\nassert msg.sender\nstate.b",
+    )
+    let program = must(compile(src.span()))
+    var work = must(prepare(program.image.span()))
+    work.load_field(0, 10)
+    work.load_field(1, -1)
+    let args = MemSpan::empty()
+    let ctx = Context { sender: 1, address: 0 }
+    let first = must(
+        interpret(mut work, ctx, DEFAULT_FUEL, args, ethereum::offline),
+    )
+    assert!(must(first.scalar()).number == 22)
+    let Err(e) = interpret(
+        mut work,
+        Context::empty(),
+        DEFAULT_FUEL,
+        args,
+        ethereum::offline,
+    ) else {
+        core::panic_code(1)
+    }
+    assert!(e.code == ingot::ASSERTION)
+    assert!(work.field(0).value == 11 && work.field(1).value == 22)
+    let fuel = program.offsets.len() - 1
+    let Err(e) = interpret(mut work, ctx, fuel, args, ethereum::offline) else {
+        core::panic_code(1)
+    }
+    assert!(e.code == ingot::FUEL && e.at == fuel)
+    assert!(work.field(0).value == 11 && work.field(1).value == 22)
+    let last = must(
+        interpret(mut work, ctx, DEFAULT_FUEL, args, ethereum::offline),
+    )
+    assert!(must(last.scalar()).number == 24)
+    assert!(
+        work.field(0).original == 10 && work.field(1).original == -1,
+    )
+}
+
+// A full-width tuple is valid. Keeping a left operand live across its
+// evaluation consumes one extra slot in otherwise well-formed bytecode.
+#[test]
+fn operand_stack_limit() {
+    var source = format!("1 + len((")
+    for _ in 0 .. ingot::MAX_STACK {
+        source.extend_from(format!("1,").span())
+    }
+    source.extend_from(format!("))").span())
+    let ctx = Context::empty()
+    assert!(
+        must(eval(source.span().tail(4), ctx, DEFAULT_FUEL)).number == 64,
+    )
+    let Err(e) = eval(source.span(), ctx, DEFAULT_FUEL) else {
+        core::panic_code(1)
+    }
+    assert!(e.code == ingot::LIMIT && e.at == source.len() - 4)
+}
+
+#[test]
+fn bounded_builders() {
+    // Append one scalar per trip. The attempted 2,048th element crosses
+    // the expanded size limit before the loop runs out of instructions.
+    var raw = MemBuffer::new(16)
+    raw.write_be<u32>(offset: 0, value: 0x43420100)
+    raw[4] = op::LIST
+    raw[7] = op::SMALL
+    raw[10] = op::APPEND
+    raw[13] = op::JUMP
+    raw[15] = 1
+    let Err(e) = ingot::execute(raw.span(), Context::empty(), DEFAULT_FUEL) else {
+        core::panic_code(1)
+    }
+    assert!(e.code == ingot::LIMIT && e.at == 2)
+
+    // A full dictionary can still replace an existing value. Construct
+    // the initial pairs directly to keep this boundary test linear.
+    let heap = ingot::collections::Heap::new()
+    var dict = ingot::collections::Builder::new(ingot::DICT)
+    let count = (ingot::collections::MAX_WEIGHT - 1) / 2
+    for i in 0 .. count {
+        dict.items.push(ingot::Value::int(i.downcast_unchecked()))
+        dict.items.push(ingot::Value::int(0))
+    }
+    let key = ingot::Value::int(0)
+    let value = ingot::Value::int(-1)
+    must(dict.put(heap, key, value, 8))
+    let Err(e) = dict.put(heap, value, key, 9) else {
+        core::panic_code(1)
+    }
+    assert!(e.code == ingot::LIMIT && e.at == 9)
+    assert!(
+        dict.items.len() == count * 2 && dict.items[1].number == -1,
+    )
+}

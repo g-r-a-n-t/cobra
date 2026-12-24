@@ -72,3 +72,12 @@ test('sample balances, missing code and local state', async () => {
   assert.equal((await execute('state.counter += 1\nstate.counter')).output, '1')
   assert.equal((await execute('state.counter')).output, '0')
 })
+
+test('a stack limit points to the first operand over budget', async () => {
+  const tuple = '(' + '1,'.repeat(64) + ')'
+  assert.equal((await execute('len(' + tuple + ')')).output, '64')
+  const source = '1 + len(' + tuple + ')'
+  const { error } = await execute(source)
+  assert.equal(error.code, 4)
+  assert.equal(error.byte, source.lastIndexOf('1'))
+})

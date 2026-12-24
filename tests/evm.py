@@ -5,8 +5,44 @@ import tempfile
 
 from differential import ROOT, amounts, assignment_cases, expressions, invoke, loop_cases, unpack_cases
 from docs import snippets
+from images import image_cases
 from markets import arithmetic, markets
 from evm_host import ACCOUNT, COMPILER, SENDER, account, local_evm, responder, script_requests, word
+
+
+def check_commit_isolation(rpc, override, request, compile_image, signature):
+    # Exercise two owners of the same key in a single simulated block. Each
+    # rejected commit has already reached the store before the error occurs.
+    def tx(method, image, owner=SENDER):
+        return {**request(method, image), "from": owner}
+
+    other = account(0x2001)
+    seed = compile_image(b"state.n += 7\nstate.n")
+    read = compile_image(b"state.n")
+    preview = compile_image(b"state.n += 100\nstate.n")
+    wrong_type = compile_image(b"state.n = 80\n[1]")
+    # An extra literal leaves a nonempty stack at the end of a valid script.
+    unfinished = seed + bytes([0, 0, 1])
+    end = (len(unfinished) - 4 - 32 * unfinished[3]) // 3
+    calls = [
+        (tx("commit", seed), 7),
+        (tx("preview", preview), 107),
+        (tx("commit", wrong_type), (15, 0)),
+        (tx("commit", unfinished), (9, end)),
+        (tx("commit", preview, other), 100),
+        (tx("execute", read), 0),
+        (tx("preview", read), 7),
+        (tx("commit", seed), 14),
+        (tx("preview", read, other), 100),
+    ]
+    block = {"stateOverrides": override, "calls": [tx for tx, _ in calls]}
+    results = rpc("eth_simulateV1", {"blockStateCalls": [block]}, "latest")[0]["calls"]
+    for i, ((_, expected), result) in enumerate(zip(calls, results, strict=True)):
+        success = isinstance(expected, int)
+        data = ("0x" + (word(1) + word(expected)).hex() if success else
+                signature + (word(expected[0]) + word(expected[1])).hex())
+        assert int(result["status"], 16) == success and result["returnData"] == data, (i, result)
+    print("Failed result and final stack checks preserve caller-specific state")
 
 
 def main():
@@ -115,6 +151,9 @@ def main():
             assert check("msg.args", tuple(args), args) == words
         fault("execute", words, 4, 0, [1]*65)
         fault("eval", b"msg.args", 4, 0, [0]*65)
+        # Argument bounds take precedence even when the payload is invalid.
+        for method in ("eval", "evalRepr", "execute", "executeRepr", "preview", "commit"):
+            fault(method, b"?", 4, 0, [0]*65)
         fault("eval", b"msg.args[1]", 16, 8, [1])
         delta = check("a,b=msg.args\na-b", -13, [3, 16])
         assert call("execute", delta, [300, 9]) == word(1) + word(291)
@@ -131,6 +170,8 @@ def main():
         for i, n in ((0, 100), (1, 7), (3, 8)):
             assert results[i]["returnData"] == "0x" + (word(1) + word(n)).hex()
         print("All six argument entry points agree on replay, limits and state rollback")
+
+        check_commit_isolation(rpc, override, request, compile_image, signature)
 
         nested = b"1 if 0 else " * 17 + b"42"
         fault("compile", nested, 4, nested.rindex(b"0"))
@@ -179,7 +220,12 @@ def main():
         fault("compile", b"if True:\n1", 2, 9)
         fault("execute", b"CB\x01\x00\xff\x00\x00", 9, 0)
         fault("execute", b"CB\x01\x00\x06\x00\x00", 10, 0)
-        print("Contract error codes and byte offsets agree")
+        for image, expected in image_cases():
+            if isinstance(expected, int):
+                assert call("execute", image) == word(1) + word(expected)
+            else:
+                fault("execute", image, *expected)
+        print("Contract error codes, byte offsets and image boundaries agree")
 
         # Context is supplied on each execution, never baked into the image.
         # Genesis header and eth_call timestamps can differ in Anvil.

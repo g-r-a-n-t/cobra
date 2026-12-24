@@ -118,6 +118,10 @@ uses (ctx: Ctx, records: StorageMap<(Address, u256), i256>)
 // A DynArray<i256> is a length word followed by signed 32-byte words.
 // Pass the borrowed payload through to the VM without another ABI copy.
 fn inputs(_ args: DynArray<i256>) -> ref MemSpan {
+    // Reject oversized calls before compiling, preparing or loading storage.
+    if args.len() > cobra_lang::MAX_ARGS {
+        revert_error(CobraError { code: cobra_lang::LIMIT, at: 0 })
+    }
     args.encoded_span().tail(32)
 }
 
@@ -234,8 +238,9 @@ pub contract Cobra uses (ctx: Ctx, call: Call) {
         CommitWithArgs { image, args } -> (u8, i256)
         uses (ctx, call, mut records)
         {
+            let values = inputs(args)
             var work = staged(image.span())
-            let answer = result(scalar(mut work, inputs(args)))
+            let answer = result(scalar(mut work, values))
             persist(work, ctx.caller())
             answer
         }

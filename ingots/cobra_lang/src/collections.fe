@@ -13,7 +13,6 @@ use ingot::{
     INDEX_ERROR,
     KEY_ERROR,
     ZERO_STEP,
-    BYTECODE,
 }
 
 // Objects are immutable once interned. A builder cannot be loaded as a
@@ -21,7 +20,7 @@ use ingot::{
 const MAX_ITEMS: usize = 4096
 const MAX_OBJECTS: usize = 512
 const MAX_DEPTH: usize = 8
-const MAX_WEIGHT: usize = 2048
+pub(ingot) const MAX_WEIGHT: usize = 2048
 
 struct Object { items: MemVec<Value>, weight: usize, depth: usize }
 
@@ -48,6 +47,10 @@ impl Builder {
                 return Ok(())
             }
             i += 2
+        }
+        // Replacing a key above needs no new nodes, even at capacity.
+        if self.items.len() + 2 >= MAX_WEIGHT {
+            return Err(Fault { code: LIMIT, at })
         }
         self.items.push(key)
         self.items.push(value)
@@ -105,14 +108,11 @@ impl Heap {
         Ok(Value { kind, number: index.downcast_unchecked() })
     }
 
+    // Only prepared literals and host-formatted ASCII enter here.
     pub(ingot) fn text(mut self, _ src: MemSpan, _ at: usize) -> Result<Fault, Value> {
         var builder = Builder::new(TEXT)
         for i in 0 .. src.len() {
-            let b = src[i]
-            if (b < 32 && b != 9 && b != 10 && b != 13) || b > 126 {
-                return Err(Fault { code: BYTECODE, at })
-            }
-            builder.items.push(Value::int(b.downcast_unchecked()))
+            builder.items.push(Value::int(src[i].downcast_unchecked()))
         }
         self.save(builder, at)
     }

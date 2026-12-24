@@ -32,6 +32,22 @@ pub(ingot) fn lookup(_ fields: MemVec<Field>, _ key: u256) -> Option<usize> {
     None
 }
 
+// A literal can span several words. Its length byte belongs to the pool,
+// and the payload must end before the first instruction.
+fn valid_text(_ image: MemSpan, _ pos: usize, _ start: usize) -> bool {
+    let end = pos + 1 + (image[pos] as usize)
+    if end > start {
+        return false
+    }
+    for i in pos + 1 .. end {
+        let b = image[i]
+        if (b < 32 && b != 9 && b != 10 && b != 13) || b > 126 {
+            return false
+        }
+    }
+    true
+}
+
 // Check all operands, including unreachable instructions, before execution.
 // All jumps are instruction indices, so none can land inside an operand.
 pub fn prepare(_ image: MemSpan) -> Result<Fault, Prepared> {
@@ -50,6 +66,9 @@ pub fn prepare(_ image: MemSpan) -> Result<Fault, Prepared> {
     if count == 0 || count > MAX_CODE || code.len() % 3 != 0 {
         return Err(Fault { code: BYTECODE, at: 0 })
     }
+    // Up to 255 pool words. Check each referenced string once, even
+    // when many instructions point to it. Other words may be arbitrary.
+    var checked_text: u256 = 0
     for at in 0 .. count {
         let tag = code[at * 3]
         let arg = code.read_be<u16>(at * 3 + 1) as usize
@@ -76,8 +95,13 @@ pub fn prepare(_ image: MemSpan) -> Result<Fault, Prepared> {
             }
             true
         } else if tag == op::TEXT {
-            let pos = 4 + arg * 32
-            arg < constants && pos + 1 + (image[pos] as usize) <= start
+            if arg >= constants {
+                return Err(Fault { code: BYTECODE, at })
+            }
+            let bit = (1 as u256) << (arg as u256)
+            let ok = checked_text & bit != 0 || valid_text(image, 4 + arg * 32, start)
+            checked_text |= bit
+            ok
         } else if tag == op::BUILTIN {
             arg <= ethereum::LAST_BUILTIN
         } else if tag == op::ENTRY {

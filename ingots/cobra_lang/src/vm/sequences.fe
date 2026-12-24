@@ -45,7 +45,7 @@ pub(ingot) fn apply(
             return Err(Fault { code, at })
         }
         if stack.len() + arg > MAX_STACK {
-            return Err(bad)
+            return Err(Fault { code: ingot::LIMIT, at })
         }
         for i in 0 .. arg {
             let index = Value::int((arg - 1 - i).downcast_unchecked())

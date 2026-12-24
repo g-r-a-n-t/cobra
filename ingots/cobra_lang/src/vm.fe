@@ -1,5 +1,5 @@
 use ingot::ethereum::{self, Query}
-use ingot::collections::{Heap, Builder}
+use ingot::collections::{Heap, Builder, MAX_WEIGHT}
 use ingot::{TEXT, LIST, DICT, TYPE_ERROR}
 use ingot::{
     Context,
@@ -74,6 +74,8 @@ impl Output {
     }
 }
 
+/// A successful run updates prepared field values. On failure they retain
+/// their pre-run values, including changes from earlier successful runs.
 pub fn interpret<F: Fn(Query) -> Result<Fault, MemBuffer>>(
     _ prepared: mut Prepared,
     _ ctx: Context,
@@ -138,6 +140,11 @@ uses F::E
     let instructions = code.len() / 3
     if entry >= instructions || locals.len() != MAX_SLOTS {
         return Err(malformed)
+    }
+    // Stage at most 16 fields until the final stack and frame checks pass.
+    var fields: MemVec<Field> = MemVec::new()
+    if !prepared.fields.is_empty() {
+        fields.extend_from_slice(prepared.fields.as_slice())
     }
     var stack: MemVec<Value> = MemVec::with_capacity(8)
     var frames: MemVec<Frame> = MemVec::new()
@@ -275,17 +282,17 @@ uses F::E
             continue
         } else if tag == op::STATE_LOAD || tag == op::STATE_STORE {
             let key = image.read_be<u256>(4 + arg * 32)
-            let Some(index) = lookup(prepared.fields, key) else {
+            let Some(index) = lookup(fields, key) else {
                 return Err(bad)
             }
             if tag == op::STATE_LOAD {
-                stack.push(Value::int(prepared.fields[index].value))
+                stack.push(Value::int(fields[index].value))
             } else {
                 let value = pop(mut stack, floor, at)?
                 if value.kind != ingot::INTEGER {
                     return Err(type_error)
                 }
-                prepared.fields[index].value = value.number
+                fields[index].value = value.number
             }
         } else if tag == op::TEXT {
             let pos = 4 + 32 * arg
@@ -293,7 +300,7 @@ uses F::E
             stack.push(heap.text(image.slice(offset: pos + 1, len: len), at)?)
         } else if tag == op::LIST || tag == op::DICT {
             if builders.len() >= MAX_STACK {
-                return Err(bad)
+                return Err(Fault { code: ingot::LIMIT, at })
             }
             builders.push(Builder::new(if tag == op::LIST { LIST } else { DICT }))
         } else if tag == op::FINISH || tag == op::APPEND || tag == op::PUT {
@@ -309,13 +316,14 @@ uses F::E
             if tag == op::FINISH {
                 stack.push(heap.save(builders.pop().unwrap(), at)?)
             } else {
-                if stack.len() <= floor || builders[len - 1].items.len() >= 2048 {
-                    return Err(bad)
-                }
-                let value = stack.pop().unwrap()
+                let value = pop(mut stack, floor, at)?
                 if tag == op::APPEND {
                     if builders[len - 1].kind != LIST {
                         return Err(bad)
+                    }
+                    // Even a flat list needs one node for the list itself.
+                    if builders[len - 1].items.len() >= MAX_WEIGHT - 1 {
+                        return Err(Fault { code: ingot::LIMIT, at })
                     }
                     builders[len - 1].items.push(value)
                 } else {
@@ -413,11 +421,12 @@ uses F::E
             stack.push(value)
         }
         if stack.len() > MAX_STACK {
-            return Err(bad)
+            return Err(Fault { code: ingot::LIMIT, at })
         }
     }
     if !frames.is_empty() || !stack.is_empty() || !builders.is_empty() {
         return Err(Fault { code: BYTECODE, at: pc })
     }
+    prepared.fields = fields
     Ok(result)
 }
