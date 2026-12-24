@@ -62,9 +62,7 @@ pub(ingot) fn apply(
             }
         } else {
             var tuple = Builder::new(ingot::TUPLE)
-            for i in first .. top {
-                tuple.items.push(stack[i])
-            }
+            tuple.items.extend_from_slice(stack.as_slice().tail(first))
             stack.truncate(first)
             stack.push(heap.save(tuple, at)?)
         }

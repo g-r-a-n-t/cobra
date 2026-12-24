@@ -99,11 +99,18 @@ uses F::E
 }
 
 pub(ingot) fn slots() -> MemVec<Value> {
-    var locals: MemVec<Value> = MemVec::with_capacity(MAX_SLOTS)
-    for _ in 0 .. MAX_SLOTS {
-        locals.push(Value::none())
-    }
+    // Value::none() is all zeroes. resize also clears reused frame slots.
+    var locals: MemVec<Value> = MemVec::new()
+    locals.resize(MAX_SLOTS)
     locals
+}
+
+// A malformed program must never pop an operand from a caller's frame.
+fn pop(_ stack: mut MemVec<Value>, _ floor: usize, _ at: usize) -> Result<Fault, Value> {
+    if stack.len() <= floor {
+        return Err(Fault { code: BYTECODE, at })
+    }
+    Ok(stack.pop().unwrap())
 }
 
 // The native shell reuses a private copy of the previous globals. Contract
@@ -128,7 +135,8 @@ uses F::E
     let start = prepared.start
     let image = prepared.image.span()
     let code = image.tail(start)
-    if entry >= code.len() / 3 || locals.len() != MAX_SLOTS {
+    let instructions = code.len() / 3
+    if entry >= instructions || locals.len() != MAX_SLOTS {
         return Err(malformed)
     }
     var stack: MemVec<Value> = MemVec::with_capacity(8)
@@ -139,51 +147,121 @@ uses F::E
     var result = Value::none()
     var pc = entry
     var remaining = fuel
-    while pc < code.len() / 3 {
+    while pc < instructions {
         let at = pc
         if remaining == 0 {
             return Err(Fault { code: FUEL, at })
         }
         remaining -= 1
-        let tag = code[pc * 3]
-        let arg = code.read_be<u16>(pc * 3 + 1) as usize
+        let offset = pc * 3
+        let tag = code[offset]
+        let arg = code.read_be<u16>(offset + 1) as usize
         pc += 1
         let bad = Fault { code: BYTECODE, at }
-        let unknown = Fault { code: NAME, at }
-        // Frames share allocations, with separate locals and operand stacks.
-        // Bytecode can never pop a caller's operands, even on malformed paths.
-        if tag == op::ENTRY {
-            return Err(bad)
-        }
-        if tag == op::CALL {
-            if frames.len() >= ingot::MAX_CALLS {
-                return Err(Fault { code: ingot::LIMIT, at })
-            }
-            let layout = code.read_be<u16>(arg * 3 + 1) as usize
-            let argc = layout / 256
-            let count = layout % 256
-            if stack.len() < floor + argc {
+        let type_error = Fault { code: TYPE_ERROR, at }
+        if tag >= op::LOAD && tag <= op::ADVANCE {
+            let unknown = Fault { code: NAME, at }
+            let slot = base + arg
+            let last = if tag >= op::MORE { slot + 2 } else { slot }
+            if last >= locals.len() {
                 return Err(bad)
             }
-            frames.push(
-                    Frame { resume: pc, base, floor, builders: builders.len() },
-                )
-            base = locals.len()
-            floor = stack.len() - argc
-            for i in 0 .. argc {
-                locals.push(stack[floor + i])
+            if tag == op::STORE {
+                locals[slot] = pop(mut stack, floor, at)?
+            } else if tag == op::LOAD {
+                if locals[slot].kind == NONE {
+                    return Err(unknown)
+                }
+                stack.push(locals[slot])
+            } else {
+                let cur = locals[slot]
+                let stop = locals[slot + 1]
+                let stride = locals[slot + 2]
+                if cur.kind == NONE || stop.kind == NONE || stride.kind == NONE {
+                    return Err(unknown)
+                }
+                if cur.kind >= TEXT || stop.kind >= TEXT || stride.kind >= TEXT {
+                    return Err(type_error)
+                }
+                let current = cur.number
+                let end = stop.number
+                let step = stride.number
+                if step == 0 {
+                    return Err(Fault { code: ZERO_STEP, at })
+                }
+                if tag == op::MORE {
+                    let more = if step > 0 {
+                        current < end
+                    } else {
+                        current > end
+                    }
+                    stack.push(Value::boolean(more))
+                } else {
+                    // A step beyond the representable range also crosses the stop.
+                    let next = match current.checked_add(step) {
+                        Some(n) => n,
+                        None => end,
+                    }
+                    locals[slot] = Value::int(next)
+                }
             }
-            stack.truncate(floor)
-            for _ in argc .. count {
-                locals.push(Value::none())
+        } else if tag == op::JUMP {
+            pc = arg
+        } else if tag >= op::IF_FALSE && tag <= op::OR {
+            let rhs = pop(mut stack, floor, at)?
+            // OR jumps on truth. AND and IF_FALSE jump on falsehood.
+            // Short-circuit expressions retain the value they return.
+            if heap.truth(rhs) == (tag == op::OR) {
+                pc = arg
+                if tag != op::IF_FALSE {
+                    stack.push(rhs)
+                }
             }
-            pc = arg + 1
-            continue
-        }
-        if tag == op::MISSING {
-            return Err(Fault { code: ingot::NO_RETURN, at })
-        }
-        if tag == op::RETURN {
+        } else if arithmetic::is_binary(tag) {
+            // Reuse the left operand's slot for the result.
+            if stack.len() < floor + 2 {
+                return Err(bad)
+            }
+            let rhs = stack.pop().unwrap()
+            let top = stack.len() - 1
+            let lhs = stack[top]
+            let value = if lhs.kind >= TEXT || rhs.kind >= TEXT || arithmetic::needs_heap(tag) {
+                heap.binary(tag, lhs, rhs, at)?
+            } else {
+                binary(tag, lhs, rhs, at)?
+            }
+            stack[top] = value
+        } else if tag >= op::ENTRY && tag <= op::MISSING {
+            // Frames share allocations, with separate locals and operand stacks.
+            // Bytecode can never pop a caller's operands, even on malformed paths.
+            if tag == op::CALL {
+                if frames.len() >= ingot::MAX_CALLS {
+                    return Err(Fault { code: ingot::LIMIT, at })
+                }
+                let layout = code.read_be<u16>(arg * 3 + 1) as usize
+                let argc = layout / 256
+                let count = layout % 256
+                if stack.len() < floor + argc {
+                    return Err(bad)
+                }
+                frames.push(
+                        Frame { resume: pc, base, floor, builders: builders.len() },
+                    )
+                base = locals.len()
+                floor = stack.len() - argc
+                locals.extend_from_slice(stack.as_slice().tail(floor))
+                stack.truncate(floor)
+                locals.resize(base + count)
+                pc = arg + 1
+                continue
+            }
+            if tag == op::MISSING {
+                return Err(Fault { code: ingot::NO_RETURN, at })
+            }
+            if tag != op::RETURN {
+                // A call always skips ENTRY. Reaching it directly is malformed.
+                return Err(bad)
+            }
             let Some(saved) = frames.pop() else {
                 return Err(bad)
             }
@@ -195,16 +273,7 @@ uses F::E
             base = saved.base
             floor = saved.floor
             continue
-        }
-        let slot = base + arg
-        if tag >= op::LOAD && tag <= op::ADVANCE {
-            let last = if tag >= op::MORE { slot + 2 } else { slot }
-            if last >= locals.len() {
-                return Err(bad)
-            }
-        }
-        let type_error = Fault { code: TYPE_ERROR, at }
-        if tag == op::STATE_LOAD || tag == op::STATE_STORE {
+        } else if tag == op::STATE_LOAD || tag == op::STATE_STORE {
             let key = image.read_be<u256>(4 + arg * 32)
             let Some(index) = lookup(prepared.fields, key) else {
                 return Err(bad)
@@ -212,10 +281,7 @@ uses F::E
             if tag == op::STATE_LOAD {
                 stack.push(Value::int(prepared.fields[index].value))
             } else {
-                if stack.len() <= floor {
-                    return Err(bad)
-                }
-                let value = stack.pop().unwrap()
+                let value = pop(mut stack, floor, at)?
                 if value.kind != ingot::INTEGER {
                     return Err(type_error)
                 }
@@ -224,9 +290,6 @@ uses F::E
         } else if tag == op::TEXT {
             let pos = 4 + 32 * arg
             let len = image[pos] as usize
-            if pos + 1 + len > start {
-                return Err(bad)
-            }
             stack.push(heap.text(image.slice(offset: pos + 1, len: len), at)?)
         } else if tag == op::LIST || tag == op::DICT {
             if builders.len() >= MAX_STACK {
@@ -268,27 +331,15 @@ uses F::E
             var stop = Value::none()
             var first = Value::none()
             if arg & 4 != 0 {
-                if stack.len() <= floor {
-                    return Err(bad)
-                }
-                step = stack.pop().unwrap()
+                step = pop(mut stack, floor, at)?
             }
             if arg & 2 != 0 {
-                if stack.len() <= floor {
-                    return Err(bad)
-                }
-                stop = stack.pop().unwrap()
+                stop = pop(mut stack, floor, at)?
             }
             if arg & 1 != 0 {
-                if stack.len() <= floor {
-                    return Err(bad)
-                }
-                first = stack.pop().unwrap()
+                first = pop(mut stack, floor, at)?
             }
-            if stack.len() <= floor {
-                return Err(bad)
-            }
-            let collection = stack.pop().unwrap()
+            let collection = pop(mut stack, floor, at)?
             stack.push(heap.slice(collection, first, stop, step, at)?)
         } else if tag == op::SMALL {
             stack.push(Value::int(arg.downcast_unchecked()))
@@ -300,46 +351,6 @@ uses F::E
             stack.push(Value::int(ctx.address))
         } else if tag == op::SENDER {
             stack.push(Value::int(ctx.sender))
-        } else if tag == op::LOAD {
-            if locals[slot].kind == NONE {
-                return Err(unknown)
-            }
-            stack.push(locals[slot])
-        } else if tag == op::MORE || tag == op::ADVANCE {
-            if locals[slot].kind == NONE
-                || locals[slot + 1].kind == NONE
-                || locals[slot + 2].kind == NONE {
-                return Err(unknown)
-            }
-            if locals[slot].kind >= TEXT
-                || locals[slot + 1].kind >= TEXT
-                || locals[slot + 2].kind >= TEXT {
-                return Err(type_error)
-            }
-            let current = locals[slot].number
-            let end = locals[slot + 1].number
-            let step = locals[slot + 2].number
-            if step == 0 {
-                return Err(Fault { code: ZERO_STEP, at })
-            }
-            if tag == op::MORE {
-                stack.push(
-                        Value::boolean(if step > 0 {
-                                current < end
-                            } else {
-                                current > end
-                            }),
-                    )
-            } else {
-                // A step beyond the representable range also crosses the stop.
-                let next = match current.checked_add(step) {
-                    Some(n) => n,
-                    None => end,
-                }
-                locals[slot] = Value::int(next)
-            }
-        } else if tag == op::JUMP {
-            pc = arg
         } else if tag == op::BUILTIN || tag == op::TRY_READ {
             let result = ethereum::apply(arg, mut stack, floor, mut heap, at, read)
             let value = if tag == op::TRY_READ {
@@ -363,23 +374,15 @@ uses F::E
                 sequences::apply(tag, arg, mut stack, floor, mut heap, at)?
             }
         } else {
-            if stack.len() <= floor {
-                return Err(bad)
-            }
-            let Some(rhs) = stack.pop() else {
-                return Err(bad)
-            }
+            let rhs = pop(mut stack, floor, at)?
             let n = rhs.number
             if tag == op::DISCARD {
                 continue
-            }
-            if tag == op::LEN {
+            } else if tag == op::LEN {
                 if rhs.kind < TEXT {
                     return Err(type_error)
                 }
                 stack.push(Value::int(heap.size(rhs).downcast_unchecked()))
-            } else if tag == op::STORE {
-                locals[slot] = rhs
             } else if tag == op::OUT {
                 if !frames.is_empty() {
                     return Err(bad)
@@ -389,42 +392,17 @@ uses F::E
                 if !heap.truth(rhs) {
                     return Err(Fault { code: ASSERTION, at })
                 }
-            } else if tag == op::IF_FALSE {
-                if !heap.truth(rhs) {
-                    pc = arg
-                }
-            } else if tag == op::AND || tag == op::OR {
-                if heap.truth(rhs) == (tag == op::OR) {
-                    pc = arg
-                    stack.push(rhs)
-                }
             } else if tag == op::NOT {
                 stack.push(Value::boolean(!heap.truth(rhs)))
-            } else if ((tag >= op::NEG && tag <= op::ABS) || tag == op::INVERT)
-                && rhs.kind >= TEXT {
+            } else if rhs.kind >= TEXT {
                 return Err(type_error)
             } else if tag == op::INVERT {
                 stack.push(Value::int(!n))
             } else if tag == op::POS || (tag == op::ABS && n >= 0) {
                 stack.push(Value::int(n))
-            } else if tag == op::NEG || tag == op::ABS {
-                stack.push(number((0 as i256).checked_sub(n), at)?)
             } else {
-                if stack.len() <= floor {
-                    return Err(bad)
-                }
-                let Some(lhs) = stack.pop() else {
-                    return Err(bad)
-                }
-                if lhs.kind >= TEXT
-                    || rhs.kind >= TEXT
-                    || tag == op::IN
-                    || tag == op::INDEX
-                    || tag == op::ITER_ITEM {
-                    stack.push(heap.binary(tag, lhs, rhs, at)?)
-                } else {
-                    stack.push(binary(tag, lhs, rhs, at)?)
-                }
+                // NEG or ABS of a negative integer.
+                stack.push(number((0 as i256).checked_sub(n), at)?)
             }
         }
         if stack.len() > MAX_STACK {

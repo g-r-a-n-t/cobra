@@ -8,10 +8,10 @@ all: native evm
 native:
 	$(FE) build --backend native -O 2 --out-dir out cobra
 
-# Keep room for new syntax in the compiler. Replayed scripts only run Cobra.
+# Both contracts have independent runtime size limits.
 evm:
 	$(FE) build -O s --contract CobraCompiler --emit bytecode,runtime-bytecode,abi,sizes --out-dir out/evm cobra_evm
-	$(FE) build -O 2 --contract Cobra --emit bytecode,runtime-bytecode,abi,sizes --out-dir out/evm cobra_evm
+	$(FE) build -O s --contract Cobra --emit bytecode,runtime-bytecode,abi,sizes --out-dir out/evm cobra_evm
 
 check:
 	$(FE) fmt --check ingots

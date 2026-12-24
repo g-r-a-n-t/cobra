@@ -19,7 +19,11 @@ impl Program {
 struct Function { name: Token, entry: usize, arity: usize }
 impl Copy for Function {}
 
-struct Iteration { base: usize, sequence: bool, position: Option<usize>, offset: Option<usize> }
+// Legal local indices are 0 .. MAX_SLOTS. Use the first invalid index
+// for optional compiler temporaries so each one fits in a single word.
+const NO_SLOT: usize = MAX_SLOTS
+
+struct Iteration { base: usize, sequence: bool, position: usize, offset: usize }
 
 struct Targets { first: usize, width: usize }
 impl Copy for Targets {}
@@ -46,6 +50,9 @@ struct Compiler {
 
 pub fn compile(_ source: MemSpan) -> Result<Fault, Program> {
     let (tokens, last_if, _) = lex::scan(source)?
+    // Estimate one instruction per token. Both buffers can grow when
+    // lowering a comprehension or another construct with implicit work.
+    let capacity = tokens.len()
     var c = Compiler {
         source: MemBuffer::from_span(source),
         tokens,
@@ -57,8 +64,8 @@ pub fn compile(_ source: MemSpan) -> Result<Fault, Program> {
         inside: false,
         loop_jumps: None,
         pool: MemBuffer::empty(),
-        code: MemBuffer::empty(),
-        offsets: MemVec::new(),
+        code: MemBuffer::with_capacity(3 * capacity + 32),
+        offsets: MemVec::with_capacity(capacity),
     }
     c.lines(0)?
     if c.pc() == 0 {
@@ -69,10 +76,8 @@ pub fn compile(_ source: MemSpan) -> Result<Fault, Program> {
     }
     let n = c.pool.len() / 32
     var image = MemBuffer::with_capacity(4 + c.pool.len() + c.code.len())
-    image.push(67)
-    image.push(66)
-    image.push(1)
-    image.push(n.downcast_unchecked())
+    // "CB", version 1 and the number of 32-byte constants.
+    image.extend_from_word(0x43420100 | (n as u256), len: 4)
     image.extend_from(c.pool.span())
     image.extend_from(c.code.span())
     Ok(Program { image, offsets: c.offsets })
@@ -159,9 +164,8 @@ impl Compiler {
         self.offsets.len()
     }
     fn emit(mut self, _ tag: u8, _ arg: usize, _ at: usize) {
-        self.code.push(tag)
-        self.code.push((arg / 256).downcast_unchecked())
-        self.code.push((arg % 256).downcast_unchecked())
+        // Each v1 instruction occupies the low three bytes of a word.
+        self.code.extend_from_word(((tag as u256) << 16) | (arg as u256), len: 3)
         self.offsets.push(at)
     }
     // Return the instruction index so its operand can be filled in later.

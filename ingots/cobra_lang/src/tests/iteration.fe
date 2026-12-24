@@ -73,6 +73,12 @@ fn enumerate_loops() {
 
 #[test]
 fn enumerate_comprehensions() {
+    // The outer parentheses are part of the binding. The two hidden
+    // enumerate slots and the chained comparison temporary are distinct.
+    expect(
+        "sum(i*v for (i,v) in enumerate(range(3,0,-1),7) if 7<=i<9)",
+        37,
+    )
     displays(
         "i=5\nx=[2,4]\npairs=[[i,x] for i,x in enumerate(x,i)]\n[pairs,i,x]",
         "[[[5, 2], [6, 4]], 5, [2, 4]]",

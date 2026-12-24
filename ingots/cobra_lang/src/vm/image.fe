@@ -55,6 +55,14 @@ pub fn prepare(_ image: MemSpan) -> Result<Fault, Prepared> {
         let arg = code.read_be<u16>(at * 3 + 1) as usize
         let valid = if tag == op::SMALL {
             true
+        } else if tag == op::BIG {
+            arg < constants
+        } else if tag <= op::STORE {
+            arg < MAX_SLOTS
+        } else if tag <= op::ADVANCE {
+            arg + 2 < MAX_SLOTS
+        } else if tag <= op::OR {
+            arg <= count
         } else if tag == op::STATE_LOAD || tag == op::STATE_STORE {
             if arg >= constants {
                 return Err(Fault { code: BYTECODE, at })
@@ -70,14 +78,6 @@ pub fn prepare(_ image: MemSpan) -> Result<Fault, Prepared> {
         } else if tag == op::TEXT {
             let pos = 4 + arg * 32
             arg < constants && pos + 1 + (image[pos] as usize) <= start
-        } else if tag == op::BIG {
-            arg < constants
-        } else if tag <= op::STORE {
-            arg < MAX_SLOTS
-        } else if tag <= op::ADVANCE {
-            arg + 2 < MAX_SLOTS
-        } else if tag <= op::OR {
-            arg <= count
         } else if tag == op::BUILTIN {
             arg <= ethereum::LAST_BUILTIN
         } else if tag == op::ENTRY {
@@ -86,14 +86,14 @@ pub fn prepare(_ image: MemSpan) -> Result<Fault, Prepared> {
             arg < count && code[arg * 3] == op::ENTRY
         } else if tag == op::TRY_READ {
             ethereum::token_read(arg)
-        } else if tag >= op::GET && tag <= op::ARGS {
-            arg == 0
-        } else if tag <= op::INVERT {
-            arg == 0 || (tag == op::SLICE && arg <= 7)
+        } else if tag == op::UNPACK || tag == op::REVERSE {
+            arg >= 2 && arg <= MAX_STACK
         } else if tag == op::TUPLE {
             arg <= MAX_STACK
+        } else if tag == op::SLICE {
+            arg <= 7
         } else {
-            (tag == op::UNPACK || tag == op::REVERSE) && arg >= 2 && arg <= MAX_STACK
+            tag <= op::ARGS && arg == 0
         }
         if !valid {
             return Err(Fault { code: BYTECODE, at })

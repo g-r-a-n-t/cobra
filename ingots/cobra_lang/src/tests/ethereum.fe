@@ -160,6 +160,17 @@ fn builtin_signatures() {
         start = ends[inputs]
     }
 
+    // TRY_READ is limited to these v1 operations, including approved.
+    // A high operand must not alias the low bits of the packed table.
+    for id in 0 .. 64 {
+        let token = id == 9 || id == 10 || id == 12 || id == 13 || (id >= 21 && id <= 23)
+        assert!(ingot::ethereum::token_read(id) == token)
+    }
+    fails("block.try_number", ingot::NAME)
+    fails("msg.try_args", ingot::NAME)
+    fails("erc721.try_allowance(1,2,3)", ingot::NAME)
+    fails("erc20.try_owner_of(1,2)", ingot::NAME)
+
     // IDs can exceed 160 bits in either position. Addresses cannot.
     fails("erc721.owner_of(1, 2**200)", ingot::NO_CHAIN)
     fails("erc1155.balance_of(1, 2, 2**200)", ingot::NO_CHAIN)

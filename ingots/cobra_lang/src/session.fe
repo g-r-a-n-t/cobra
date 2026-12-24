@@ -43,9 +43,7 @@ impl Session {
             },
         }
         var globals: MemVec<Value> = MemVec::with_capacity(ingot::MAX_SLOTS)
-        for i in 0 .. self.globals.len() {
-            globals.push(self.globals[i])
-        }
+        globals.extend_from_slice(self.globals.as_slice())
         var prepared = match ingot::vm::prepare(program.image.span()) {
             Ok(p) => p,
             Err(e) => {

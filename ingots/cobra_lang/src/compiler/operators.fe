@@ -27,6 +27,19 @@ fn infix_rule(_ token: u8) -> (u8, u8) {
         lex::FLOOR => (10, op::FLOOR),
         lex::PERCENT => (10, op::MOD),
         lex::POWER => (12, op::POW),
+        // Precedence zero ends an expression. A nonzero opcode in this
+        // group denotes the operation for an augmented assignment.
+        lex::PLUS_EQ => (0, op::ADD),
+        lex::MINUS_EQ => (0, op::SUB),
+        lex::TIMES_EQ => (0, op::MUL),
+        lex::FLOOR_EQ => (0, op::FLOOR),
+        lex::PERCENT_EQ => (0, op::MOD),
+        lex::POWER_EQ => (0, op::POW),
+        lex::BIT_AND_EQ => (0, op::BIT_AND),
+        lex::BIT_OR_EQ => (0, op::BIT_OR),
+        lex::BIT_XOR_EQ => (0, op::BIT_XOR),
+        lex::LSHIFT_EQ => (0, op::LSHIFT),
+        lex::RSHIFT_EQ => (0, op::RSHIFT),
         _ => (0, 0),
     }
 }
@@ -47,7 +60,7 @@ pub(ingot) fn is_comparison(_ token: u8) -> bool {
 }
 
 // At build time, Fe packs each group of sixteen (precedence, opcode)
-// pairs into a single word. A zero pair ends the expression.
+// pairs into a single word.
 fn infix_page(_ page: u8) -> u256 {
     var word: u256 = 0
     for i in 0 .. 16 {

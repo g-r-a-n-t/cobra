@@ -1,6 +1,16 @@
 use ingot::{Fault, Value, op, OVERFLOW, ZERO_DIVISION, NEGATIVE_POWER}
 use core::ops::{CheckedAdd, CheckedSub, CheckedMul, CheckedDiv}
 
+pub(ingot) fn needs_heap(_ tag: u8) -> bool {
+    tag == op::INDEX || tag == op::IN || tag == op::ITER_ITEM
+}
+
+pub(ingot) fn is_binary(_ tag: u8) -> bool {
+    (tag >= op::ADD && tag <= op::GE)
+        || (tag >= op::BIT_AND && tag <= op::RSHIFT)
+        || needs_heap(tag)
+}
+
 pub(ingot) fn number(_ n: Option<i256>, _ at: usize) -> Result<Fault, Value> {
     match n {
         Some(v) => Ok(Value::int(v)),

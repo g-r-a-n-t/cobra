@@ -117,7 +117,7 @@ impl Heap {
         self.save(builder, at)
     }
 
-    pub(ingot) fn size(self, _ v: Value) -> usize {
+    pub(ingot) fn size(self, _ v: own Value) -> usize {
         let n = self.objects[id(v)].items.len()
         if v.kind == DICT { n / 2 } else { n }
     }
@@ -130,7 +130,7 @@ impl Heap {
         }
     }
 
-    pub(ingot) fn element(self, _ v: Value, _ index: usize) -> Value {
+    pub(ingot) fn element(self, _ v: own Value, _ index: usize) -> Value {
         self.objects[id(v)].items[index]
     }
 
@@ -251,10 +251,13 @@ impl Heap {
 
     // NONE marks a subscript, which reports a missing key. A supplied
     // default never hides an invalid key or receiver.
-    pub(ingot) fn get(self, _ dict: Value, _ key: Value, _ default: Value, _ at: usize) -> Result<
-        Fault,
-        Value,
-    > {
+    pub(ingot) fn get(
+        self,
+        _ dict: own Value,
+        _ key: own Value,
+        _ default: own Value,
+        _ at: usize,
+    ) -> Result<Fault, Value> {
         if dict.kind != DICT || !self.valid_key(key) {
             return Err(Fault { code: TYPE_ERROR, at })
         }

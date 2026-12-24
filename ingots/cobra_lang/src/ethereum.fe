@@ -63,6 +63,7 @@ const FIRST_UINT: u256 = 0x08
 const SECOND_UINT: u256 = 0x10
 const RETURNS_BYTE: u256 = 0x20
 const RETURNS_ADDRESS: u256 = 0x40
+const TOKEN_READ: u256 = 0x80
 
 fn token_signature<M: MsgVariant<Sol>>() -> u256 uses (Reflect) {
     let n = describe(M).field_count
@@ -71,7 +72,7 @@ fn token_signature<M: MsgVariant<Sol>>() -> u256 uses (Reflect) {
         "Cobra token reads support at most two ABI arguments",
     )
     // The token contract address is always the first Cobra argument.
-    var spec = (1 + n) as u256
+    var spec = TOKEN_READ | ((1 + n) as u256)
     for i in 0 .. n {
         let ty = field_type(M, i)
         if type_eq(ty, u256) {
@@ -95,7 +96,7 @@ const SIGNATURES: u256 uses (Reflect) = {
     // The fourth argument to approved is compared locally with the full u256
     // allowance. Only the owner and spender go to the token contract.
     assert!(
-        allowance == 3,
+        allowance == (TOKEN_READ | 3),
         "approved requires two address arguments and a u256 result",
     )
     let entries: [(usize, u256); LAST_BUILTIN + 1] = [
@@ -146,11 +147,9 @@ pub fn arity(_ id: usize) -> usize {
     (signature(id) & ARITY_MASK).downcast_unchecked()
 }
 
+// TRY_READ accepts exactly the builtins derived from token messages.
 pub(ingot) fn token_read(_ id: usize) -> bool {
-    match id {
-        DECIMALS | TOTAL_SUPPLY | BALANCE_OF | OWNER_OF | ALLOWANCE | MULTI_BALANCE | APPROVED => true,
-        _ => false,
-    }
+    id <= LAST_BUILTIN && signature(id) & TOKEN_READ != 0
 }
 
 // Only errors in the reply become a failed read. Invalid arguments,
@@ -191,7 +190,7 @@ pub(ingot) fn offline(_ query: Query) -> Result<Fault, u256> {
     Err(Fault { code: ingot::NO_CHAIN, at: query.at })
 }
 
-fn unsigned(_ v: Value, _ at: usize) -> Result<Fault, u256> {
+fn unsigned(_ v: own Value, _ at: usize) -> Result<Fault, u256> {
     if v.kind != INTEGER {
         return Err(Fault { code: TYPE_ERROR, at })
     }
@@ -201,7 +200,7 @@ fn unsigned(_ v: Value, _ at: usize) -> Result<Fault, u256> {
     Ok(v.number.downcast_unchecked())
 }
 
-fn account(_ v: Value, _ at: usize) -> Result<Fault, u256> {
+fn account(_ v: own Value, _ at: usize) -> Result<Fault, u256> {
     if v.kind != INTEGER {
         return Err(Fault { code: TYPE_ERROR, at })
     }

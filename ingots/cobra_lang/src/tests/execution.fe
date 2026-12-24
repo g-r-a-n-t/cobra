@@ -102,6 +102,54 @@ fn reject_malformed_images() {
 }
 
 #[test]
+fn frame_operands() {
+    // A caller leaves 7 on the stack before entering a zero-argument
+    // function. The callee must not use it as an operand or local.
+    var raw = MemBuffer::new(4 + 7 * 3)
+    raw.write_be<u32>(offset: 0, value: 0x43420100)
+    raw[4] = ingot::op::JUMP
+    raw[6] = 4
+    raw[7] = ingot::op::ENTRY
+    raw[10] = ingot::op::SMALL
+    raw[12] = 1
+    raw[13] = ingot::op::ADD
+    raw[16] = ingot::op::SMALL
+    raw[18] = 7
+    raw[19] = ingot::op::CALL
+    raw[21] = 1
+    raw[22] = ingot::op::OUT
+    // One operand in the frame is insufficient for ADD or a slice
+    // with a start bound. Check the first fault, not just the exit state.
+    for tag in [ingot::op::ADD, ingot::op::SLICE] {
+        raw[13] = tag
+        raw[15] = if tag == ingot::op::SLICE { 1 } else { 0 }
+        let Err(e) = execute(raw.span(), Context::empty(), 100) else {
+            core::panic_code(1)
+        }
+        assert!(e.code == ingot::BYTECODE && e.at == 3)
+    }
+    raw[13] = ingot::op::RETURN
+    raw[15] = 0
+    for tag in [ingot::op::LOAD, ingot::op::STORE, ingot::op::IF_FALSE] {
+        raw[10] = tag
+        raw[12] = 0
+        let Err(e) = execute(raw.span(), Context::empty(), 100) else {
+            core::panic_code(1)
+        }
+        assert!(e.code == ingot::BYTECODE && e.at == 2)
+    }
+}
+
+#[test]
+fn stack_values_across_calls() {
+    expect("def sub(a,b):\n  return a-b\n40 + sub(5, sub(6,3))", 42)
+    super::displays(
+        "def choose(a,b):\n  return a or b\nx = (3,4)\n(choose([], x), x and 9, choose(x, 7)[1])",
+        "((3, 4), 9, 4)",
+    )
+}
+
+#[test]
 fn name_lookup() {
     // Long names must stay distinct even when only the last byte differs.
     expect(

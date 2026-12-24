@@ -143,21 +143,9 @@ impl Compiler {
             if assign.kind == lex::COMMA && self.clause(lex::ASSIGN).is_some() {
                 return self.unpack_assignment()
             }
-            let update = match assign.kind {
-                lex::PLUS_EQ => Some(op::ADD),
-                lex::MINUS_EQ => Some(op::SUB),
-                lex::TIMES_EQ => Some(op::MUL),
-                lex::FLOOR_EQ => Some(op::FLOOR),
-                lex::PERCENT_EQ => Some(op::MOD),
-                lex::POWER_EQ => Some(op::POW),
-                lex::BIT_AND_EQ => Some(op::BIT_AND),
-                lex::BIT_OR_EQ => Some(op::BIT_OR),
-                lex::BIT_XOR_EQ => Some(op::BIT_XOR),
-                lex::LSHIFT_EQ => Some(op::LSHIFT),
-                lex::RSHIFT_EQ => Some(op::RSHIFT),
-                _ => None,
-            }
-            if assign.kind == lex::ASSIGN || update.is_some() {
+            let (prec, update) = super::operators::infix(assign.kind)
+            let augmented = prec == 0 && update != 0
+            if assign.kind == lex::ASSIGN || augmented {
                 let slot = if field {
                     let name = self.tokens[self.pos + 2]
                     self.field_key(name)?
@@ -165,12 +153,12 @@ impl Compiler {
                     self.slot(t)?
                 }
                 self.pos = end + 1
-                if update.is_some() {
+                if augmented {
                     self.emit(if field { op::STATE_LOAD } else { op::LOAD }, slot, t.at)
                 }
                 self.values(0, lex::NEWLINE, 0, assign.at)?
-                if let Some(op_code) = update {
-                    self.emit(op_code, 0, assign.at)
+                if augmented {
+                    self.emit(update, 0, assign.at)
                 }
                 self.emit(
                     if field { op::STATE_STORE } else { op::STORE },

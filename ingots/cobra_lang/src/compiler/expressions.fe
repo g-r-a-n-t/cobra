@@ -1,4 +1,4 @@
-use super::Compiler
+use super::{Compiler, NO_SLOT}
 use ingot::lexer as lex
 use ingot::{Fault, op, NAME, SYNTAX, LIMIT, ARITY}
 use ingot::lexer::Token
@@ -133,51 +133,86 @@ impl Compiler {
         self.pos += 1
         let field = self.token()
         self.expect(lex::WORD)?
-        // The try_ forms share the original selector and argument rules.
-        let method = if scope == "erc20" || scope == "erc721" || scope == "erc1155" {
-            field.without_try_prefix()
-        } else {
-            field.word()
-        }
-        let id = match (scope, method) {
-            ("state", _) => {
+        let unknown = Fault { code: NAME, at: t.at }
+        let method = field.word()
+        // Only token reads accept a try_ prefix.
+        let token_method = field.without_try_prefix()
+        let id = match scope {
+            "state" => {
                 let key = self.field_key(field)?
                 self.emit(op::STATE_LOAD, key, t.at)
                 return Ok(())
             },
-            ("msg", "args") => {
-                self.emit(op::ARGS, 0, t.at)
+            "msg" => {
+                let op_code = match method {
+                    "args" => op::ARGS,
+                    "sender" => op::SENDER,
+                    _ => {
+                        return Err(unknown)
+                    },
+                }
+                self.emit(op_code, 0, t.at)
                 return Ok(())
             },
-            ("msg", "sender") => {
-                self.emit(op::SENDER, 0, t.at)
-                return Ok(())
-            },
-            ("self", "address") => {
+            "self" => {
+                if method != "address" {
+                    return Err(unknown)
+                }
                 self.emit(op::ADDRESS, 0, t.at)
                 return Ok(())
             },
-            ("block", "number") => eth::BLOCK_NUMBER,
-            ("block", "timestamp") => eth::TIMESTAMP,
-            ("block", "basefee") => eth::BASE_FEE,
-            ("block", "gaslimit") => eth::GAS_LIMIT,
-            ("chain", "id") => eth::CHAIN_ID,
-            ("tx", "gasprice") => eth::GAS_PRICE,
-            ("erc20", "balance_of") | ("erc721", "balance_of") => eth::BALANCE_OF,
-            ("erc20", "allowance") => eth::ALLOWANCE,
-            ("erc20", "approved") => eth::APPROVED,
-            ("erc20", "decimals") => eth::DECIMALS,
-            ("erc20", "total_supply") => eth::TOTAL_SUPPLY,
-            ("erc721", "owner_of") => eth::OWNER_OF,
-            ("erc1155", "balance_of") => eth::MULTI_BALANCE,
+            "block" => match method {
+                "number" => eth::BLOCK_NUMBER,
+                "timestamp" => eth::TIMESTAMP,
+                "basefee" => eth::BASE_FEE,
+                "gaslimit" => eth::GAS_LIMIT,
+                _ => {
+                    return Err(unknown)
+                },
+            },
+            "chain" => {
+                if method != "id" {
+                    return Err(unknown)
+                }
+                eth::CHAIN_ID
+            },
+            "tx" => {
+                if method != "gasprice" {
+                    return Err(unknown)
+                }
+                eth::GAS_PRICE
+            },
+            "erc20" => match token_method {
+                "balance_of" => eth::BALANCE_OF,
+                "allowance" => eth::ALLOWANCE,
+                "approved" => eth::APPROVED,
+                "decimals" => eth::DECIMALS,
+                "total_supply" => eth::TOTAL_SUPPLY,
+                _ => {
+                    return Err(unknown)
+                },
+            },
+            "erc721" => match token_method {
+                "balance_of" => eth::BALANCE_OF,
+                "owner_of" => eth::OWNER_OF,
+                _ => {
+                    return Err(unknown)
+                },
+            },
+            "erc1155" => {
+                if token_method != "balance_of" {
+                    return Err(unknown)
+                }
+                eth::MULTI_BALANCE
+            },
             _ => {
-                return Err(Fault { code: NAME, at: t.at })
+                return Err(unknown)
             },
         }
         if eth::arity(id) > 0 {
             self.expect(lex::OPEN)?
         }
-        let tag = if method == field.word() {
+        let tag = if method == token_method {
             op::BUILTIN
         } else {
             op::TRY_READ
@@ -301,7 +336,7 @@ impl Compiler {
             }
         }
         var pending: Option<usize> = None
-        var middle: Option<usize> = None
+        var middle = NO_SLOT
         while true {
             let t = self.token()
             let (prec, tag) = infix(t.kind)
@@ -315,32 +350,28 @@ impl Compiler {
             self.binary(right, depth + 1)?
             if prec <= 2 {
                 self.patch(skip)
-            } else if prec == COMPARISON_PREC && is_comparison(self.kind()) {
-                // a < b < c evaluates b once and skips c when a < b is false.
-                let slot = match middle {
-                    Some(index) => index,
-                    None => self.allocate(Token::hidden(t.at))?,
+                continue
+            }
+            // a < b < c evaluates b once and skips c when a < b is false.
+            let chained = prec == COMPARISON_PREC && is_comparison(self.kind())
+            if chained {
+                if middle == NO_SLOT {
+                    middle = self.allocate(Token::hidden(t.at))?
                 }
-                middle = Some(slot)
-                self.emit(op::STORE, slot, t.at)
-                self.emit(op::LOAD, slot, t.at)
-                self.emit(tag, 0, t.at)
-                if t.kind == lex::NOT_WITHIN {
-                    self.emit(op::NOT, 0, t.at)
-                }
-                if let Some(previous) = pending {
-                    self.patch(previous)
-                }
+                self.emit(op::STORE, middle, t.at)
+                self.emit(op::LOAD, middle, t.at)
+            }
+            self.emit(tag, 0, t.at)
+            if t.kind == lex::NOT_WITHIN {
+                self.emit(op::NOT, 0, t.at)
+            }
+            if let Some(previous) = pending {
+                self.patch(previous)
+            }
+            if chained {
                 pending = Some(self.placeholder(op::AND, t.at))
-                self.emit(op::LOAD, slot, t.at)
+                self.emit(op::LOAD, middle, t.at)
             } else {
-                self.emit(tag, 0, t.at)
-                if t.kind == lex::NOT_WITHIN {
-                    self.emit(op::NOT, 0, t.at)
-                }
-                if let Some(previous) = pending {
-                    self.patch(previous)
-                }
                 pending = None
             }
         }
