@@ -73,12 +73,22 @@ def expressions():
             yield f"[[{outer} + {inner} for {inner} in [2]] for {outer} in [1]]"
     # Exercise both orders of every pair of numeric infix operators.
     # Keep the exponent chain small and division operands nonzero.
-    operators = ("or", "and", "==", "!=", "<", "<=", ">", ">=", "+", "-", "*", "//", "%", "**")
+    operators = ("or", "and", "==", "!=", "<", "<=", ">", ">=",
+                 "|", "^", "&", "<<", ">>", "+", "-", "*", "//", "%", "**")
     for left in operators:
         for right in operators:
-            yield f"7 {left} 2 {right} 3"
+            # Shifts bind more loosely than subtraction. Avoid a negative count.
+            middle = 4 if left in ("<<", ">>") and right == "-" else 2
+            yield f"7 {left} {middle} {right} 3"
     yield from ("1 < 2 in [2]", "1 in [1] == [1]", "1 not in [1] == 1 // 0",
                 "2 in [2] not in [[1]]", "not 3 in [1] and 7", "-2 ** 2 ** 3")
+    yield from ("~2**3", "1 << ~-4", "-1 << 255", "(-1 << 255) >> 255",
+                "0 << 256", "2**254 >> 256", "-17 >> 2**200", "~(-1 << 255)",
+                "0xabcdef >> 8 & 255", "7 & 1 == 1 < 1 << 2", "True << True")
+    for op in ("&", "^", "|"):
+        for a in (True, False, -1, 2**254):
+            for b in (True, False, 0, -3):
+                yield f"{a} {op} {b}"
     for value in ("'Cobra'", "[1,2,3,4,5]", "[]"):
         for bounds in (":", "::-1", ":-1:-1", "-1::-2", "2:-20:-1", "-40:40:2",
                        "3:1", "4:1:-2", "::2**200", "::-2**200", "1:3:"):
@@ -135,6 +145,9 @@ def assignment_cases():
                 q, r = divmod(value, divisor)
                 for op, answer in (("//=", q), ("%=", r)):
                     yield f"{target} = {value}\n{target} {op} {divisor}\n{target}", answer
+            for op, answer in (("&=", value & 5), ("|=", value | 5), ("^=", value ^ 5),
+                               ("<<=", value << 5), (">>=", value >> 5)):
+                yield f"{target} = {value}\n{target} {op} 5\n{target}", answer
             for exponent in (0, 3, 4):
                 yield f"{target} = {value}\n{target} **= {exponent}\n{target}", value ** exponent
 
@@ -204,6 +217,8 @@ def main():
         invoke("compile", "-", path, stdin="42", ok=False)
         assert path.read_bytes() == b"keep"
 
+    p = invoke("-c", "mask = 4\nmask >>= -1", ok=False)
+    assert "line 2, column 6" in p.stderr and "negative shift count" in p.stderr
     p = invoke("-c", "x = 4\n3 // (x - 4)", ok=False)
     assert "line 2, column 3" in p.stderr and "ZeroDivisionError" in p.stderr
     assert "LimitError" in invoke("-c", "while True:\n    1", ok=False).stderr

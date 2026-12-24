@@ -140,22 +140,22 @@ The table shows **gas used by one simulated transaction per complete script**, i
 
 | Program | Send source | Send precompiled bytecode |
 | --- | ---: | ---: |
-| `bps(0.025 ether, 30)` | 83,038 | 43,278 |
-| [Check an allowance](examples/check_allowance.cobra) | 237,159 | 74,278 |
-| [Check a swap and calculate minimum output](examples/swap_check.cobra) | 402,785 | 107,256 |
-| [Find the first funded token](examples/first_funded.cobra) | 448,273 | 182,187 |
-| [Compare routes at three gas prices](examples/compare_routes.cobra) | 514,694 | 253,152 |
-| [Read and format two token balances](examples/portfolio.cobra) | 608,016 | 331,169 |
-| [Split a payment and format three amounts](examples/split.cobra) | 686,579 | 346,625 |
-| `sum(range(100))` | 1,025,743 | 974,546 |
+| `bps(0.025 ether, 30)` | 83,412 | 43,278 |
+| [Check an allowance](examples/check_allowance.cobra) | 239,141 | 74,278 |
+| [Check a swap and calculate minimum output](examples/swap_check.cobra) | 406,782 | 107,470 |
+| [Find the first funded token](examples/first_funded.cobra) | 451,251 | 182,667 |
+| [Compare routes at three gas prices](examples/compare_routes.cobra) | 518,519 | 254,418 |
+| [Read and format two token balances](examples/portfolio.cobra) | 610,845 | 331,273 |
+| [Split a payment and format three amounts](examples/split.cobra) | 691,784 | 348,001 |
+| `sum(range(100))` | 1,031,351 | 979,746 |
 
 **Source** runs the compiler and interpreter in one call. **Bytecode** skips the on-chain compiler. Compile locally once and send the image with each call. The route, portfolio and split examples include the cost of formatting the result with the `Repr` methods. No trade takes place in either swap example.
 
-Precompiling the swap check saves about 73% of its gas. For `sum(range(100))` the saving is only 5% because the interpreter still has to run all 100 iterations.
+Precompiling the swap check saves about 74% of its gas. For `sum(range(100))` the saving is only 5% because the interpreter still has to run all 100 iterations.
 
-**The first check-in** used 110,379 gas to write two new fields. The next successful check-in 24 hours later used 76,179 gas because both fields already held nonzero values. At an [effective gas price](https://ethereum.org/developers/docs/gas/) of 1 gwei, the first check-in would cost 0.000110379 ETH.
+**The first check-in** used 110,645 gas to write two new fields. The next successful check-in 24 hours later used 76,445 gas because both fields already held nonzero values. At an [effective gas price](https://ethereum.org/developers/docs/gas/) of 1 gwei, the first check-in would cost 0.000110645 ETH.
 
-**Deploying the shared contracts** used **8,366,047 gas** in total. That covers `CobraCompiler` (4,158,371) and `Cobra` (4,207,676). All scripts and callers can reuse that pair.
+**Deploying the shared contracts** used **8,498,531 gas** in total. That covers `CobraCompiler` (4,224,850) and `Cobra` (4,273,681). All scripts and callers can reuse that pair.
 
 Reproduce the measurements with `make compare`. These runs used Fe 26.7.0 at `38e20cfba` and Anvil 1.7.1 on Osaka. The Makefile builds `CobraCompiler` with `-O s` to save space and the interpreter with `-O 2` for repeated execution. [The harness](tests/evm.py) uses local token fixtures with fixed replies. Actual costs vary with the token contracts, input, state and execution path.
 
@@ -228,10 +228,11 @@ Each field belongs to the **immediate EVM caller**. All scripts run by that call
 | Dictionaries | Integer, boolean or string keys. Iteration yields keys in insertion order. Updating a duplicate key keeps its original position. |
 | Comprehensions | Lists and dictionaries support one `for` clause and an optional `if` filter. Nested expressions have their own loop bindings. |
 | Arithmetic | `+ - * // % **`, unary signs, parentheses, right-associative powers. Division floors and remainders take the divisor's sign. |
+| Bitwise operations | `&`, `\|`, `^`, `~`, `<<`, `>>` use Python precedence. Right shifts preserve the sign. Negative counts and overflowing left shifts raise errors. |
 | Conditions | `if`, `elif`, `else`, `assert`, six comparisons and chains like `low <= price <= high`. |
 | Conditional expressions | `a if condition else b` tests the condition once and evaluates only the chosen value. It binds more loosely than `or` and groups from the right. |
 | Boolean expressions | `and` and `or` return the selected operand. They and chained comparisons short-circuit. `not` returns a boolean. |
-| Bindings | Locals and state fields support assignment and `+=`, `-=`, `*=`, `//=`, `%=`, `**=`. Blocks use consistent spaces. Comments start with `#`. |
+| Bindings | Locals and state fields support assignment and `+=`, `-=`, `*=`, `//=`, `%=`, `**=`, `&=`, `\|=`, `^=`, `<<=`, `>>=`. Blocks use consistent spaces. Comments start with `#`. |
 | Loops | `while` and `for i in range(start, stop, step)`. Start and step default to 0 and 1. The stop is exclusive. You can also iterate over strings, lists and dictionaries. |
 | Loop control | `continue` skips to the next iteration. `break` exits the innermost loop. An optional `else` runs when a `for` or `while` loop finishes normally, even after zero iterations. |
 | Functions | Top-level `def`, positional parameters, explicit `return`, early returns, bounded recursion and fresh local variables per call. |
@@ -307,13 +308,13 @@ The shell keeps definitions, variables and state fields. Each submission recompi
 
 The lexer packs short names into Fe's `String<31>` so the compiler can match keywords, units and built-ins directly. Local variables and functions still use their full source text for name lookup.
 
-`make evm` writes a per-function size report to `out/evm/CobraCompiler.sizes.txt`. With the [build settings above](#gas-usage), the compiler runtime uses 18,985 of 24,576 bytes and the interpreter uses 19,103. `make compare` checks the limit for each contract.
+`make evm` writes a per-function size report to `out/evm/CobraCompiler.sizes.txt`. With the [build settings above](#gas-usage), the compiler runtime uses 19,293 of 24,576 bytes and the interpreter uses 19,408. `make compare` checks the limit for each contract.
 
-The parser defines each infix operator's precedence and opcode in one Fe `match`. Fe evaluates that function at build time to produce four lookup words and a bit mask for chained comparisons. The parser can tell whether the next token continues a chain like `low <= price < high` with one bit test. The `infix_lookup` test checks every possible token byte against the original function.
+The parser defines each infix operator's precedence and opcode in one Fe `match`. Fe evaluates that function at build time to produce seven lookup words and a bit mask for chained comparisons. The parser can tell whether the next token continues a chain like `low <= price < high` with one bit test. The `infix_lookup` test checks every possible token byte against the original function.
 
 At build time, Fe's `Reflect` capability reads the [token message declarations](src/ethereum.fe). For example, `ownerOf(uint256)` takes a token ID and returns an address. Cobra adds the target contract as the first argument, so `erc721.owner_of(token, id)` takes two inputs. The VM checks that the token address and the reply fit in 160 bits while allowing a wider ID. Fe packs these rules and the other built-in argument counts into one 256-bit constant shared by the compiler and VM. Reflection runs only when building Cobra.
 
-A v1 image begins with the bytes `43 42 01` in hex, then a one-byte constant count, that many 32-byte words and a sequence of three-byte instructions. Each instruction has a one-byte [opcode](src/op.fe) and a big-endian unsigned 16-bit operand. Jumps use absolute instruction indices. Numbers use big-endian words. A string starts with a one-byte length and occupies whole words. A source field key is one word containing its length byte, identifier and zero padding. Raw bytecode may use any 32-byte key in the caller’s namespace. Source evaluation carries a separate mapping from instruction indices to source offsets. The `BUILTIN` opcode takes a fixed-arity [operation number](src/ethereum.fe). Earlier v1 images still run on this interpreter. Older interpreters reject images with the new opcode. This format can change before a stable release.
+A v1 image begins with the bytes `43 42 01` in hex, then a one-byte constant count, that many 32-byte words and a sequence of three-byte instructions. Each instruction has a one-byte [opcode](src/op.fe) and a big-endian unsigned 16-bit operand. Jumps use absolute instruction indices. Numbers use big-endian words. A string starts with a one-byte length and occupies whole words. A source field key is one word containing its length byte, identifier and zero padding. Raw bytecode may use any 32-byte key in the caller’s namespace. Source evaluation carries a separate mapping from instruction indices to source offsets. The `BUILTIN` opcode takes a fixed-arity [operation number](src/ethereum.fe). Earlier v1 images still run on this interpreter. The six bitwise opcodes follow `BUILTIN`. Older interpreters reject images that use unsupported opcodes. This format can change before a stable release.
 
 The initial limits are 4,096 source bytes, 2,048 instructions, 255 constant words, 64 slots per frame, 64 live operand values, 16 nested function calls and 10,000 executed instructions per CLI submission or contract call. Compiler-generated temporaries share the slots. The immutable heap holds up to 512 objects and 4,096 elements, counting each dictionary entry twice and each string byte once. A value can be at most eight objects deep with an expanded size of 2,048 nodes including repeated references. A string literal holds up to 255 decoded bytes. The shell shares these limits across successful submissions until `.reset`. The parser also bounds block and expression nesting. The instruction budget is independent of EVM gas. A transaction can exhaust gas sooner.
 

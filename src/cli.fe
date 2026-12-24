@@ -52,6 +52,9 @@ fn message(_ code: u8) -> MemBuffer {
     if code == ingot::NEGATIVE_POWER {
         return format!("ValueError: exponent must be nonnegative")
     }
+    if code == ingot::NEGATIVE_SHIFT {
+        return format!("ValueError: negative shift count")
+    }
     if code == ingot::ZERO_STEP {
         return format!("ValueError: range or slice step cannot be zero")
     }

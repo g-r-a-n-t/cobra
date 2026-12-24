@@ -54,3 +54,10 @@ pub const STATE_LOAD: u8 = 50
 pub const STATE_STORE: u8 = 51
 // The operand selects a fixed-arity extension defined in ethereum.fe.
 pub const BUILTIN: u8 = 52
+// Bitwise operators take their values from the stack, with a zero operand.
+pub const BIT_AND: u8 = 53
+pub const BIT_OR: u8 = 54
+pub const BIT_XOR: u8 = 55
+pub const LSHIFT: u8 = 56
+pub const RSHIFT: u8 = 57
+pub const INVERT: u8 = 58

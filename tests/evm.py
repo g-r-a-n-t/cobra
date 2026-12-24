@@ -170,6 +170,12 @@ def main():
         for op, rhs, code in ((b"//=", b"0", 6), (b"%=", b"0", 6), (b"**=", b"-1", 7)):
             text = b"state.n=2\nstate.n " + op + b" " + rhs
             fault("eval", text, code, text.index(op))
+        for op, count, code in ((b"<<=", b"255", 5), (b"<<=", b"-1", 23), (b">>=", b"-1", 23)):
+            text = b"state.mask=1\nstate.mask " + op + b" " + count
+            fault("eval", text, code, text.index(op))
+        # The six new zero-operand opcodes must reject stray immediate data.
+        for tag in range(53, 59):
+            fault("execute", b"CB\x01\x00" + bytes([tag, 0, 1]), 9, 0)
         fault("eval", b"7 // 0", 6, 2)
         fault("eval", b"[1]", 15, 0)
         fault("evalRepr", b"[1][1]", 16, 3)

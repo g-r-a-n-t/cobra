@@ -76,6 +76,36 @@ fn binary(_ tag: u8, _ left: Value, _ right: Value, _ at: usize) -> Result<Fault
         }
         return Ok(Value::int(acc))
     }
+    if tag == op::LSHIFT || tag == op::RSHIFT {
+        if b < 0 {
+            return Err(Fault { code: ingot::NEGATIVE_SHIFT, at })
+        }
+        // Check the count before shifting on either host. Python right
+        // shifts preserve the sign, even for counts wider than a word.
+        if tag == op::RSHIFT {
+            return Ok(Value::int(a >> (if b > 255 { 255 } else { b })))
+        }
+        if a == 0 {
+            return Ok(Value::int(0))
+        }
+        if b >= 256 {
+            return Err(Fault { code: OVERFLOW, at })
+        }
+        let shifted = a << b
+        if (shifted >> b) != a {
+            return Err(Fault { code: OVERFLOW, at })
+        }
+        return Ok(Value::int(shifted))
+    }
+    if tag == op::BIT_AND || tag == op::BIT_OR || tag == op::BIT_XOR {
+        let bits = if tag == op::BIT_AND {
+            a & b
+        } else if tag == op::BIT_OR { a | b } else { a ^ b }
+        if left.kind == ingot::BOOLEAN && right.kind == ingot::BOOLEAN {
+            return Ok(Value::boolean(bits != 0))
+        }
+        return Ok(Value::int(bits))
+    }
     if tag == op::MIN {
         return Ok(if a <= b { left } else { right })
     }
@@ -169,7 +199,7 @@ pub(ingot) fn prepare(_ image: MemSpan) -> Result<Fault, Prepared> {
         } else if tag == op::CALL {
             arg < count && code[arg * 3] == op::ENTRY
         } else {
-            (tag == op::SLICE && arg <= 7) || (tag <= op::ITER_ITEM && arg == 0)
+            (tag == op::SLICE && arg <= 7) || (tag <= op::INVERT && arg == 0)
         }
         if !valid {
             return Err(Fault { code: BYTECODE, at })
@@ -509,8 +539,11 @@ uses F::E
                 }
             } else if tag == op::NOT {
                 stack.push(Value::boolean(!heap.truth(rhs)))
-            } else if tag >= op::NEG && tag <= op::ABS && rhs.kind >= TEXT {
+            } else if ((tag >= op::NEG && tag <= op::ABS) || tag == op::INVERT)
+                && rhs.kind >= TEXT {
                 return Err(type_error)
+            } else if tag == op::INVERT {
+                stack.push(Value::int(!n))
             } else if tag == op::POS || (tag == op::ABS && n >= 0) {
                 stack.push(Value::int(n))
             } else if tag == op::NEG || tag == op::ABS {

@@ -387,6 +387,11 @@ impl Compiler {
                 lex::FLOOR_EQ => Some(op::FLOOR),
                 lex::PERCENT_EQ => Some(op::MOD),
                 lex::POWER_EQ => Some(op::POW),
+                lex::BIT_AND_EQ => Some(op::BIT_AND),
+                lex::BIT_OR_EQ => Some(op::BIT_OR),
+                lex::BIT_XOR_EQ => Some(op::BIT_XOR),
+                lex::LSHIFT_EQ => Some(op::LSHIFT),
+                lex::RSHIFT_EQ => Some(op::RSHIFT),
                 _ => None,
             }
             if assign.kind == lex::ASSIGN || update.is_some() {
@@ -832,16 +837,22 @@ impl Compiler {
             self.expect(lex::CLOSE)?
         } else if t.kind == lex::MINUS
             || t.kind == lex::PLUS
+            || t.kind == lex::INVERT
             || (level <= 3 && t.kind == lex::NOT) {
             self.pos += 1
             let tag = if t.kind == lex::MINUS {
                 op::NEG
             } else if t.kind == lex::PLUS {
                 op::POS
+            } else if t.kind == lex::INVERT {
+                op::INVERT
             } else {
                 op::NOT
             }
-            self.binary(if t.kind == lex::NOT { 3 } else { 7 }, depth + 1)?
+            self.binary(
+                if t.kind == lex::NOT { 3 } else { UNARY_PREC },
+                depth + 1,
+            )?
             self.emit(tag, 0, t.at)
         } else if self.take(lex::WORD) {
             if self.take(lex::OPEN) {
@@ -996,6 +1007,7 @@ fn property(_ name: lex::Name) -> Option<usize> {
 }
 
 const COMPARISON_PREC: u8 = 4
+const UNARY_PREC: u8 = 11
 
 fn infix_rule(_ token: u8) -> (u8, u8) {
     match token {
@@ -1009,12 +1021,17 @@ fn infix_rule(_ token: u8) -> (u8, u8) {
         lex::LE => (COMPARISON_PREC, op::LE),
         lex::GREATER => (COMPARISON_PREC, op::GT),
         lex::GE => (COMPARISON_PREC, op::GE),
-        lex::PLUS => (5, op::ADD),
-        lex::MINUS => (5, op::SUB),
-        lex::STAR => (6, op::MUL),
-        lex::FLOOR => (6, op::FLOOR),
-        lex::PERCENT => (6, op::MOD),
-        lex::POWER => (8, op::POW),
+        lex::BIT_OR => (5, op::BIT_OR),
+        lex::BIT_XOR => (6, op::BIT_XOR),
+        lex::BIT_AND => (7, op::BIT_AND),
+        lex::LSHIFT => (8, op::LSHIFT),
+        lex::RSHIFT => (8, op::RSHIFT),
+        lex::PLUS => (9, op::ADD),
+        lex::MINUS => (9, op::SUB),
+        lex::STAR => (10, op::MUL),
+        lex::FLOOR => (10, op::FLOOR),
+        lex::PERCENT => (10, op::MOD),
+        lex::POWER => (12, op::POW),
         _ => (0, 0),
     }
 }
@@ -1046,24 +1063,26 @@ fn infix_page(_ page: u8) -> u256 {
     word
 }
 
-// Only four groups contain infix operators. The lexer uses ASCII for
-// punctuation (0x20..0x3f here) and 0x80..0x9f for compound tokens and keywords.
+// Punctuation uses its ASCII byte. Compound tokens and keywords start at 0x80.
 const PUNCTUATION: u256 = infix_page(2)
 const ANGLE_BRACKETS: u256 = infix_page(3)
+const CARET: u256 = infix_page(5)
+const PIPE: u256 = infix_page(7)
 const COMPOUND: u256 = infix_page(8)
 const KEYWORDS: u256 = infix_page(9)
+const SHIFTS: u256 = infix_page(10)
 
 fn infix(_ token: u8) -> (u8, u8) {
-    let page = token >> 4
-    // Check keyword and compound operators first to keep long boolean and
-    // equality chains cheap.
-    let word = if page == 9 {
-        KEYWORDS
-    } else if page == 8 {
-        COMPOUND
-    } else if page == 2 {
-        PUNCTUATION
-    } else if page == 3 { ANGLE_BRACKETS } else { 0 }
+    let word = match token >> 4 {
+        9 => KEYWORDS,
+        8 => COMPOUND,
+        2 => PUNCTUATION,
+        3 => ANGLE_BRACKETS,
+        5 => CARET,
+        7 => PIPE,
+        10 => SHIFTS,
+        _ => 0,
+    }
     let pair = word >> (((token & 15) as u256) << 4)
     ((pair >> 8).downcast_truncate(), pair.downcast_truncate())
 }
