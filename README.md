@@ -93,6 +93,21 @@ In the local EVM example, `continue` skips `0x1003` because it has no code. The 
 
 For a single known token, `erc20.balance_of(token, msg.sender) if token.has_code else 0` skips the balance call when the address has no code. The same precompiled script will query the balance once the token is deployed.
 
+### Check several token balances in one call
+
+[Return a bit mask](examples/token_mask.cobra) with one bit per address in a watchlist. Each set bit means the caller holds a nonzero balance of that token.
+
+```python
+tokens = [0x1001, 0x1003, 0x1002]
+funded = 0
+for i, token in enumerate(tokens):
+    if token.has_code and erc20.balance_of(token, msg.sender) > 0:
+        funded |= 1 << i
+funded
+```
+
+In the local example the first and third tokens have balances. The middle address has no code, so the script skips that call. The result is `5` (binary `0b101`). Test position `i` with `funded & (1 << i) != 0`. This mask can hold 255 positions, numbered 0 through 254, in a positive signed integer. A token read that fails stops the script.
+
 ### Split a payment down to the last unit
 
 Suppose a token has six decimal places. If you [split 100 tokens three ways](examples/split.cobra), paying everyone 33.333333 would leave one unit behind.
@@ -140,14 +155,15 @@ The table shows **gas used by one simulated transaction per complete script**, i
 
 | Program | Send source | Send precompiled bytecode |
 | --- | ---: | ---: |
-| `bps(0.025 ether, 30)` | 83,412 | 43,278 |
-| [Check an allowance](examples/check_allowance.cobra) | 239,141 | 74,278 |
-| [Check a swap and calculate minimum output](examples/swap_check.cobra) | 406,782 | 107,470 |
-| [Find the first funded token](examples/first_funded.cobra) | 451,251 | 182,667 |
-| [Compare routes at three gas prices](examples/compare_routes.cobra) | 518,519 | 254,418 |
-| [Read and format two token balances](examples/portfolio.cobra) | 610,845 | 331,273 |
-| [Split a payment and format three amounts](examples/split.cobra) | 691,784 | 348,001 |
-| `sum(range(100))` | 1,031,351 | 979,746 |
+| `bps(0.025 ether, 30)` | 83,568 | 43,278 |
+| [Check an allowance](examples/check_allowance.cobra) | 239,274 | 74,278 |
+| [Check a swap and calculate minimum output](examples/swap_check.cobra) | 406,873 | 107,470 |
+| [Check a list of token balances](examples/token_mask.cobra) | 432,656 | 194,930 |
+| [Find the first funded token](examples/first_funded.cobra) | 453,167 | 182,667 |
+| [Compare routes at three gas prices](examples/compare_routes.cobra) | 520,507 | 254,418 |
+| [Read and format two token balances](examples/portfolio.cobra) | 612,799 | 331,273 |
+| [Split a payment and format three amounts](examples/split.cobra) | 696,440 | 348,001 |
+| `sum(range(100))` | 1,032,224 | 979,746 |
 
 **Source** runs the compiler and interpreter in one call. **Bytecode** skips the on-chain compiler. Compile locally once and send the image with each call. The route, portfolio and split examples include the cost of formatting the result with the `Repr` methods. No trade takes place in either swap example.
 
@@ -155,7 +171,7 @@ Precompiling the swap check saves about 74% of its gas. For `sum(range(100))` th
 
 **The first check-in** used 110,645 gas to write two new fields. The next successful check-in 24 hours later used 76,445 gas because both fields already held nonzero values. At an [effective gas price](https://ethereum.org/developers/docs/gas/) of 1 gwei, the first check-in would cost 0.000110645 ETH.
 
-**Deploying the shared contracts** used **8,498,531 gas** in total. That covers `CobraCompiler` (4,224,850) and `Cobra` (4,273,681). All scripts and callers can reuse that pair.
+**Deploying the shared contracts** used **8,932,907 gas** in total. That covers `CobraCompiler` (4,659,226) and `Cobra` (4,273,681). All scripts and callers can reuse that pair.
 
 Reproduce the measurements with `make compare`. These runs used Fe 26.7.0 at `38e20cfba` and Anvil 1.7.1 on Osaka. The Makefile builds `CobraCompiler` with `-O s` to save space and the interpreter with `-O 2` for repeated execution. [The harness](tests/evm.py) uses local token fixtures with fixed replies. Actual costs vary with the token contracts, input, state and execution path.
 
@@ -234,6 +250,7 @@ Each field belongs to the **immediate EVM caller**. All scripts run by that call
 | Boolean expressions | `and` and `or` return the selected operand. They and chained comparisons short-circuit. `not` returns a boolean. |
 | Bindings | Locals and state fields support assignment and `+=`, `-=`, `*=`, `//=`, `%=`, `**=`, `&=`, `\|=`, `^=`, `<<=`, `>>=`. Blocks use consistent spaces. Comments start with `#`. |
 | Loops | `while` and `for i in range(start, stop, step)`. Start and step default to 0 and 1. The stop is exclusive. You can also iterate over strings, lists and dictionaries. |
+| Indexed loops | `for i, item in enumerate(items, start)` works in loops, comprehensions and generator expressions. The optional start defaults to zero. |
 | Loop control | `continue` skips to the next iteration. `break` exits the innermost loop. An optional `else` runs when a `for` or `while` loop finishes normally, even after zero iterations. |
 | Functions | Top-level `def`, positional parameters, explicit `return`, early returns, bounded recursion and fresh local variables per call. |
 | Built-ins | `abs(x)`, `min(a, b, ...)`, `max(a, b, ...)`, and `sum`, `any`, `all` over collections, ranges or generator expressions with an optional filter. |
@@ -248,6 +265,8 @@ odd_squares(10)
 ```
 
 This returns `165`. The generator walks the range once without allocating a list.
+
+`enumerate` accepts a list, string, dictionary or range. The index counts items before filtering, even for descending ranges. Cobra supports the two-name loop form directly and does not create a collection of pairs. For example, `[i for i, n in enumerate([0, 9, 0, 5]) if n]` yields `[1, 3]`.
 
 The words `break` and `continue` are reserved. In nested loops they act on the innermost active loop. Once its `else` block starts, that loop has finished.
 
@@ -308,7 +327,7 @@ The shell keeps definitions, variables and state fields. Each submission recompi
 
 The lexer packs short names into Fe's `String<31>` so the compiler can match keywords, units and built-ins directly. Local variables and functions still use their full source text for name lookup.
 
-`make evm` writes a per-function size report to `out/evm/CobraCompiler.sizes.txt`. With the [build settings above](#gas-usage), the compiler runtime uses 19,293 of 24,576 bytes and the interpreter uses 19,408. `make compare` checks the limit for each contract.
+`make evm` writes a per-function size report to `out/evm/CobraCompiler.sizes.txt`. With the [build settings above](#gas-usage), the compiler runtime uses 21,301 of 24,576 bytes and the interpreter uses 19,408. `make compare` checks the limit for each contract.
 
 The parser defines each infix operator's precedence and opcode in one Fe `match`. Fe evaluates that function at build time to produce seven lookup words and a bit mask for chained comparisons. The parser can tell whether the next token continues a chain like `low <= price < high` with one bit test. The `infix_lookup` test checks every possible token byte against the original function.
 

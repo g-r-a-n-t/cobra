@@ -1,0 +1,6 @@
+tokens = [0x1001, 0x1003, 0x1002]
+funded = 0
+for i, token in enumerate(tokens):
+    if token.has_code and erc20.balance_of(token, msg.sender) > 0:
+        funded |= 1 << i
+funded

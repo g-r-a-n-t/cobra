@@ -611,6 +611,59 @@ fn loop_control() {
 }
 
 #[test]
+fn enumerate_loops() {
+    expect(
+        "s=0\nfor i,x in enumerate(range(8,0,-2),-1):\n  if i == 0:\n    continue\n  s += i*x\n  if i == 1:\n    break\nelse:\n  s = 100\ns",
+        -4,
+    )
+    expect(
+        "i=9\nx=2\nfor i,x in enumerate([]):\n  x=100\nelse:\n  x+=i\nx",
+        11,
+    )
+    // A body assignment cannot change the next index. On normal exit the
+    // target names remain bound to the values from the last iteration.
+    expect(
+        "for i,x in enumerate([3,5,7],1):\n  if x<7:\n    i=100\ni*10+x",
+        37,
+    )
+    expect(
+        "def start():\n  state.n+=1\n  return 3\ns=sum(i for i,x in enumerate('abc',start()))\ns*10+state.n",
+        121,
+    )
+}
+
+#[test]
+fn enumerate_comprehensions() {
+    displays(
+        "i=5\nx=[2,4]\npairs=[[i,x] for i,x in enumerate(x,i)]\n[pairs,i,x]",
+        "[[[5, 2], [6, 4]], 5, [2, 4]]",
+    )
+    displays("{c:i for i,c in enumerate('aba')}", "{'a': 2, 'b': 1}")
+    flag("any(10//x for i,x in enumerate([1,0]) if i>=0)", true)
+    fails("pairs=[x for i,x in enumerate([3])]\ni", ingot::NAME)
+    fails("[x for i,x in enumerate([], 'bad')]", ingot::TYPE_ERROR)
+    fails("for i,x in [1,2]:\n  x", ingot::SYNTAX)
+    fails("[x for i,x in enumerate([3],0,1)]", ingot::SYNTAX)
+}
+
+#[test]
+fn enumerate_limits() {
+    // The maximum index works until the next item is actually requested.
+    flag(
+        "m=~(-1<<255)\nall(i==m for i,x in enumerate([7],m))",
+        true,
+    )
+    flag(
+        "m=~(-1<<255)\nany(i==m for i,x in enumerate(range(2),m))",
+        true,
+    )
+    fails(
+        "m=~(-1<<255)\n[i for i,x in enumerate([7,8],m)]",
+        ingot::OVERFLOW,
+    )
+}
+
+#[test]
 fn nested_loop_control() {
     // An inner loop's else belongs to the enclosing loop for control flow.
     expect(

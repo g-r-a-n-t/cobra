@@ -33,7 +33,7 @@ impl Program {
 struct Function { name: Token, entry: usize, arity: usize }
 impl Copy for Function {}
 
-struct Iteration { base: usize, sequence: bool }
+struct Iteration { base: usize, sequence: bool, position: Option<usize>, offset: Option<usize> }
 
 // Each unpatched jump holds the previous jump of its kind in its operand.
 // Zero ends a chain because a loop's test always precedes its body.
@@ -305,17 +305,13 @@ impl Compiler {
                 self.patch(skip)
                 self.loop_else(jumps, depth)?
             } else if self.take(lex::FOR) {
-                let name = self.token()
-                self.expect(lex::WORD)?
-                self.expect(lex::WITHIN)?
-                let plan = self.iterable(0, false)?
+                let target = self.pos
+                let plan = self.for_source(0, false)?
                 let base = plan.base
-                let dest = self.slot(name)?
                 let start = self.pc()
                 self.emit(op::MORE, base, t.at)
                 self.emit(op::IF_FALSE, 0, t.at)
-                self.iter_item(plan, t.at)
-                self.emit(op::STORE, dest, t.at)
+                self.bind_item(plan, target, false, t.at)?
                 let jumps = self.loop_body(depth)?
                 // A counted loop must advance even when the body ends early.
                 self.patch_chain(jumps.continues, self.pc())
@@ -483,6 +479,47 @@ impl Compiler {
         Ok(base)
     }
 
+    // Parse both for statements and comprehensions. A two-name target
+    // consumes enumerate directly, without building a list of pairs.
+    fn for_source(mut self, _ depth: usize, _ scoped: bool) -> Result<Fault, Iteration> {
+        self.expect(lex::WORD)?
+        let indexed = self.take(lex::COMMA)
+        if indexed {
+            self.expect(lex::WORD)?
+        }
+        self.expect(lex::WITHIN)?
+        if !indexed {
+            return self.iterable(depth, scoped)
+        }
+        let t = self.token()
+        if t.word() != "enumerate" {
+            return Err(Fault { code: SYNTAX, at: t.at })
+        }
+        self.pos += 1
+        self.expect(lex::OPEN)?
+        var plan = self.iterable(depth + 1, false)?
+        if self.take(lex::COMMA) {
+            let offset = self.allocate(Token::hidden(t.at))?
+            self.expr(depth + 1)?
+            // Check the start once, even for an empty input.
+            self.emit(op::POS, 0, t.at)
+            self.emit(op::STORE, offset, t.at)
+            plan.offset = Some(offset)
+        }
+        self.expect(lex::CLOSE)?
+        // A sequence already has a zero-based position. A range may start
+        // anywhere and count backwards, so it needs a separate counter.
+        if plan.sequence {
+            plan.position = Some(plan.base)
+        } else {
+            let counter = self.allocate(Token::hidden(t.at))?
+            self.emit(op::SMALL, 0, t.at)
+            self.emit(op::STORE, counter, t.at)
+            plan.position = Some(counter)
+        }
+        Ok(plan)
+    }
+
     // Sequences use the same counted loop as range. Save the expression
     // before binding the iteration variable so [x for x in x] works.
     fn iterable(mut self, _ depth: usize, _ in_comprehension: bool) -> Result<Fault, Iteration> {
@@ -492,7 +529,9 @@ impl Compiler {
             && self.tokens[self.pos + 1].kind == lex::OPEN {
             self.pos += 1
             let base = self.range_args(t.at, depth)?
-            return Ok(Iteration { base, sequence: false })
+            return Ok(
+                Iteration { base, sequence: false, position: None, offset: None },
+            )
         }
         // In a comprehension an unparenthesized "if" starts the filter.
         if in_comprehension {
@@ -509,7 +548,50 @@ impl Compiler {
         self.emit(op::STORE, base + 1, t.at)
         self.emit(op::SMALL, 1, t.at)
         self.emit(op::STORE, base + 2, t.at)
-        Ok(Iteration { base, sequence: true })
+        Ok(
+            Iteration { base, sequence: true, position: None, offset: None },
+        )
+    }
+
+    fn bind(mut self, _ name: Token, _ scoped: bool, _ at: usize) -> Result<Fault, ()> {
+        let slot = if scoped {
+            self.allocate(name)?
+        } else {
+            self.slot(name)?
+        }
+        self.emit(op::STORE, slot, at)
+        Ok(())
+    }
+
+    fn bind_item(
+        mut self,
+        _ plan: Iteration,
+        _ target: usize,
+        _ scoped: bool,
+        _ at: usize,
+    ) -> Result<Fault, ()> {
+        var item = target
+        if let Some(position) = plan.position {
+            self.emit(op::LOAD, position, at)
+            // Add the requested start only for items actually visited. A
+            // final index at the signed maximum must not overflow on exit.
+            if let Some(offset) = plan.offset {
+                self.emit(op::LOAD, offset, at)
+                self.emit(op::ADD, 0, at)
+            }
+            let index_name = self.tokens[target]
+            self.bind(index_name, scoped, at)?
+            item += 2
+            if !plan.sequence {
+                self.emit(op::LOAD, position, at)
+                self.emit(op::SMALL, 1, at)
+                self.emit(op::ADD, 0, at)
+                self.emit(op::STORE, position, at)
+            }
+        }
+        self.iter_item(plan, at)
+        let item_name = self.tokens[item]
+        self.bind(item_name, scoped, at)
     }
 
     fn iter_item(mut self, _ plan: Iteration, _ at: usize) {
@@ -595,12 +677,12 @@ impl Compiler {
         _ clause: Option<usize>,
     ) -> Result<Fault, ()> {
         let body = self.pos
-        if let Some(index) = clause {
+        let plan = if let Some(index) = clause {
             self.pos = index + 1
-            self.expect(lex::WORD)?
-            self.expect(lex::WITHIN)?
+            self.for_source(depth, true)?
+        } else {
+            self.iterable(depth, false)?
         }
-        let plan = self.iterable(depth, clause.is_some())?
         let base = plan.base
         if combine == op::ADD {
             self.emit(op::SMALL, 0, at)
@@ -608,16 +690,12 @@ impl Compiler {
         let start = self.pc()
         self.emit(op::MORE, base, at)
         self.emit(op::IF_FALSE, 0, at)
-        self.iter_item(plan, at)
         var skip: Option<usize> = None
         if let Some(index) = clause {
-            // Bind the induction variable only while compiling the filter and
-            // body. An enclosing variable of the same name keeps its value.
-            let hidden = Token::hidden(at)
-            let local = self.allocate(hidden)?
-            let slot = self.first + local
-            self.emit(op::STORE, local, at)
-            self.names[slot] = self.tokens[index + 1]
+            // Shadow outer names only while compiling the filter and body.
+            let first = self.names.len()
+            self.bind_item(plan, index + 1, true, at)?
+            let end = self.names.len()
             if self.take(lex::IF) {
                 self.binary(1, depth + 1)?
                 skip = Some(self.forward(op::IF_FALSE, at))
@@ -633,7 +711,11 @@ impl Compiler {
                 return Err(Fault { code: SYNTAX, at: self.token().at })
             }
             self.pos = resume
-            self.names[slot] = hidden
+            for slot in first .. end {
+                self.names[slot] = Token::hidden(at)
+            }
+        } else {
+            self.iter_item(plan, at)
         }
         let short_circuit = combine == op::AND || combine == op::OR
         if short_circuit {

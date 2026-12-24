@@ -71,6 +71,18 @@ def expressions():
         outer = "a" + stem + "sum"
         for inner in ("b" + stem + "sum", "a" + stem + "sun", "a" + stem + "sumx"):
             yield f"[[{outer} + {inner} for {inner} in [2]] for {outer} in [1]]"
+    for items in ("[]", "[5, 4, 3]", "'ETH'", "{'a': 1, 'b': 2}", "range(7, -4, -3)"):
+        for start in ("", ", 1", ", -2", ", True"):
+            yield f"[[i, x] for i, x in enumerate({items}{start})]"
+            yield f"{{i: x for i, x in enumerate({items}{start}) if i % 2}}"
+    yield from (
+        "sum(i * x for i, x in enumerate(range(9, -2, -3), -1) if i)",
+        "all(i or x for i, x in enumerate([1, 0]))",
+        "[[i, [i + x for i, x in enumerate(xs)], i] for i, xs in enumerate([[1,2], [3]])]",
+        "[i for i, x in enumerate([7] if True else [], 3 if False else 4)]",
+        "[x for x, x in enumerate([10, 20])]",
+        "[i for i, x in enumerate([3], ~(-1 << 255))]",
+    )
     # Exercise both orders of every pair of numeric infix operators.
     # Keep the exponent chain small and division operands nonzero.
     operators = ("or", "and", "==", "!=", "<", "<=", ">", ">=",
@@ -118,6 +130,12 @@ def loop_cases():
                    "else:\n"
                    "    n = -1\n"
                    "n"), result
+    for items in ([], [0, 4], range(-1, 5), range(4, -5, -1)):
+        for start in (-3, 0, 5):
+            mask = sum(1 << (i - start) for i, n in enumerate(items, start) if n > 0)
+            yield (f"mask = 0\nfor i,n in enumerate({items!r},{start}):\n"
+                   "    if n <= 0:\n        continue\n"
+                   f"    mask |= 1 << (i - ({start}))\nmask"), mask
     # Link multiple pending jumps of each kind past instruction 255.
     padding = "    count += 1\n" * 65
     yield ("count = 0\nfor i in range(4):\n" + padding +
@@ -196,7 +214,7 @@ def main():
 
         # EVM reads can be compiled offline, but executing them must never
         # silently substitute zero for an unavailable balance or token.
-        for name in ("portfolio", "check_allowance", "check_in", "swap_check", "first_funded"):
+        for name in ("portfolio", "check_allowance", "check_in", "swap_check", "first_funded", "token_mask"):
             script = f"examples/{name}.cobra"
             image = directory / f"{name}.cob"
             invoke("compile", script, image)

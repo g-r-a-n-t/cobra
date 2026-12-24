@@ -173,9 +173,10 @@ def main():
         for op, count, code in ((b"<<=", b"255", 5), (b"<<=", b"-1", 23), (b">>=", b"-1", 23)):
             text = b"state.mask=1\nstate.mask " + op + b" " + count
             fault("eval", text, code, text.index(op))
-        # The six new zero-operand opcodes must reject stray immediate data.
+        # An unconditional jump skips the instruction. Its invalid operand
+        # must still fail during image validation, before the VM runs.
         for tag in range(53, 59):
-            fault("execute", b"CB\x01\x00" + bytes([tag, 0, 1]), 9, 0)
+            fault("execute", b"CB\x01\x00\x06\x00\x02" + bytes([tag, 0, 1]), 9, 1)
         fault("eval", b"7 // 0", 6, 2)
         fault("eval", b"[1]", 15, 0)
         fault("evalRepr", b"[1][1]", 16, 3)
@@ -236,6 +237,13 @@ def main():
         })
         second = account(0x1002)
         override[second] = responder(rpc, {"decimals()": 2, "balanceOf(address)": 35})
+        # Bits 0 and 2 have balances. Bit 1 is an address without code.
+        mask = (ROOT / "examples/token_mask.cobra").read_text()
+        image = check(mask, 0b101)
+        saved = override[second]
+        override[second] = responder(rpc, {"balanceOf(address)": 0})
+        assert call("execute", image) == word(1) + word(0b001)
+        override[second] = saved
         # Skip the address without code, then a balance below one token.
         funded = (ROOT / "examples/first_funded.cobra").read_text()
         check(funded, 0x1001)
@@ -314,6 +322,7 @@ def main():
             ("check allowance", (ROOT / "examples/check_allowance.cobra").read_text(), True),
             ("swap check", swap, 497_500_000_000_000_000),
             ("first funded", funded, 0x1001),
+            ("token mask", mask, 0b101),
             ("routes (repr)", (ROOT / "examples/compare_routes.cobra").read_text(),
              ["two hops", "direct", "direct"]),
             ("split (repr)", (ROOT / "examples/split.cobra").read_text(),
