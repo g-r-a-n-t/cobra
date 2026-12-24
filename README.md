@@ -17,9 +17,7 @@ Two routes sell the same amount of a token for ETH. A second hop gets you an ext
 def best_route(gas_price):
     direct = 0.5000 ether - 110_000 * gas_price
     two_hops = 0.5006 ether - 190_000 * gas_price
-    if two_hops > direct:
-        return 'two hops'
-    return 'direct'
+    return 'two hops' if two_hops > direct else 'direct'
 
 [best_route(p) for p in [5 gwei, 7.5 gwei, 10 gwei]]
 ```
@@ -93,6 +91,8 @@ token
 
 In the local EVM example, `continue` skips `0x1003` because it has no code. The caller holds 0.35 of `0x1002` and 25.50 of `0x1001`, so `break` leaves `token` set to `0x1001`. If the loop finishes without a match, `else` sets the result to zero. Use known token addresses. A contract with code can still fail a token read, which stops the script.
 
+For a single known token, `erc20.balance_of(token, msg.sender) if token.has_code else 0` skips the balance call when the address has no code. The same precompiled script will query the balance once the token is deployed.
+
 ### Split a payment down to the last unit
 
 Suppose a token has six decimal places. If you [split 100 tokens three ways](examples/split.cobra), paying everyone 33.333333 would leave one unit behind.
@@ -140,14 +140,14 @@ The table shows **gas used by one simulated transaction per complete script**, i
 
 | Program | Send source | Send precompiled bytecode |
 | --- | ---: | ---: |
-| `bps(0.025 ether, 30)` | 86,761 | 43,278 |
-| [Check an allowance](examples/check_allowance.cobra) | 262,214 | 74,278 |
-| [Check a swap and calculate minimum output](examples/swap_check.cobra) | 444,894 | 107,256 |
-| [Find the first funded token](examples/first_funded.cobra) | 476,216 | 182,187 |
-| [Compare routes at three gas prices](examples/compare_routes.cobra) | 526,765 | 252,242 |
-| [Read and format two token balances](examples/portfolio.cobra) | 646,897 | 331,169 |
-| [Split a payment and format three amounts](examples/split.cobra) | 720,707 | 346,625 |
-| `sum(range(100))` | 1,029,996 | 974,546 |
+| `bps(0.025 ether, 30)` | 87,187 | 43,278 |
+| [Check an allowance](examples/check_allowance.cobra) | 264,101 | 74,278 |
+| [Check a swap and calculate minimum output](examples/swap_check.cobra) | 448,289 | 107,256 |
+| [Find the first funded token](examples/first_funded.cobra) | 478,950 | 182,187 |
+| [Compare routes at three gas prices](examples/compare_routes.cobra) | 525,729 | 253,152 |
+| [Read and format two token balances](examples/portfolio.cobra) | 649,757 | 331,169 |
+| [Split a payment and format three amounts](examples/split.cobra) | 723,455 | 346,625 |
+| `sum(range(100))` | 1,030,480 | 974,546 |
 
 **Source** runs the compiler and interpreter in one call. **Bytecode** skips the on-chain compiler. Compile locally once and send the image with each call. The route, portfolio and split examples include the cost of formatting the result with the `Repr` methods. No trade takes place in either swap example.
 
@@ -155,7 +155,7 @@ Precompiling the swap check saves about 76% of its gas. For `sum(range(100))` th
 
 **The first check-in** used 110,379 gas to write two new fields. The next successful check-in 24 hours later used 76,179 gas because both fields already held nonzero values. At an [effective gas price](https://ethereum.org/developers/docs/gas/) of 1 gwei, the first check-in would cost 0.000110379 ETH.
 
-**Deploying the shared contracts** used **9,272,556 gas** in total. That covers `CobraCompiler` (5,064,880) and `Cobra` (4,207,676). All scripts and callers can reuse that pair.
+**Deploying the shared contracts** used **9,414,772 gas** in total. That covers `CobraCompiler` (5,207,096) and `Cobra` (4,207,676). All scripts and callers can reuse that pair.
 
 Reproduce the measurements with `make compare`. These runs used Fe 26.7.0 at `38e20cfba` with `-O 2` and Anvil 1.7.1 on Osaka. [The harness](tests/evm.py) uses local token fixtures with fixed replies. Actual costs vary with the token contracts, input, state and execution path.
 
@@ -229,6 +229,7 @@ Each field belongs to the **immediate EVM caller**. All scripts run by that call
 | Comprehensions | Lists and dictionaries support one `for` clause and an optional `if` filter. Nested expressions have their own loop bindings. |
 | Arithmetic | `+ - * // % **`, unary signs, parentheses, right-associative powers. Division floors and remainders take the divisor's sign. |
 | Conditions | `if`, `elif`, `else`, `assert`, six comparisons and chains like `low <= price <= high`. |
+| Conditional expressions | `a if condition else b` tests the condition once and evaluates only the chosen value. It binds more loosely than `or` and groups from the right. |
 | Boolean expressions | `and` and `or` return the selected operand. They and chained comparisons short-circuit. `not` returns a boolean. |
 | Bindings | Locals and state fields support assignment and `+=`, `-=`, `*=`, `//=`, `%=`, `**=`. Blocks use consistent spaces. Comments start with `#`. |
 | Loops | `while` and `for i in range(start, stop, step)`. Start and step default to 0 and 1. The stop is exclusive. You can also iterate over strings, lists and dictionaries. |

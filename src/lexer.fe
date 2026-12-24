@@ -283,11 +283,14 @@ fn pair(_ a: u8, _ b: u8) -> u8 {
     0
 }
 
-pub fn scan(_ src: MemSpan) -> Result<Fault, MemVec<Token>> {
+// The parser can skip conditional lookahead past the last inline "if".
+// An "if" at the start of a line always introduces a statement.
+pub fn scan(_ src: MemSpan) -> Result<Fault, (MemVec<Token>, usize)> {
     if src.len() > MAX_SOURCE {
         return Err(Fault { code: LIMIT, at: MAX_SOURCE })
     }
     var tokens = MemVec::new()
+    var last_if: usize = 0
     var indents: MemVec<usize> = MemVec::new()
     indents.push(0)
     var i: usize = 0
@@ -318,6 +321,7 @@ pub fn scan(_ src: MemSpan) -> Result<Fault, MemVec<Token>> {
         if b == 9 {
             return Err(Fault { code: INDENT, at: i })
         }
+        let first = beginning
         if beginning {
             beginning = false
             if indent > indents[indents.len() - 1] {
@@ -364,6 +368,9 @@ pub fn scan(_ src: MemSpan) -> Result<Fault, MemVec<Token>> {
                 i += 1
             }
             let kind = keyword(src.slice(offset: at, len: i - at))
+            if kind == IF && !first {
+                last_if = tokens.len()
+            }
             if kind == WITHIN && !tokens.is_empty() && tokens[tokens.len() - 1].kind == NOT {
                 let previous = tokens.pop().unwrap()
                 tokens.push(Token { kind: NOT_WITHIN, at: previous.at, end: i, n: 0 })
@@ -403,5 +410,5 @@ pub fn scan(_ src: MemSpan) -> Result<Fault, MemVec<Token>> {
         tokens.push(simple(OUT, i))
     }
     tokens.push(simple(END, i))
-    Ok(tokens)
+    Ok((tokens, last_if))
 }

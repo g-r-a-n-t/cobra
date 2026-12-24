@@ -229,7 +229,7 @@ impl Session {
     }
 
     fn submit(mut self, _ fragment: MemSpan) -> Result<Fault, MemBuffer> {
-        let tokens = ingot::lexer::scan(fragment)?
+        let (tokens, _) = ingot::lexer::scan(fragment)?
         let first = tokens[0]
         if first.kind == ingot::lexer::END {
             return Ok(MemBuffer::empty())
@@ -301,7 +301,7 @@ fn relative(_ e: Fault, _ old: usize) -> Fault {
 
 // Use the language lexer so a '#' inside a string cannot hide the colon.
 fn starts_suite(_ line: MemSpan) -> bool {
-    let Ok(tokens) = ingot::lexer::scan(line) else {
+    let Ok((tokens, _)) = ingot::lexer::scan(line) else {
         return false
     }
     let n = tokens.len()

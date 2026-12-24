@@ -163,6 +163,8 @@ def main():
             else:
                 raise AssertionError("expected CobraError")
 
+        nested = b"1 if 0 else " * 17 + b"42"
+        fault("compile", nested, 4, nested.rindex(b"0"))
         for keyword in (b"break", b"continue"):
             invalid = b"if False:\n    " + keyword
             fault("compile", invalid, 1, invalid.index(keyword))
@@ -247,6 +249,17 @@ def main():
         check("erc721.balance_of(0x1001, msg.sender)", 25_500_000)
         fault("eval", b"erc20.allowance(0x1001, 1, 2)", 5, 0)
         fault("eval", b"erc20.decimals(0x1003)", 22, 0)
+        # Until the contract exists the call would fail. Replay the very
+        # same image once code appears, then check offsets on a failed read.
+        guarded = "erc20.balance_of(0x1003, msg.sender) if 0x1003.has_code else 0"
+        image = check(guarded, 0)
+        override[account(0x1003)] = responder(rpc, {"balanceOf(address)": 42})
+        assert call("execute", image) == word(1) + word(42)
+        del override[account(0x1003)]
+        for text in (b"1 + erc20.decimals(0x1003) if True else 0",
+                     b"0 if False else erc20.decimals(0x1003)",
+                     b"1 if erc20.decimals(0x1003) else 0"):
+            fault("eval", text, 22, text.index(b"erc20"))
         fault("eval", b"erc721.owner_of(0x1002, 7)", 22, 0)
         fault("eval", b"1 + erc20.decimals(0x1003)", 22, 4)
         fault("eval", b"1 + 0.1 wei", 18, 5)

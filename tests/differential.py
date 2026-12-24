@@ -45,6 +45,25 @@ def expressions():
         "['a' == ['a'], [] == 0, {} != [], 'a' != 1]",
         repr("tabs\tand\nlines\r\\'\""), repr("it's fine"), repr("x"*70),
     )
+    # The conditional binds below "or". Both branches can themselves be
+    # nested inside a slice, argument, reduction, or comprehension.
+    yield from (
+        "1 or 2 if False else 3", "0 if 1 and 2 else 1 // 0",
+        "1 if 0 or 2 else 3", "1 if False else 0 or 3",
+        "1 if True else 2 if False else 3", "(1 if True else 2) if False else 3",
+        "1 if (0 if [] else 1) else 3", "'x' if 1 < 2 < 3 else 'y'",
+        "(1 if True else 1 // 0) + (1 // 0 if False else 2)",
+        "max(4 if True else 7, 5 if False else 6)",
+        "'Cobra'[1 if True else 0:4 if True else 3:2 if True else 1]",
+        "([2] if True else [3])[0]", "{'if': 'else'}['if'] if 1 else 'x'",
+        "sum([1, 2] if [] else [3, 4])", "sum(range(4 if True else 0))",
+        "sum(10 // x if x else 0 for x in [0, 1, 2, 3] if x != 2)",
+        "[x if x % 2 else -x for x in range(6) if x > 0]",
+        "[x for x in ([1, 2] if True else []) if (x if x > 1 else 0)]",
+        "{x if x else 7: x + 1 if x < 2 else -x for x in range(3) if x < 3}",
+        "[x for x in [0, 1] if x] if [] else [1 if n else 2 for n in [0, 1]]",
+    )
+    yield "1 if 0 else " * 16 + "42"
     # Exercise both orders of every pair of numeric infix operators.
     # Keep the exponent chain small and division operands nonzero.
     operators = ("or", "and", "==", "!=", "<", "<=", ">", ">=", "+", "-", "*", "//", "%", "**")
@@ -181,6 +200,10 @@ def main():
     p = invoke("-c", "x = 4\n3 // (x - 4)", ok=False)
     assert "line 2, column 3" in p.stderr and "ZeroDivisionError" in p.stderr
     assert "LimitError" in invoke("-c", "while True:\n    1", ok=False).stderr
+    assert "LimitError" in invoke("-c", "1 if 0 else " * 17 + "42", ok=False).stderr
+    p = invoke(stdin="items = [0, 1]\nxs = [i for i in items if i]\n"
+                     "xs[0] if xs else 1 // 0\n.quit\n")
+    assert ">>> 1\n" in p.stdout and not p.stderr, p
     p = invoke(stdin="x = 0\nfor i in range(3):\n    x += 1\n    break\nelse:\n    x = 99\n\nx\ncontinue\nx\n.quit\n")
     assert p.stdout.count(">>> 1\n") == 2 and "SyntaxError" in p.stderr, p
     p = invoke(stdin="state.n = 25\nstate.n //= 0\nstate.n %= 6\nstate.n **= 3\nstate.n\n.quit\n")
