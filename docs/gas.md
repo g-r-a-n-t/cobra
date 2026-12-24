@@ -30,6 +30,8 @@ Precompiling the swap check saves about 72% of its gas. For `sum(range(100))` it
 
 **Deploying the shared contracts** used **10,332,137 gas** in total. That covers `CobraCompiler` (5,134,663) and `Cobra` (5,197,474). All scripts and callers can reuse that pair. The optional `CobraVaultAdapter` and `CobraTrader` cost 165,550 and 832,074 gas respectively to deploy in separate simulations.
 
+The instruction budget bounds the number of VM instructions, but operations on large dictionaries can still be costly. In a separate local probe with a 30-million-gas call limit, equality of two 200-entry dictionaries used about 20.7 million gas. The same script with 225 entries used about 25.7 million gas, and 250 entries ran out of gas. A single 300-entry dictionary built successfully with about 13.2 million gas. These figures include the transaction overhead reported by Anvil. Run `make costs` to reproduce them, and choose a gas limit suitable for the chain and workload before sending a transaction.
+
 Reproduce the measurements with `make compare`. These runs used Fe 26.7.0 at `38e20cfba` and Anvil 1.7.1 on Osaka. The Makefile builds the four EVM contracts with `-O s` and the native CLI with `-O 2`. [The harness](../tests/evm.py) uses local token and market fixtures with fixed replies. Actual costs vary with the contracts, input, state and execution path. [Fork measurements](defi.md#fork-measurements) include the swaps themselves.
 
 See [the contract methods](contracts.md) for the differences between compiling, evaluating and replaying a script.

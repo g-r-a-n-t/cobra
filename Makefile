@@ -1,7 +1,7 @@
 # The adjacent development build is optional. Override with make FE=/path/to/fe.
 FE ?= $(if $(wildcard ../fe-cobra-toolchain/target/release/fe),../fe-cobra-toolchain/target/release/fe,fe)
 ANVIL ?= $(if $(wildcard $(HOME)/.local/bin/anvil),$(HOME)/.local/bin/anvil,anvil)
-.PHONY: all native evm defi test compare check fork
+.PHONY: all native evm defi test compare check fork hardening costs
 
 all: native evm defi
 
@@ -44,3 +44,11 @@ playground: evm
 	npm --prefix playground ci --ignore-scripts --no-fund --no-audit
 	npm --prefix playground test
 	npm --prefix playground run build
+
+# Explicit, deterministic stress checks. Keep them outside the quick test gate.
+hardening: all
+	ANVIL="$(ANVIL)" python3 -B tests/randomized.py --count 500
+	ANVIL="$(ANVIL)" python3 -B tests/mutated.py --count 100
+
+costs: all
+	ANVIL="$(ANVIL)" python3 -B tests/costs.py

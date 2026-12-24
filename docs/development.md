@@ -19,6 +19,10 @@ Cobra is a [Fe workspace](../fe.toml) with four ingots. Run `fe tree .` from the
 
 `make playground` builds and tests the [offline browser playground](playground.md). It requires Node.js 22 or newer and npm in addition to Fe. The other Make targets do not require Node.js.
 
+## Additional validation
+
+Run `make hardening` for the seeded Python, native and EVM comparison. It checks 500 generated scripts through source compilation and bytecode replay and 100 one-bit image mutations through both interpreters. The seed and failure case are printed for replay. `make costs` measures larger bounded programs with a 30-million-gas limit in a private Anvil instance. These are optional, local checks and are kept separate from `make test`.
+
 ## Native CLI
 
 The native CLI lets you try scripts in a shell, test them and compile bytecode for the EVM. It uses zero for both `msg.sender` and `self.address`. You can compile a script containing chain reads offline. Executing a block, transaction, balance, code, token or protocol read in the CLI raises `ContextError`. Use the EVM to supply these values.
