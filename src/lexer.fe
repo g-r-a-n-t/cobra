@@ -56,59 +56,75 @@ pub const PERCENT_EQ: u8 = 159
 pub const FLOOR_EQ: u8 = 160
 pub const POWER_EQ: u8 = 161
 
-pub struct Token { pub kind: u8, pub at: usize, pub end: usize, pub n: i256 }
+const NAME_BYTES: usize = 31
+pub type Name = String<NAME_BYTES>
+
+pub struct Token { pub kind: u8, pub at: usize, pub end: usize, payload: u256 }
 impl Copy for Token {}
 
-fn simple(_ kind: u8, _ at: usize) -> Token {
-    Token { kind, at, end: at, n: 0 }
+impl Token {
+    // Only nonnegative literals enter the lexer. The sign is a separate
+    // operator, and integer() checks the i256 bound before packing.
+    pub fn number(self) -> i256 {
+        self.payload.downcast_unchecked()
+    }
+
+    // Words and numbers share the same payload slot.
+    pub fn word(self) -> Name {
+        if self.kind != WORD {
+            return ""
+        }
+        self.payload as Name
+    }
+
+    pub fn hidden(_ at: usize) -> Token {
+        simple(END, at)
+    }
 }
 
-fn keyword(_ word: MemSpan) -> u8 {
-    if word == "if" { return IF }
-    if word == "elif" {
-        return ELIF
+fn simple(_ kind: u8, _ at: usize) -> Token {
+    Token { kind, at, end: at, payload: 0 }
+}
+
+// All keywords and built-ins fit in one word. Keep the full source span
+// for user-defined names, and never match a suffix of a longer name.
+fn scan_word(_ src: MemSpan, _ start: usize) -> (usize, Name) {
+    var i = start
+    var bits: u256 = 0
+    while i < src.len() {
+        let b = src[i]
+        if !letter(b) && !digit(b) {
+            break
+        }
+        bits = (bits << 8) | (b as u256)
+        i += 1
     }
-    if word == "else" {
-        return ELSE
+    if i - start > NAME_BYTES {
+        return (i, "")
     }
-    if word == "for" {
-        return FOR
+    (i, bits as Name)
+}
+
+fn keyword(_ word: Name) -> u8 {
+    match word {
+        "if" => IF,
+        "elif" => ELIF,
+        "else" => ELSE,
+        "for" => FOR,
+        "in" => WITHIN,
+        "while" => WHILE,
+        "and" => AND,
+        "or" => OR,
+        "not" => NOT,
+        "True" => TRUE,
+        "False" => FALSE,
+        "assert" => ASSERT,
+        "def" => DEF,
+        "return" => RETURN,
+        "break" => BREAK,
+        "continue" => CONTINUE,
+        _ => WORD,
     }
-    if word == "in" {
-        return WITHIN
-    }
-    if word == "while" {
-        return WHILE
-    }
-    if word == "and" {
-        return AND
-    }
-    if word == "or" { return OR }
-    if word == "not" {
-        return NOT
-    }
-    if word == "True" {
-        return TRUE
-    }
-    if word == "False" {
-        return FALSE
-    }
-    if word == "assert" {
-        return ASSERT
-    }
-    if word == "def" {
-        return DEF
-    }
-    if word == "return" {
-        return RETURN
-    }
-    if word == "break" {
-        return BREAK
-    }
-    if word == "continue" {
-        return CONTINUE
-    }
-    WORD
 }
 
 fn digit(_ b: u8) -> bool {
@@ -173,7 +189,7 @@ fn integer(_ src: MemSpan, _ at: usize) -> Result<Fault, Token> {
     if i == first || (radix == 10 && src[at] == 48 && n != 0) {
         return Err(Fault { code: SYNTAX, at })
     }
-    let whole = Token { kind: NUMBER, at, end: i, n }
+    let whole = Token { kind: NUMBER, at, end: i, payload: n.downcast_unchecked() }
     if radix == 10 && i < src.len() && (src[i] == DOT || src[i] == 32) {
         return quantity(src, whole)
     }
@@ -182,29 +198,17 @@ fn integer(_ src: MemSpan, _ at: usize) -> Result<Fault, Token> {
 
 // Units are contextual suffixes, not reserved words. Emit a single integer
 // in wei or seconds so replay costs exactly the same as a plain literal.
-fn scale(_ unit: MemSpan) -> i256 {
-    if unit == "ether" {
-        return 1_000_000_000_000_000_000
+fn scale(_ unit: Name) -> i256 {
+    match unit {
+        "ether" => 1_000_000_000_000_000_000,
+        "gwei" => 1_000_000_000,
+        "wei" | "seconds" | "second" => 1,
+        "minutes" | "minute" => 60,
+        "hours" | "hour" => 3600,
+        "days" | "day" => 86400,
+        "weeks" | "week" => 604800,
+        _ => 0,
     }
-    if unit == "gwei" {
-        return 1_000_000_000
-    }
-    if unit == "wei" || unit == "seconds" || unit == "second" {
-        return 1
-    }
-    if unit == "minutes" || unit == "minute" {
-        return 60
-    }
-    if unit == "hours" || unit == "hour" {
-        return 3600
-    }
-    if unit == "days" || unit == "day" {
-        return 86400
-    }
-    if unit == "weeks" || unit == "week" {
-        return 604800
-    }
-    0
 }
 
 fn quantity(_ src: MemSpan, _ whole: Token) -> Result<Fault, Token> {
@@ -228,16 +232,12 @@ fn quantity(_ src: MemSpan, _ whole: Token) -> Result<Fault, Token> {
     while i < src.len() && src[i] == 32 {
         i += 1
     }
-    let start = i
-    if start > end {
-        while i < src.len() && (letter(src[i]) || digit(src[i])) {
-            i += 1
-        }
-    }
-    let unit = if start == i {
-        0
+    let unit = if i > end {
+        let (stop, word) = scan_word(src, i)
+        i = stop
+        scale(word)
     } else {
-        scale(src.slice(offset: start, len: i - start))
+        0
     }
     if unit == 0 {
         if divisor != 1 {
@@ -252,13 +252,15 @@ fn quantity(_ src: MemSpan, _ whole: Token) -> Result<Fault, Token> {
         return Err(invalid)
     }
     let overflow = Fault { code: OVERFLOW, at: whole.at }
-    let Some(base) = whole.n.checked_mul(unit) else {
+    let Some(base) = whole.number().checked_mul(unit) else {
         return Err(overflow)
     }
     let Some(n) = base.checked_add(part / divisor) else {
         return Err(overflow)
     }
-    Ok(Token { kind: NUMBER, at: whole.at, end: i, n })
+    Ok(
+        Token { kind: NUMBER, at: whole.at, end: i, payload: n.downcast_unchecked() },
+    )
 }
 
 fn pair(_ a: u8, _ b: u8) -> u8 {
@@ -358,24 +360,25 @@ pub fn scan(_ src: MemSpan) -> Result<Fault, (MemVec<Token>, usize)> {
                 return Err(Fault { code: SYNTAX, at })
             }
             i += 1
-            tokens.push(Token { kind: STRING, at, end: i, n: 0 })
+            tokens.push(Token { kind: STRING, at, end: i, payload: 0 })
         } else if digit(b) {
             let t = integer(src, at)?
             tokens.push(t)
             i = t.end
         } else if letter(b) {
-            while i < src.len() && (letter(src[i]) || digit(src[i])) {
-                i += 1
-            }
-            let kind = keyword(src.slice(offset: at, len: i - at))
+            let (stop, word) = scan_word(src, at)
+            i = stop
+            let kind = keyword(word)
             if kind == IF && !first {
                 last_if = tokens.len()
             }
             if kind == WITHIN && !tokens.is_empty() && tokens[tokens.len() - 1].kind == NOT {
                 let previous = tokens.pop().unwrap()
-                tokens.push(Token { kind: NOT_WITHIN, at: previous.at, end: i, n: 0 })
+                tokens.push(
+                        Token { kind: NOT_WITHIN, at: previous.at, end: i, payload: 0 },
+                    )
             } else {
-                tokens.push(Token { kind, at, end: i, n: 0 })
+                tokens.push(Token { kind, at, end: i, payload: word as u256 })
             }
         } else {
             i += 1

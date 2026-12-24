@@ -140,24 +140,24 @@ The table shows **gas used by one simulated transaction per complete script**, i
 
 | Program | Send source | Send precompiled bytecode |
 | --- | ---: | ---: |
-| `bps(0.025 ether, 30)` | 87,187 | 43,278 |
-| [Check an allowance](examples/check_allowance.cobra) | 264,101 | 74,278 |
-| [Check a swap and calculate minimum output](examples/swap_check.cobra) | 448,289 | 107,256 |
-| [Find the first funded token](examples/first_funded.cobra) | 478,950 | 182,187 |
-| [Compare routes at three gas prices](examples/compare_routes.cobra) | 525,729 | 253,152 |
-| [Read and format two token balances](examples/portfolio.cobra) | 649,757 | 331,169 |
-| [Split a payment and format three amounts](examples/split.cobra) | 723,455 | 346,625 |
-| `sum(range(100))` | 1,030,480 | 974,546 |
+| `bps(0.025 ether, 30)` | 83,038 | 43,278 |
+| [Check an allowance](examples/check_allowance.cobra) | 237,159 | 74,278 |
+| [Check a swap and calculate minimum output](examples/swap_check.cobra) | 402,785 | 107,256 |
+| [Find the first funded token](examples/first_funded.cobra) | 448,273 | 182,187 |
+| [Compare routes at three gas prices](examples/compare_routes.cobra) | 514,694 | 253,152 |
+| [Read and format two token balances](examples/portfolio.cobra) | 608,016 | 331,169 |
+| [Split a payment and format three amounts](examples/split.cobra) | 686,579 | 346,625 |
+| `sum(range(100))` | 1,025,743 | 974,546 |
 
 **Source** runs the compiler and interpreter in one call. **Bytecode** skips the on-chain compiler. Compile locally once and send the image with each call. The route, portfolio and split examples include the cost of formatting the result with the `Repr` methods. No trade takes place in either swap example.
 
-Precompiling the swap check saves about 76% of its gas. For `sum(range(100))` the saving is only 5% because the interpreter still has to run all 100 iterations.
+Precompiling the swap check saves about 73% of its gas. For `sum(range(100))` the saving is only 5% because the interpreter still has to run all 100 iterations.
 
 **The first check-in** used 110,379 gas to write two new fields. The next successful check-in 24 hours later used 76,179 gas because both fields already held nonzero values. At an [effective gas price](https://ethereum.org/developers/docs/gas/) of 1 gwei, the first check-in would cost 0.000110379 ETH.
 
-**Deploying the shared contracts** used **9,414,772 gas** in total. That covers `CobraCompiler` (5,207,096) and `Cobra` (4,207,676). All scripts and callers can reuse that pair.
+**Deploying the shared contracts** used **8,366,047 gas** in total. That covers `CobraCompiler` (4,158,371) and `Cobra` (4,207,676). All scripts and callers can reuse that pair.
 
-Reproduce the measurements with `make compare`. These runs used Fe 26.7.0 at `38e20cfba` with `-O 2` and Anvil 1.7.1 on Osaka. [The harness](tests/evm.py) uses local token fixtures with fixed replies. Actual costs vary with the token contracts, input, state and execution path.
+Reproduce the measurements with `make compare`. These runs used Fe 26.7.0 at `38e20cfba` and Anvil 1.7.1 on Osaka. The Makefile builds `CobraCompiler` with `-O s` to save space and the interpreter with `-O 2` for repeated execution. [The harness](tests/evm.py) uses local token fixtures with fixed replies. Actual costs vary with the token contracts, input, state and execution path.
 
 ## Ethereum reference
 
@@ -304,6 +304,10 @@ The shell keeps definitions, variables and state fields. Each submission recompi
 ## Implementation and limits
 
 [The lexer](src/lexer.fe) produces indentation tokens. [The compiler](src/compiler.fe) parses expressions by precedence and emits bytecode with a separate source map. [The VM](src/vm.fe) checks the image layout and all instruction operands before execution. Stack depth, local initialization, frame boundaries and instruction budget are checked as execution proceeds.
+
+The lexer packs short names into Fe's `String<31>` so the compiler can match keywords, units and built-ins directly. Local variables and functions still use their full source text for name lookup.
+
+`make evm` writes a per-function size report to `out/evm/CobraCompiler.sizes.txt`. With the [build settings above](#gas-usage), the compiler runtime uses 18,985 of 24,576 bytes and the interpreter uses 19,103. `make compare` checks the limit for each contract.
 
 The parser defines each infix operator's precedence and opcode in one Fe `match`. Fe evaluates that function at build time to produce four lookup words and a bit mask for chained comparisons. The parser can tell whether the next token continues a chain like `low <= price < high` with one bit test. The `infix_lookup` test checks every possible token byte against the original function.
 

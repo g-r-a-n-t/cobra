@@ -80,12 +80,11 @@ def responder(rpc, methods):
 
 def main():
     runtime = (ROOT / "out/evm/Cobra.runtime.bin").read_text().strip()
-    size = len(bytes.fromhex(runtime))
-    print(f"Cobra runtime {size:,} bytes")
-    assert size <= 24576
     compiler = (ROOT / "out/evm/CobraCompiler.runtime.bin").read_text().strip()
-    print(f"CobraCompiler runtime {len(bytes.fromhex(compiler)):,} bytes")
-    assert len(bytes.fromhex(compiler)) <= 24576
+    for name, code in (("Cobra", runtime), ("CobraCompiler", compiler)):
+        size = len(bytes.fromhex(code))
+        print(f"{name} runtime {size:,} bytes ({24_576 - size:,} bytes remaining)")
+        assert size <= 24_576, name
     # Constructor sets the compiler address in storage slot 0.
     override = {
         ACCOUNT: {"code": "0x" + runtime, "stateDiff": {

@@ -8,8 +8,9 @@ all: native evm
 native:
 	$(FE) build --backend native -O 2 --out-dir out .
 
+# Keep room for new syntax in the compiler. Replayed scripts only run Cobra.
 evm:
-	$(FE) build -O 2 --contract CobraCompiler --out-dir out/evm .
+	$(FE) build -O s --contract CobraCompiler --emit bytecode,runtime-bytecode,abi,sizes --out-dir out/evm .
 	$(FE) build -O 2 --contract Cobra --out-dir out/evm .
 
 check:

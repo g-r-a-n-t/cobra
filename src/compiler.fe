@@ -130,9 +130,6 @@ impl Compiler {
         }
         Err(Fault { code, at: self.token().at })
     }
-    fn named<const N: usize>(self, _ t: Token, _ name: String<N>) -> bool {
-        self.source.slice(offset: t.at, len: t.end - t.at) == name
-    }
     // An empty name reserves a private slot, inaccessible from source.
     fn allocate(mut self, _ t: Token) -> Result<Fault, usize> {
         let slot = self.names.len() - self.first
@@ -165,6 +162,12 @@ impl Compiler {
         self.code.push((arg % 256).downcast_unchecked())
         self.offsets.push(at)
     }
+    // Emit a forward branch and return the instruction to patch.
+    fn forward(mut self, _ tag: u8, _ at: usize) -> usize {
+        let pc = self.pc()
+        self.emit(tag, 0, at)
+        pc
+    }
     fn patch(mut self, _ instruction: usize) {
         self.patch_to(instruction, self.pc())
     }
@@ -183,15 +186,16 @@ impl Compiler {
         }
     }
     fn literal(mut self, _ t: Token) -> Result<Fault, ()> {
-        if t.n <= 65535 {
-            self.emit(op::SMALL, t.n.downcast_unchecked(), t.at)
+        let n = t.number()
+        if n <= 65535 {
+            self.emit(op::SMALL, n.downcast_unchecked(), t.at)
         } else {
             let offset = self.pool.len()
             if offset / 32 == 255 {
                 return Err(Fault { code: LIMIT, at: t.at })
             }
             self.pool.resize(offset + 32)
-            self.pool.write_be<i256>(offset: offset, value: t.n)
+            self.pool.write_be<i256>(offset: offset, value: n)
             self.emit(op::BIG, offset / 32, t.at)
         }
         Ok(())
@@ -294,8 +298,7 @@ impl Compiler {
             } else if self.take(lex::WHILE) {
                 let start = self.pc()
                 self.expr(0)?
-                let skip = self.pc()
-                self.emit(op::IF_FALSE, 0, t.at)
+                let skip = self.forward(op::IF_FALSE, t.at)
                 let jumps = self.loop_body(depth)?
                 self.patch_chain(jumps.continues, start)
                 self.emit(op::JUMP, start, t.at)
@@ -371,7 +374,7 @@ impl Compiler {
             return Ok(())
         }
         if t.kind == lex::WORD {
-            let field = self.named(t, "state")
+            let field = t.word() == "state"
                 && self.tokens[self.pos + 1].kind == lex::DOT
                 && self.pos + 3 < self.tokens.len()
                 && self.tokens[self.pos + 2].kind == lex::WORD
@@ -446,14 +449,12 @@ impl Compiler {
             return Err(Fault { code: LIMIT, at })
         }
         self.expr(0)?
-        let skip = self.pc()
-        self.emit(op::IF_FALSE, 0, at)
+        let skip = self.forward(op::IF_FALSE, at)
         self.suite(depth)?
         let next = self.token()
         if next.kind == lex::ELIF || next.kind == lex::ELSE {
             self.pos += 1
-            let done = self.pc()
-            self.emit(op::JUMP, 0, next.at)
+            let done = self.forward(op::JUMP, next.at)
             self.patch(skip)
             if next.kind == lex::ELIF {
                 self.branch(next.at, depth + 1)?
@@ -467,12 +468,22 @@ impl Compiler {
         Ok(())
     }
 
+    // An iteration stores its index, stop, step and optional sequence.
+    fn iter_slots(mut self, _ at: usize, _ count: usize) -> Result<Fault, usize> {
+        let base = self.names.len() - self.first
+        let hidden = Token::hidden(at)
+        for _ in 0 .. count {
+            let _ = self.allocate(hidden)?
+        }
+        Ok(base)
+    }
+
     // Sequences use the same counted loop as range. Save the expression
     // before binding the iteration variable so [x for x in x] works.
     fn iterable(mut self, _ depth: usize, _ in_comprehension: bool) -> Result<Fault, Iteration> {
         let t = self.token()
         if t.kind == lex::WORD
-            && self.named(t, "range")
+            && t.word() == "range"
             && self.tokens[self.pos + 1].kind == lex::OPEN {
             self.pos += 1
             let base = self.range_args(t.at, depth)?
@@ -484,11 +495,7 @@ impl Compiler {
         } else {
             self.expr(depth + 1)?
         }
-        let hidden = Token { kind: 0, at: t.at, end: t.at, n: 0 }
-        let base = self.allocate(hidden)?
-        for _ in 0 .. 3 {
-            let _ = self.allocate(hidden)?
-        }
+        let base = self.iter_slots(t.at, 4)?
         self.emit(op::STORE, base + 3, t.at)
         self.emit(op::SMALL, 0, t.at)
         self.emit(op::STORE, base, t.at)
@@ -513,10 +520,7 @@ impl Compiler {
     // Evaluate all arguments once, before the first iteration.
     fn range_args(mut self, _ at: usize, _ depth: usize) -> Result<Fault, usize> {
         self.expect(lex::OPEN)?
-        let hidden = Token { kind: 0, at, end: at, n: 0 }
-        let base = self.allocate(hidden)?
-        let _ = self.allocate(hidden)?
-        let _ = self.allocate(hidden)?
+        let base = self.iter_slots(at, 3)?
         self.expr(depth + 1)?
         if self.take(lex::COMMA) {
             self.emit(op::STORE, base, at)
@@ -576,11 +580,15 @@ impl Compiler {
         None
     }
 
-    fn reduce(mut self, _ t: Token, _ depth: usize, _ clause: Option<usize>) -> Result<Fault, ()> {
-        let dict = t.kind == lex::LBRACE
-        let collecting = dict || t.kind == lex::LBRACKET
-        let sum = self.named(t, "sum")
-        let all = self.named(t, "all")
+    // Comprehensions, sum, any and all share the same loop. The combining
+    // opcode determines what to do with each item that passes the filter.
+    fn reduce(
+        mut self,
+        _ combine: u8,
+        _ at: usize,
+        _ depth: usize,
+        _ clause: Option<usize>,
+    ) -> Result<Fault, ()> {
         let body = self.pos
         if let Some(index) = clause {
             self.pos = index + 1
@@ -589,31 +597,30 @@ impl Compiler {
         }
         let plan = self.iterable(depth, clause.is_some())?
         let base = plan.base
-        if sum {
-            self.emit(op::SMALL, 0, t.at)
+        if combine == op::ADD {
+            self.emit(op::SMALL, 0, at)
         }
         let start = self.pc()
-        self.emit(op::MORE, base, t.at)
-        self.emit(op::IF_FALSE, 0, t.at)
+        self.emit(op::MORE, base, at)
+        self.emit(op::IF_FALSE, 0, at)
+        self.iter_item(plan, at)
         var skip: Option<usize> = None
         if let Some(index) = clause {
             // Bind the induction variable only while compiling the filter and
             // body. An enclosing variable of the same name keeps its value.
-            let hidden = Token { kind: 0, at: t.at, end: t.at, n: 0 }
+            let hidden = Token::hidden(at)
             let local = self.allocate(hidden)?
             let slot = self.first + local
-            self.iter_item(plan, t.at)
-            self.emit(op::STORE, local, t.at)
+            self.emit(op::STORE, local, at)
             self.names[slot] = self.tokens[index + 1]
             if self.take(lex::IF) {
                 self.binary(1, depth + 1)?
-                skip = Some(self.pc())
-                self.emit(op::IF_FALSE, 0, t.at)
+                skip = Some(self.forward(op::IF_FALSE, at))
             }
             let resume = self.pos
             self.pos = body
             self.expr(depth + 1)?
-            if dict {
+            if combine == op::PUT {
                 self.expect(lex::COLON)?
                 self.expr(depth + 1)?
             }
@@ -622,26 +629,29 @@ impl Compiler {
             }
             self.pos = resume
             self.names[slot] = hidden
-        } else {
-            self.iter_item(plan, t.at)
         }
-        if collecting {
-            self.emit(if dict { op::PUT } else { op::APPEND }, 0, t.at)
-        } else if sum {
-            self.emit(op::ADD, 0, t.at)
-        } else {
+        let short_circuit = combine == op::AND || combine == op::OR
+        if short_circuit {
             // Convert a value into a Boolean before short-circuiting.
-            self.emit(op::NOT, 0, t.at)
-            self.emit(op::NOT, 0, t.at)
-            self.emit(if all { op::AND } else { op::OR }, 0, t.at)
+            self.emit(op::NOT, 0, at)
+            self.emit(op::NOT, 0, at)
         }
-        let last = self.pc() - 1
+        let last = self.pc()
+        self.emit(combine, 0, at)
         if let Some(branch) = skip {
             self.patch(branch)
         }
-        self.next_iteration(base, start, t.at)
-        if !sum && !collecting {
-            self.emit(if all { op::TRUE } else { op::FALSE }, 0, t.at)
+        self.next_iteration(base, start, at)
+        if short_circuit {
+            self.emit(
+                if combine == op::AND {
+                    op::TRUE
+                } else {
+                    op::FALSE
+                },
+                0,
+                at,
+            )
             self.patch(last)
         }
         Ok(())
@@ -665,34 +675,38 @@ impl Compiler {
         Ok(())
     }
 
-    fn builtin(mut self, _ t: Token, _ depth: usize) -> Result<Fault, ()> {
-        if self.named(t, "sum") || self.named(t, "any") || self.named(t, "all") {
+    fn builtin(mut self, _ name: lex::Name, _ at: usize, _ depth: usize) -> Result<Fault, ()> {
+        let tag = match name {
+            "sum" => op::ADD,
+            "any" => op::OR,
+            "all" => op::AND,
+            "len" => op::LEN,
+            "abs" => op::ABS,
+            "min" => op::MIN,
+            "max" => op::MAX,
+            _ => {
+                let Some(id) = helper(name) else {
+                    return Err(Fault { code: NAME, at })
+                }
+                return self.extension(id, at, depth)
+            },
+        }
+        if tag == op::ADD || tag == op::OR || tag == op::AND {
             let clause = self.clause(lex::FOR)
-            self.reduce(t, depth, clause)?
-        } else if self.named(t, "len") {
-            self.expr(depth + 1)?
-            self.emit(op::LEN, 0, t.at)
-        } else if self.named(t, "abs") {
-            self.expr(depth + 1)?
-            self.emit(op::ABS, 0, t.at)
-        } else {
-            let name = self.source.slice(offset: t.at, len: t.end - t.at)
-            if let Some(id) = helper(name) {
-                return self.extension(id, t.at, depth)
-            }
-            let is_min = self.named(t, "min")
-            if !is_min && !self.named(t, "max") {
-                return Err(Fault { code: NAME, at: t.at })
-            }
+            self.reduce(tag, at, depth, clause)?
+        } else if tag == op::MIN || tag == op::MAX {
             self.expr(depth + 1)?
             self.expect(lex::COMMA)?
             while true {
                 self.expr(depth + 1)?
-                self.emit(if is_min { op::MIN } else { op::MAX }, 0, t.at)
+                self.emit(tag, 0, at)
                 if !self.take(lex::COMMA) {
                     break
                 }
             }
+        } else {
+            self.expr(depth + 1)?
+            self.emit(tag, 0, at)
         }
         self.expect(lex::CLOSE)
     }
@@ -701,9 +715,10 @@ impl Compiler {
         let dict = t.kind == lex::LBRACE
         let close = if dict { lex::RBRACE } else { lex::RBRACKET }
         self.emit(if dict { op::DICT } else { op::LIST }, 0, t.at)
+        let combine = if dict { op::PUT } else { op::APPEND }
         let clause = self.clause(lex::FOR)
         if clause.is_some() {
-            self.reduce(t, depth, clause)?
+            self.reduce(combine, t.at, depth, clause)?
         } else {
             while self.kind() != close {
                 self.expr(depth + 1)?
@@ -711,7 +726,7 @@ impl Compiler {
                     self.expect(lex::COLON)?
                     self.expr(depth + 1)?
                 }
-                self.emit(if dict { op::PUT } else { op::APPEND }, 0, t.at)
+                self.emit(combine, 0, t.at)
                 if !self.take(lex::COMMA) {
                     break
                 }
@@ -745,6 +760,56 @@ impl Compiler {
         self.expect(lex::RBRACKET)?
         self.emit(op::SLICE, mask, at)
         Ok(())
+    }
+
+    fn reference(mut self, _ t: Token, _ depth: usize) -> Result<Fault, ()> {
+        // Account properties bind to arbitrary expressions, including locals.
+        // Leave these for the postfix loop, except when reading state fields.
+        let scope = t.word()
+        if self.kind() != lex::DOT
+            || (scope != "state" && property(self.tokens[self.pos + 1].word()).is_some()) {
+            let slot = self.slot(t)?
+            self.emit(op::LOAD, slot, t.at)
+            return Ok(())
+        }
+        self.pos += 1
+        let field = self.token()
+        self.expect(lex::WORD)?
+        let id = match (scope, field.word()) {
+            ("state", _) => {
+                let key = self.field_key(field)?
+                self.emit(op::STATE_LOAD, key, t.at)
+                return Ok(())
+            },
+            ("msg", "sender") => {
+                self.emit(op::SENDER, 0, t.at)
+                return Ok(())
+            },
+            ("self", "address") => {
+                self.emit(op::ADDRESS, 0, t.at)
+                return Ok(())
+            },
+            ("block", "number") => eth::BLOCK_NUMBER,
+            ("block", "timestamp") => eth::TIMESTAMP,
+            ("block", "basefee") => eth::BASE_FEE,
+            ("block", "gaslimit") => eth::GAS_LIMIT,
+            ("chain", "id") => eth::CHAIN_ID,
+            ("tx", "gasprice") => eth::GAS_PRICE,
+            ("erc20", "balance_of") | ("erc721", "balance_of") => eth::BALANCE_OF,
+            ("erc20", "allowance") => eth::ALLOWANCE,
+            ("erc20", "approved") => eth::APPROVED,
+            ("erc20", "decimals") => eth::DECIMALS,
+            ("erc20", "total_supply") => eth::TOTAL_SUPPLY,
+            ("erc721", "owner_of") => eth::OWNER_OF,
+            ("erc1155", "balance_of") => eth::MULTI_BALANCE,
+            _ => {
+                return Err(Fault { code: NAME, at: t.at })
+            },
+        }
+        if eth::arity(id) > 0 {
+            self.expect(lex::OPEN)?
+        }
+        self.extension(id, t.at, depth)
     }
 
     fn atom(mut self, _ level: u8, _ depth: usize) -> Result<Fault, ()> {
@@ -798,39 +863,9 @@ impl Compiler {
                     self.emit(op::CALL, f.entry, t.at)
                     return Ok(())
                 }
-                return self.builtin(t, depth)
+                return self.builtin(t.word(), t.at, depth)
             }
-            // Account properties bind to any expression, including a local
-            // variable. Leave them for the postfix loop in expr.
-            let qualified = self.kind() == lex::DOT
-                && (self.named(t, "state")
-                    || property(self.source.span(), self.tokens[self.pos + 1]).is_none())
-            if qualified {
-                self.pos += 1
-                let field = self.token()
-                self.expect(lex::WORD)?
-                if self.named(t, "state") {
-                    let key = self.field_key(field)?
-                    self.emit(op::STATE_LOAD, key, t.at)
-                } else if self.named(t, "msg") && self.named(field, "sender") {
-                    self.emit(op::SENDER, 0, t.at)
-                } else if self.named(t, "self") && self.named(field, "address") {
-                    self.emit(op::ADDRESS, 0, t.at)
-                } else {
-                    let scope = self.source.slice(offset: t.at, len: t.end - t.at)
-                    let name = self.source.slice(offset: field.at, len: field.end - field.at)
-                    let Some(id) = member(scope, name) else {
-                        return Err(Fault { code: NAME, at: t.at })
-                    }
-                    if eth::arity(id) > 0 {
-                        self.expect(lex::OPEN)?
-                    }
-                    return self.extension(id, t.at, depth)
-                }
-            } else {
-                let slot = self.slot(t)?
-                self.emit(op::LOAD, slot, t.at)
-            }
+            return self.reference(t, depth)
         } else {
             return Err(Fault { code: SYNTAX, at: t.at })
         }
@@ -854,15 +889,13 @@ impl Compiler {
         self.binary(1, depth + 1)?
         self.expect(lex::ELSE)?
         let fallback = self.pos
-        let skip = self.pc()
-        self.emit(op::IF_FALSE, 0, at)
+        let skip = self.forward(op::IF_FALSE, at)
         self.pos = body
         self.binary(1, depth + 1)?
         if self.pos != index {
             return Err(Fault { code: SYNTAX, at: self.token().at })
         }
-        let done = self.pc()
-        self.emit(op::JUMP, 0, at)
+        let done = self.forward(op::JUMP, at)
         self.patch(skip)
         self.pos = fallback
         self.expr(depth + 1)?
@@ -885,7 +918,7 @@ impl Compiler {
                 self.pos += 1
                 let field = self.token()
                 self.expect(lex::WORD)?
-                let Some(id) = property(self.source.span(), field) else {
+                let Some(id) = property(field.word()) else {
                     return Err(Fault { code: NAME, at: field.at })
                 }
                 self.emit(op::BUILTIN, id, field.at)
@@ -910,7 +943,7 @@ impl Compiler {
                 // a < b < c evaluates b once and skips c when a < b is false.
                 let slot = match middle {
                     Some(index) => index,
-                    None => self.allocate(Token { kind: 0, at: t.at, end: t.at, n: 0 })?,
+                    None => self.allocate(Token::hidden(t.at))?,
                 }
                 middle = Some(slot)
                 self.emit(op::STORE, slot, t.at)
@@ -922,8 +955,7 @@ impl Compiler {
                 if let Some(previous) = pending {
                     self.patch(previous)
                 }
-                pending = Some(self.pc())
-                self.emit(op::AND, 0, t.at)
+                pending = Some(self.forward(op::AND, t.at))
                 self.emit(op::LOAD, slot, t.at)
             } else {
                 self.emit(tag, 0, t.at)
@@ -940,98 +972,27 @@ impl Compiler {
     }
 }
 
-fn helper(_ name: MemSpan) -> Option<usize> {
-    if name == "address" {
-        return Some(eth::ADDRESS)
+fn helper(_ name: lex::Name) -> Option<usize> {
+    match name {
+        "address" => Some(eth::ADDRESS),
+        "hex_address" => Some(eth::HEX_ADDRESS),
+        "format_units" => Some(eth::FORMAT_UNITS),
+        "units" => Some(eth::UNITS),
+        "ceildiv" => Some(eth::CEILDIV),
+        "muldiv" => Some(eth::MULDIV),
+        "muldiv_up" => Some(eth::MULDIV_UP),
+        "bps" => Some(eth::BPS),
+        "percent" => Some(eth::PERCENT),
+        _ => None,
     }
-    if name == "hex_address" {
-        return Some(eth::HEX_ADDRESS)
-    }
-    if name == "format_units" {
-        return Some(eth::FORMAT_UNITS)
-    }
-    if name == "units" {
-        return Some(eth::UNITS)
-    }
-    if name == "ceildiv" {
-        return Some(eth::CEILDIV)
-    }
-    if name == "muldiv" {
-        return Some(eth::MULDIV)
-    }
-    if name == "muldiv_up" {
-        return Some(eth::MULDIV_UP)
-    }
-    if name == "bps" {
-        return Some(eth::BPS)
-    }
-    if name == "percent" {
-        return Some(eth::PERCENT)
-    }
-    None
 }
 
-fn property(_ src: MemSpan, _ field: Token) -> Option<usize> {
-    let name = src.slice(offset: field.at, len: field.end - field.at)
-    if name == "balance" {
-        return Some(eth::BALANCE)
+fn property(_ name: lex::Name) -> Option<usize> {
+    match name {
+        "balance" => Some(eth::BALANCE),
+        "has_code" => Some(eth::HAS_CODE),
+        _ => None,
     }
-    if name == "has_code" {
-        return Some(eth::HAS_CODE)
-    }
-    None
-}
-
-fn member(_ scope: MemSpan, _ name: MemSpan) -> Option<usize> {
-    if scope == "block" {
-        if name == "number" {
-            return Some(eth::BLOCK_NUMBER)
-        }
-        if name == "timestamp" {
-            return Some(eth::TIMESTAMP)
-        }
-        if name == "basefee" {
-            return Some(eth::BASE_FEE)
-        }
-        if name == "gaslimit" {
-            return Some(eth::GAS_LIMIT)
-        }
-    }
-    if scope == "chain" && name == "id" {
-        return Some(eth::CHAIN_ID)
-    }
-    if scope == "tx" && name == "gasprice" {
-        return Some(eth::GAS_PRICE)
-    }
-    if scope == "erc20" {
-        if name == "balance_of" {
-            return Some(eth::BALANCE_OF)
-        }
-        if name == "allowance" {
-            return Some(eth::ALLOWANCE)
-        }
-        if name == "approved" {
-            return Some(eth::APPROVED)
-        }
-        if name == "decimals" {
-            return Some(eth::DECIMALS)
-        }
-        if name == "total_supply" {
-            return Some(eth::TOTAL_SUPPLY)
-        }
-    }
-    if scope == "erc721" {
-        if name == "balance_of" {
-            return Some(eth::BALANCE_OF)
-        }
-        if name == "owner_of" {
-            return Some(eth::OWNER_OF)
-        }
-    }
-    if scope == "erc1155" && name == "balance_of" {
-        return Some(eth::MULTI_BALANCE)
-    }
-    None
 }
 
 const COMPARISON_PREC: u8 = 4

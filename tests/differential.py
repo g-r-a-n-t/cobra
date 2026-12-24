@@ -64,6 +64,13 @@ def expressions():
         "[x for x in [0, 1] if x] if [] else [1 if n else 2 for n in [0, 1]]",
     )
     yield "1 if 0 else " * 16 + "42"
+    # Locals keep their full names across the 31-byte inline string boundary.
+    # Distinguish pairs sharing a prefix, a suffix, or both.
+    for width in (30, 31, 32, 33, 64):
+        stem = "x" * (width - 4)
+        outer = "a" + stem + "sum"
+        for inner in ("b" + stem + "sum", "a" + stem + "sun", "a" + stem + "sumx"):
+            yield f"[[{outer} + {inner} for {inner} in [2]] for {outer} in [1]]"
     # Exercise both orders of every pair of numeric infix operators.
     # Keep the exponent chain small and division operands nonzero.
     operators = ("or", "and", "==", "!=", "<", "<=", ">", ">=", "+", "-", "*", "//", "%", "**")

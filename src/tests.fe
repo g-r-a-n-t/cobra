@@ -232,6 +232,22 @@ fn reject_malformed_images() {
 }
 
 #[test]
+fn name_lookup() {
+    // Long names must stay distinct even when only the last byte differs.
+    expect(
+        "def abcdefghijklmnopqrstuvwxyz12345a():\n  return 3\ndef abcdefghijklmnopqrstuvwxyz12345b():\n  return 7\nabcdefghijklmnopqrstuvwxyz12345a() * 10 + abcdefghijklmnopqrstuvwxyz12345b()",
+        37,
+    )
+    // A user function takes precedence over a built-in with the same name.
+    expect("def sum(x):\n  return x + 1\nsum(41)", 42)
+    expect("State = 7\nstate.has_code = 2\nState + state.has_code", 9)
+    fails("erc721.decimals(1)", ingot::NAME)
+    fails("erc20.owner_of(1, 2)", ingot::NAME)
+    fails("erc20.balance_of_extra(1, 2)", ingot::NAME)
+    fails("1 Ether", ingot::SYNTAX)
+}
+
+#[test]
 fn generator_reductions() {
     expect("sum(x * x for x in range(10) if x % 2)", 165)
     expect("x = 5\ny = sum(x for x in range(x))\nx + y", 15)
@@ -239,6 +255,8 @@ fn generator_reductions() {
     flag("any(x == 0 or 1 // x for x in range(3))", true)
     flag("any(1 // (2-x) for x in range(1, 4))", true)
     flag("all(3 // (1-x) < 0 for x in range(3))", false)
+    flag("any(1 // (n-1) for n in [0,2,1] if n)", true)
+    flag("all(n for n in [0,1] if n > 1)", true)
     flag("all(range(0))", true)
     flag("any(range(0))", false)
     fails("sum(i for i in range(2))\ni", ingot::NAME)
