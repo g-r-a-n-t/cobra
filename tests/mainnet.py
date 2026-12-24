@@ -6,7 +6,7 @@ import os
 import subprocess
 
 from differential import ROOT
-from evm_host import ACCOUNT, SENDER, account, local_evm, script_requests, word
+from evm_host import ACCOUNT, COMPILER, SENDER, account, local_evm, script_requests, word
 
 BLOCK = 26_697_252
 HASH = "0xbe04e1732098493881904bb425c703cfa103011437f053463c5cdc551437ed19"
@@ -33,15 +33,58 @@ def compile_example(name):
         return path.read_bytes()
 
 
+def call_bytes(rpc, tx, state):
+    data = bytes.fromhex(rpc("eth_call", tx, "latest", state)[2:])
+    length = int.from_bytes(data[32:64], "big")
+    assert data[:32] == word(32) and len(data) == 64 + length + (-length % 32)
+    return data[64:64+length]
+
+
+def drawdown(rpc, state):
+    # Supply historical observations in a private simulation. Each batch
+    # starts from the same chain state with no recorded high.
+    request = script_requests(rpc)
+
+    # Follow the RPC guide. Only the EVM compiler builds these three images.
+    def compile_on_chain(source):
+        return call_bytes(rpc, request("compile", source), state)
+
+    image = compile_on_chain((ROOT / "examples/eth_drawdown.cobra").read_bytes())
+    seed = compile_on_chain(b"state.eth_high = msg.args[0]")
+    read = compile_on_chain(b"state.eth_high")
+    price = 153303000000
+    for high, loss in [(0, 0), (2000*10**8, 2335), (1500*10**8, 0)]:
+        calls = [
+            request("commit", seed, [high]),
+            request("preview", image), request("preview", read),
+            request("commit", image), request("preview", read),
+        ]
+        block = {"stateOverrides": state, "calls": calls}
+        rows = rpc("eth_simulateV1", {"blockStateCalls": [block], "validation": False}, "latest")[0]["calls"]
+        assert [int(row["status"], 16) for row in rows] == [1]*5, rows
+        for row, expected in zip(rows[1:], [loss, high, loss, max(high, price)]):
+            assert row["returnData"] == "0x" + (word(1) + word(expected)).hex(), row
+    print("ETH/USD drawdown previews, commits and recorded highs agree")
+
+
 def inspect(rpc, state, timestamp):
     request = script_requests(rpc)
 
     def evaluate(name, args):
-        tx = request("executeRepr", compile_example(name), args)
-        out = rpc("eth_call", tx, "latest", state)
-        data = bytes.fromhex(out[2:])
-        return ast.literal_eval(data[64:64+int.from_bytes(data[32:64], "big")].decode())
+        source = (ROOT / "examples" / (name + ".cobra")).read_bytes()
+        result = call_bytes(rpc, request("evalRepr", source, args), state)
+        replay = call_bytes(rpc, request("executeRepr", compile_example(name), args), state)
+        assert result == replay, name
+        return ast.literal_eval(result.decode())
 
+    vault_quote = evaluate("vault_to_weth", None)
+    assert vault_quote == "32.496511905696160367", vault_quote
+    print("sDAI to WETH via DAI", vault_quote)
+    direct = 0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc
+    second = 0xae461ca67b15dc8dc81ce7615e0320da1a9ab8d5
+    routes = evaluate("best_route", [WETH, DAI, USDC, direct, PAIR, second, 10**17])
+    assert routes == {"direct": 152655217, "two_hops": 151804880, "best": "direct", "difference": 850337}
+    print("WETH to USDC routes", routes)
     quote = evaluate("pool_quote", [PAIR, DAI, WETH, 10**18, 50])
     assert quote == (651310173521890, 648053622654281, 31), quote
     print("DAI to WETH quote", quote)
@@ -161,10 +204,15 @@ def main():
         block = rpc("eth_getBlockByNumber", "latest", False)
         assert block["hash"] == HASH, block["hash"]
         print("Local Ethereum fork at", BLOCK)
-        state = {SENDER: {"balance": hex(10**19), "nonce": "0x0"},
-                 ACCOUNT: {"code": artifact("Cobra.runtime")}}
+        state = {
+            SENDER: {"balance": hex(10**19), "nonce": "0x0"},
+            COMPILER: {"code": artifact("CobraCompiler.runtime")},
+            ACCOUNT: {"code": artifact("Cobra.runtime"), "state": {
+                "0x"+word(0).hex(): "0x"+word(int(COMPILER, 16)).hex()}},
+        }
         timestamp = int(block["timestamp"], 16)
         inspect(rpc, state, timestamp)
+        drawdown(rpc, state)
         simulate(rpc, state, timestamp)
 
 

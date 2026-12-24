@@ -1,0 +1,3 @@
+quote, tolerance = msg.args
+assert 0 <= tolerance <= 10_000
+min_out(quote, tolerance)

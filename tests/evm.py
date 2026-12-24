@@ -1,8 +1,10 @@
 """Check programs and measure transaction gas on a private, ephemeral Anvil."""
+import ast
 from pathlib import Path
 import tempfile
 
 from differential import ROOT, amounts, assignment_cases, expressions, invoke, loop_cases, unpack_cases
+from docs import snippets
 from markets import arithmetic, markets
 from evm_host import ACCOUNT, COMPILER, SENDER, account, local_evm, responder, script_requests, word
 
@@ -59,6 +61,16 @@ def main():
             assert call("evalRepr", src, inputs) == display, text
             assert call("executeRepr", image, inputs) == display, text
             return image
+
+        documented = 0
+        for where, source, expected in snippets():
+            if expected is not None:
+                try:
+                    check(source, ast.literal_eval(expected))
+                except (AssertionError, SyntaxError, ValueError) as err:
+                    raise AssertionError(f"{where}: {err}") from err
+                documented += 1
+        print(f"{documented} documented results match EVM source and replay")
 
         for index, expression in enumerate(expressions(), start=1):
             # Generated test expressions only, never external input.
@@ -390,7 +402,7 @@ def main():
             replay = gas_used(request("executeRepr", image, args))
             print(f"{name:20} {cost:10,} {source:9,} {replay:9,}")
 
-        # Replay the README check-ins, carrying storage forward across three blocks.
+        # Replay the documented check-ins, carrying storage forward across three blocks.
         start = int(latest["timestamp"], 16) + 12
         alice = request("commit", visits)
         bob = {**alice, "from": account(0x2001)}

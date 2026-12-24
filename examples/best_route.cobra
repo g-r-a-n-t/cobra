@@ -1,0 +1,20 @@
+# Compare direct and two-hop quotes for the same raw input.
+def quote(pair, sell, buy, amount):
+    a, b = uniswap_v2.token0(pair), uniswap_v2.token1(pair)
+    x, y, _ = uniswap_v2.reserves(pair)
+    if (sell, buy) == (b, a):
+        return uniswap_v2.quote(amount, y, x)
+    assert (sell, buy) == (a, b)
+    return uniswap_v2.quote(amount, x, y)
+
+sell, via, buy, direct, first, second, amount = msg.args
+assert sell != via and via != buy and sell != buy
+one = quote(direct, sell, buy, amount)
+middle = quote(first, sell, via, amount)
+two = quote(second, via, buy, middle) if middle else 0
+{
+    'direct': one,
+    'two_hops': two,
+    'best': 'direct' if one >= two else 'two hops',
+    'difference': abs(one - two),
+}

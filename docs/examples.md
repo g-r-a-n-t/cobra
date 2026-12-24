@@ -1,0 +1,209 @@
+[Cobra](../README.md) / [Documentation](README.md)
+
+# Example scripts
+
+Choose a program and open the source. Each file stands alone. Run local examples with `./out/cobra examples/NAME.cobra` after `make native`. For live reads, use [a fork](quickstart.md#read-a-real-vault) or send the file contents to a [deployed interpreter](rpc.md). Addresses such as `0x1001` belong to local test fixtures. Replace them when using a real network.
+
+[Live routes](#compare-live-pools) · [Portfolio](#read-a-defi-position) · [Gas](#which-swap-route-wins-after-gas) · [Token selection](#find-the-first-token-with-a-full-unit-available) · [Balances](#check-several-token-balances-in-one-call) · [Fees](#compare-two-quotes-after-fees) · [Splits](#split-a-payment-down-to-the-last-unit)
+
+## Run offline
+
+| Script | What to try |
+| --- | --- |
+| [Minimum output](../examples/minimum.cobra) | Run with `-- 2000 50` for a 50 bp tolerance |
+| [Compare routes after gas](../examples/compare_routes.cobra) | Find the gas price where the better route changes |
+| [Net quotes](../examples/net_quotes.cobra) | Rank venues after their percentage fees |
+| [Fee breakdown](../examples/fees.cobra) | Format fee and net amounts as exact decimal strings |
+| [Split a payment](../examples/split.cobra) | Distribute every base unit between recipients |
+| [Rebalance band](../examples/rebalance.cobra) | Classify a price below, inside or above a band |
+| [Caller check](../examples/allowance.cobra) | Test a caller and amount policy. The CLI uses the zero address |
+| [Odd squares](../examples/squares.cobra) | Sum a filtered range without building a list |
+| [Scores](../examples/scores.cobra) | Group, total and filter dictionary entries |
+| [Factorial](../examples/factorial.cobra) | Trace a recursive call and an assertion |
+
+## Read contracts
+
+| Script | Inputs |
+| --- | --- |
+| [Vault to WETH](../examples/vault_to_weth.cobra) | Mainnet addresses are in the file. Change the holder to explore |
+| [DeFi portfolio](../examples/defi_portfolio.cobra) | Owner, token, vault, feed, Aave pool, maximum feed age |
+| [Best V2 route](../examples/best_route.cobra) | Input, intermediate and output tokens, three pairs and a raw amount |
+| [V2 quote](../examples/pool_quote.cobra) | Pair, input token, output token, amount, tolerance in basis points |
+| [V3 spot range](../examples/v3_spot.cobra) | Pool, input token, raw amount. Returns bounds before fees or price impact |
+| [Token watchlist](../examples/token_watch.cobra) | An owner followed by the token addresses to query |
+| [Portfolio](../examples/portfolio.cobra) | Caller and two tokens configured in source |
+| [Allowance](../examples/check_allowance.cobra) | Caller, example token and spender |
+| [Swap check](../examples/swap_check.cobra) | Caller, example token, router, input amount and supplied quote |
+| [First funded token](../examples/first_funded.cobra) | Caller and an ordered list in source |
+| [Token mask](../examples/token_mask.cobra) | Caller and a watchlist in source |
+
+## Use a stateful host
+
+| Script | How it runs |
+| --- | --- |
+| [ETH drawdown](../examples/eth_drawdown.cobra) | Compare a recent ETH/USD reading with [your saved high](contracts.md#track-a-personal-high) |
+| [Counter](../examples/counter.cobra) | Accumulate a count using [saved fields](contracts.md#saved-fields) |
+| [Daily check-in](../examples/check_in.cobra) | Check the timestamp before recording a visit |
+| [Basic trade policy](../examples/trade_policy.cobra) | The [optional trader](defi.md#trade-policies) supplies eight arguments and enforces the returned floor |
+| [Oracle trade policy](../examples/oracle_policy.cobra) | Require a floor based on two independent price feeds for the example routes |
+
+## Compare live pools
+
+A direct swap from WETH to USDC and a route through DAI both produce USDC. That makes their raw outputs comparable. [best_route.cobra](../examples/best_route.cobra) first figures out which reserve belongs to the input token. Each hop uses the previous hop's output.
+
+```python
+# Compare direct and two-hop quotes for the same raw input.
+def quote(pair, sell, buy, amount):
+    a, b = uniswap_v2.token0(pair), uniswap_v2.token1(pair)
+    x, y, _ = uniswap_v2.reserves(pair)
+    if (sell, buy) == (b, a):
+        return uniswap_v2.quote(amount, y, x)
+    assert (sell, buy) == (a, b)
+    return uniswap_v2.quote(amount, x, y)
+
+sell, via, buy, direct, first, second, amount = msg.args
+assert sell != via and via != buy and sell != buy
+one = quote(direct, sell, buy, amount)
+middle = quote(first, sell, via, amount)
+two = quote(second, via, buy, middle) if middle else 0
+{
+    'direct': one,
+    'two_hops': two,
+    'best': 'direct' if one >= two else 'two hops',
+    'difference': abs(one - two),
+}
+```
+
+With an Ethereum archive endpoint in `FORK_RPC_URL`, compare **0.1 WETH** at the same block for all three pairs. The first three arguments are WETH, DAI and USDC. Next come the WETH/USDC, WETH/DAI and DAI/USDC pairs, then the raw input.
+
+```sh
+make evm
+python3 -B read.py --block 26697252 examples/best_route.cobra \
+  0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2 \
+  0x6b175474e89094c44da98b954eedeac495271d0f \
+  0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48 \
+  0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc \
+  0xa478c2975ab1ea89e8196811f51a7b7ade33eb11 \
+  0xae461ca67b15dc8dc81ce7615e0320da1a9ab8d5 \
+  100000000000000000
+```
+
+```text
+{'direct': 152655217, 'two_hops': 151804880, 'best': 'direct', 'difference': 850337}
+```
+
+The direct route quotes **152.655217 USDC**, ahead by 0.850337 USDC before gas. Both routes use the same initial reserves. The [trade simulation](defi.md#fork-measurements) executes two orders in sequence, so the first order changes the reserves for the second.
+
+This example assumes standard 30 bp Uniswap V2 pairs. It compares outputs and makes no trade. Include the gas cost in the output currency before treating the larger quote as the better net result.
+
+## Read a DeFi position
+
+[The portfolio script](../examples/defi_portfolio.cobra) reports a wallet's DAI, the underlying value of its sDAI, how much it could redeem and its Aave account data. It checks the vault asset and the age of the price feed. It keeps Aave's base units separate from the dollar estimate.
+
+With Python 3, Anvil and `FORK_RPC_URL` set to an Ethereum archive endpoint, run the script at a fixed block. The six arguments are the account, token, vault, price feed, lending pool and maximum feed age in seconds.
+
+```sh
+make evm
+python3 -B read.py --block 26697252 examples/defi_portfolio.cobra \
+  0x4c612e3b15b96ff9a6faed838f8d07d479a8dd4c \
+  0x6b175474e89094c44da98b954eedeac495271d0f \
+  0x83f20f44975d03b1b09e64809b757c47f942beea \
+  0xaed0c38402a5d19df6e4c03f4e2dced6e29c1ee9 \
+  0x87870bca3f3fd6335c3f4ce8392d69350b4fa4e2 86400
+```
+
+At this block the example account holds shares worth **50,723.694102204356732939 DAI**. The redemption preview matches that amount. Try changing `86400` to `1` to see the freshness check fail on line 7.
+
+[read.py](../read.py) runs the EVM contracts on a local fork using `eth_call`. It needs no wallet or key. Omit `--block` for the fork tip. See the [DeFi guide](defi.md) for pool quotes, vault limits, price checks, adapters and simulated trades.
+
+## Which swap route wins after gas?
+
+Two routes sell the same amount of a token for ETH. A second hop gets you an extra 0.0006 ETH but uses 80,000 more gas. [Compare the quotes](../examples/compare_routes.cobra) at three gas prices.
+
+```python
+def best_route(gas_price):
+    direct = 0.5000 ether - 110_000 * gas_price
+    two_hops = 0.5006 ether - 190_000 * gas_price
+    return 'two hops' if two_hops > direct else 'direct'
+
+[best_route(p) for p in [5 gwei, 7.5 gwei, 10 gwei]]
+# => ['two hops', 'direct', 'direct']
+```
+
+The result is `['two hops', 'direct', 'direct']`. At 5 gwei the extra hop costs 0.0004 ETH, so you keep 0.0002 ETH more. At 7.5 gwei the routes tie and the script picks the direct route. At 10 gwei the direct route wins outright.
+
+The quotes and swap gas figures are sample inputs. Cobra does the arithmetic in integer wei. For real quotes, [read pool reserves](../examples/pool_quote.cobra) or [check a wallet and vault against a price feed](../examples/defi_portfolio.cobra). The interpreter has no spending authority. An optional [owner-controlled trader](defi.md#trade-policies) can use a script to decide whether to execute a swap.
+
+## Find the first token with a full unit available
+
+[Check a list of ERC-20s](../examples/first_funded.cobra) in order of preference. Stop as soon as the caller has at least one whole token.
+
+```python
+tokens = [0x1003, 0x1002, 0x1001]
+for token in tokens:
+    if not token.has_code:
+        continue
+    if erc20.balance_of(token, msg.sender) >= units('1', erc20.decimals(token)):
+        break
+else:
+    token = 0
+token
+```
+
+In the local EVM example, `continue` skips `0x1003` because it has no code. The caller holds 0.35 of `0x1002` and 25.50 of `0x1001`, so `break` leaves `token` set to `0x1001`. If the loop finishes without a match, `else` sets the result to zero. Use known token addresses. A contract with code can still fail a token read, which stops the script.
+
+For a single known token, `erc20.balance_of(token, msg.sender) if token.has_code else 0` skips the balance call when the address has no code. The same precompiled script will query the balance once the token is deployed.
+
+## Check several token balances in one call
+
+[Return a bit mask](../examples/token_mask.cobra) with one bit per address in a watchlist. Each set bit means the caller holds a nonzero balance of that token.
+
+```python
+tokens = [0x1001, 0x1003, 0x1002]
+funded = 0
+for i, token in enumerate(tokens):
+    if token.has_code and erc20.balance_of(token, msg.sender) > 0:
+        funded |= 1 << i
+funded
+```
+
+In the local example the first and third tokens have balances. The middle address has no code, so the script skips that call. The result is `5` (binary `0b101`). Test position `i` with `funded & (1 << i) != 0`. This mask can hold 255 positions, numbered 0 through 254, in a positive signed integer. A token read that fails stops the script.
+
+## Compare two quotes after fees
+
+[Compare two offers for the same trade](../examples/net_quotes.cobra). Each row gives the venue, the gross ETH output and a fee in basis points. The function returns both the amount you keep and the fee.
+
+```python
+def after_fee(gross, rate):
+    fee = bps(gross, rate)
+    return gross - fee, fee
+
+quotes = [('A', 0.5 ether, 30), ('B', 0.4995 ether, 5)]
+best, net, fee = '', 0, 0
+for venue, gross, rate in quotes:
+    candidate, charge = after_fee(gross, rate)
+    if candidate > net:
+        best, net, fee = venue, candidate, charge
+
+best, format_units(net, 18), format_units(fee, 18)
+# => ('B', '0.499250250000000000', '0.000249750000000000')
+```
+
+Venue A offers more ETH up front but leaves only 0.4985 ETH after fees. Venue B wins. The result is `('B', '0.499250250000000000', '0.000249750000000000')`. The script uses sample quotes, excludes gas and places no orders.
+
+## Split a payment down to the last unit
+
+Suppose a token has six decimal places. If you [split 100 tokens three ways](../examples/split.cobra), paying everyone 33.333333 would leave one unit behind.
+
+```python
+total = units("100", 6)
+people = 3
+share = total // people
+extra = total % people
+payouts = [share + (i < extra) for i in range(people)]
+assert sum(payouts) == total
+[format_units(p, 6) for p in payouts]
+# => ['33.333334', '33.333333', '33.333333']
+```
+
+The result is `['33.333334', '33.333333', '33.333333']`. The first `extra` recipients each get one additional unit because `True` adds 1 and `False` adds 0. Try `./out/cobra examples/split.cobra` locally.

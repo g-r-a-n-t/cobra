@@ -1,0 +1,11 @@
+# Ethereum mainnet, sDAI shares to DAI to WETH.
+owner = 0x4c612e3b15b96ff9a6faed838f8d07d479a8dd4c
+vault = 0x83f20f44975d03b1b09e64809b757c47f942beea
+pair = 0xa478c2975ab1ea89e8196811f51a7b7ade33eb11
+
+assert chain.id == 1 and erc4626.asset(vault) == uniswap_v2.token0(pair)
+shares = erc4626.max_redeem(vault, owner)
+dai = erc4626.preview_redeem(vault, shares) if shares else 0
+x, y, _ = uniswap_v2.reserves(pair)
+weth = uniswap_v2.quote(dai, x, y) if dai else 0
+format_units(weth, 18)

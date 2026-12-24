@@ -1,0 +1,8 @@
+# ETH/USD on Ethereum, in basis points below my saved high.
+assert chain.id == 1
+price, updated = chainlink.latest(0x5f4ec3df9cbd43714fe2740f5e3616155c5b8419)
+assert price > 0 and 0 < updated <= block.timestamp
+assert block.timestamp - updated <= 1 hour
+
+state.eth_high = max(state.eth_high, price)
+price_impact(state.eth_high, price)

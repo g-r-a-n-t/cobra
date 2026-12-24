@@ -29,6 +29,7 @@ test: check native
 	$(FE) test --grouped --jobs 1 -O 0 ingots/cobra_lang ingots/cobra_evm ingots/cobra_defi
 	$(FE) test --grouped --jobs 1 -O 2 ingots/cobra_lang ingots/cobra_evm ingots/cobra_defi
 	python3 -B tests/differential.py
+	python3 -B tests/docs.py
 
 compare: all
 	ANVIL="$(ANVIL)" python3 -B tests/evm.py
