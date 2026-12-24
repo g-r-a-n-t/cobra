@@ -7,7 +7,7 @@
 
 Cobra is a Python-like scripting language for the Ethereum Virtual Machine (EVM). Its compiler and interpreter are smart contracts written in [Fe](https://github.com/argotorg/fe). Once those contracts are deployed, anyone can run a new script by sending source or precompiled bytecode to the interpreter.
 
-**Experimental branch** — `experimental/fe-exp` uses preview features of Fe to build Cobra. The [token signature table](src/ethereum.fe) uses compile-time field handles. Cobra scripts still use integer arithmetic on both the EVM and the native CLI.
+The **`experimental`** branch builds Cobra with `fe-exp`. The [token signature table](src/ethereum.fe) uses compile-time field handles. Cobra scripts still use integer arithmetic on both the EVM and the native CLI.
 
 [Try it locally](#try-it-locally) · [Ethereum scripts](#ethereum-scripts) · [Gas usage](#gas-usage) · [Contract interface](#contract-interface) · [Language](#language)
 
