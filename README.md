@@ -5,9 +5,9 @@
   </picture>
 </h1>
 
-Cobra is a Python-like scripting language for the Ethereum Virtual Machine (EVM). Its compiler and interpreter are smart contracts written in [Fe](https://github.com/argotorg/fe). Once those contracts are deployed, anyone can run a new script by sending source or precompiled bytecode to the interpreter.
+Cobra is a Python-like scripting language for DeFi on the Ethereum Virtual Machine (EVM). Its compiler and interpreter are smart contracts written in [Fe](https://github.com/argotorg/fe). Once those contracts are deployed, anyone can run a new script by sending source or precompiled bytecode to the interpreter.
 
-[Try it locally](#try-it-locally) · [Ethereum scripts](#ethereum-scripts) · [Gas usage](#gas-usage) · [Contract interface](#contract-interface) · [Language](#language)
+[Try it locally](#try-it-locally) · [Ethereum scripts](#ethereum-scripts) · [DeFi guide](DEFI.md) · [Gas usage](#gas-usage) · [Contract interface](#contract-interface) · [Language](#language)
 
 ## Which swap route wins after gas?
 
@@ -24,7 +24,7 @@ def best_route(gas_price):
 
 The result is `['two hops', 'direct', 'direct']`. At 5 gwei the extra hop costs 0.0004 ETH, so you keep 0.0002 ETH more. At 7.5 gwei the routes tie and the script picks the direct route. At 10 gwei the direct route wins outright.
 
-The quotes and swap gas figures are sample inputs. Cobra does the arithmetic in integer wei. It can also read balances and allowances and save data for each caller. It cannot approve tokens, execute swaps or move funds.
+The quotes and swap gas figures are sample inputs. Cobra does the arithmetic in integer wei. For real quotes, [read pool reserves](examples/pool_quote.cobra) or [check a wallet and vault against a price feed](examples/defi_portfolio.cobra). The interpreter has no spending authority. An optional [owner-controlled trader](DEFI.md#trade-policies) can use a script to decide whether to execute a swap.
 
 ## Try it locally
 
@@ -189,6 +189,26 @@ Compile the file once. Pass the bytecode to `preview` to see what would happen, 
 
 Use this as a personal log. Any other script the caller commits can also change these fields. See [account state](#account-state) for the sharing rules.
 
+## Read a DeFi position
+
+[The portfolio script](examples/defi_portfolio.cobra) reports a wallet's DAI, the underlying value of its sDAI, how much it could redeem and its Aave account data. It checks the vault asset and the age of the price feed. It keeps Aave's base units separate from the dollar estimate.
+
+With Python 3, Anvil and `FORK_RPC_URL` set to an Ethereum archive endpoint, run the script at a fixed block. The six arguments are the account, token, vault, price feed, lending pool and maximum feed age in seconds.
+
+```sh
+make evm
+python3 -B read.py --block 26697252 examples/defi_portfolio.cobra \
+  0x4c612e3b15b96ff9a6faed838f8d07d479a8dd4c \
+  0x6b175474e89094c44da98b954eedeac495271d0f \
+  0x83f20f44975d03b1b09e64809b757c47f942beea \
+  0xaed0c38402a5d19df6e4c03f4e2dced6e29c1ee9 \
+  0x87870bca3f3fd6335c3f4ce8392d69350b4fa4e2 86400
+```
+
+At this block the example account holds shares worth **50,723.694102204356732939 DAI**. The redemption preview matches that amount. Try changing `86400` to `1` to see the freshness check fail on line 7.
+
+[read.py](read.py) runs the EVM contracts on a local fork using `eth_call`. It needs no wallet or key. Omit `--block` for the fork tip. See the [DeFi guide](DEFI.md) for pool quotes, vault limits, price checks, adapters and simulated trades.
+
 ## Gas usage
 
 For a read-only query, use [`eth_call`](https://ethereum.org/developers/docs/apis/json-rpc/#eth_call). It costs no ETH in network fees and discards any writes. To save fields on-chain, send a transaction to `commit`.
@@ -197,27 +217,29 @@ The table shows **gas used by one simulated transaction per complete script**, i
 
 | Program | Send source | Send precompiled bytecode |
 | --- | ---: | ---: |
-| `bps(0.025 ether, 30)` | 71,736 | 33,617 |
-| [Check an allowance](examples/check_allowance.cobra) | 217,970 | 61,833 |
-| [Check a swap and calculate minimum output](examples/swap_check.cobra) | 372,096 | 90,886 |
-| [Check a list of token balances](examples/token_mask.cobra) | 372,489 | 148,782 |
-| [Watch three tokens with runtime arguments](examples/token_watch.cobra) | 690,870 | 392,316 |
-| [Find the first funded token](examples/first_funded.cobra) | 401,287 | 149,031 |
+| `bps(0.025 ether, 30)` | 71,933 | 33,784 |
+| [Check an allowance](examples/check_allowance.cobra) | 219,573 | 63,303 |
+| [Check a swap and calculate minimum output](examples/swap_check.cobra) | 374,671 | 93,248 |
+| [Check a list of token balances](examples/token_mask.cobra) | 375,364 | 151,605 |
+| [Watch three tokens with runtime arguments](examples/token_watch.cobra) | 692,618 | 393,983 |
+| [Find the first funded token](examples/first_funded.cobra) | 405,891 | 153,502 |
 | [Compare routes at three gas prices](examples/compare_routes.cobra) | 458,910 | 204,331 |
-| [Read and format two token balances](examples/portfolio.cobra) | 577,606 | 310,753 |
-| [Split a payment and format three amounts](examples/split.cobra) | 601,184 | 271,733 |
-| [Compare two quotes after fees](examples/net_quotes.cobra) | 784,493 | 281,551 |
+| [Read and format two token balances](examples/portfolio.cobra) | 580,913 | 313,897 |
+| [Split a payment and format three amounts](examples/split.cobra) | 601,364 | 271,853 |
+| [Compare two quotes after fees](examples/net_quotes.cobra) | 784,977 | 281,945 |
+| [Value a wallet and vault and read Aave](examples/defi_portfolio.cobra) | 1,950,169 | 597,579 |
+| [Quote a Uniswap V2 pair](examples/pool_quote.cobra) | 728,045 | 174,938 |
 | `sum(range(100))` | 638,093 | 589,781 |
 
 **Source** runs the compiler and interpreter in one call. **Bytecode** skips the on-chain compiler. Compile locally once and send the image with each call. The route, portfolio, split, quote and watchlist examples include the cost of formatting the result with the `Repr` methods. Watchlist costs include the owner and three token addresses in calldata. None of these scripts execute a trade.
 
-Precompiling the swap check saves about 76% of its gas. For `sum(range(100))` it saves about 8% because the interpreter still has to run all 100 iterations.
+Precompiling the swap check saves about 75% of its gas. For `sum(range(100))` it saves about 8% because the interpreter still has to run all 100 iterations.
 
-**The first check-in** used 100,038 gas to write two new fields. The next successful check-in 24 hours later used 65,838 gas because both fields already held nonzero values. At an [effective gas price](https://ethereum.org/developers/docs/gas/) of 1 gwei, the first check-in would cost 0.000100038 ETH.
+**The first check-in** used 101,101 gas to write two new fields. The next successful check-in 24 hours later used 66,901 gas because both fields already held nonzero values. At an [effective gas price](https://ethereum.org/developers/docs/gas/) of 1 gwei, the first check-in would cost 0.000101101 ETH.
 
-**Deploying the shared contracts** used **9,805,297 gas** in total. That covers `CobraCompiler` (4,961,700) and `Cobra` (4,843,597). All scripts and callers can reuse that pair.
+**Deploying the shared contracts** used **10,551,955 gas** in total. That covers `CobraCompiler` (5,213,286) and `Cobra` (5,338,669). All scripts and callers can reuse that pair. The optional `CobraVaultAdapter` and `CobraTrader` cost 165,550 and 832,074 gas respectively to deploy in separate simulations.
 
-Reproduce the measurements with `make compare`. These runs used Fe 26.7.0 at `38e20cfba` and Anvil 1.7.1 on Osaka. The Makefile builds both EVM contracts with `-O s` and the native CLI with `-O 2`. [The harness](tests/evm.py) uses local token fixtures with fixed replies. Actual costs vary with the token contracts, input, state and execution path.
+Reproduce the measurements with `make compare`. These runs used Fe 26.7.0 at `38e20cfba` and Anvil 1.7.1 on Osaka. The Makefile builds the four EVM contracts with `-O s` and the native CLI with `-O 2`. [The harness](tests/evm.py) uses local token and market fixtures with fixed replies. Actual costs vary with the contracts, input, state and execution path. [Fork measurements](DEFI.md#fork-measurements) include the swaps themselves.
 
 ## Ethereum reference
 
@@ -253,7 +275,7 @@ format_units(amount - fee, 18)
 - `units('25.50', 6)` returns `25500000`. `format_units(25500000, 6)` returns `'25.500000'`. Both accept 0 through 76 decimal places. Parsing rejects any loss of precision.
 - `bps(amount, rate)` and `percent(amount, rate)` round down after multiplying by the rate and dividing by 10,000 or 100 respectively. `muldiv(a, b, d)` rounds down and `muldiv_up(a, b, d)` rounds up. Both keep the full 512-bit product until division. `ceildiv(a, b)` rounds the quotient up. These helpers take nonnegative integers and reject division by zero.
 
-Try [fees.cobra](examples/fees.cobra) locally with `./out/cobra examples/fees.cobra`.
+The [DeFi arithmetic reference](DEFI.md#arithmetic) covers token scaling, slippage bounds, price impact, fixed-point math and pool quotes. Try [fees.cobra](examples/fees.cobra) locally with `./out/cobra examples/fees.cobra`.
 
 ## Contract interface
 
@@ -283,7 +305,7 @@ The scalar methods report a type error for a string, list, tuple or dictionary r
 
 The EVM supplies the immediate caller as `msg.sender` and the interpreter address as `self.address`. Every call starts with fresh variables and collections. The `eval`, `execute` and display methods use temporary, zero-initialized fields. Only `preview`, `commit` and their `WithArgs` variants load saved fields. The interpreter stages changes in memory and writes changed values only after successful execution and scalar result checking. An assertion, malformed image, invalid return type or other failure leaves storage unchanged.
 
-Cobra can query tokens and update its own caller-scoped fields. Scripts cannot transfer funds, call arbitrary selectors, change another contract’s state or delegate account authority. The interpreter is nonpayable. This interpreter has not been audited.
+The shared interpreter can query tokens, protocols and adapters and update its own caller-scoped fields. Scripts cannot transfer funds, call arbitrary selectors, change another contract’s state or delegate account authority. The interpreter is nonpayable. The [trader](DEFI.md#trade-policies) has its own ABI, approval and owner. All contracts are experimental and unaudited.
 
 ## Account state
 
@@ -338,17 +360,18 @@ This is an experimental subset of Python. Integers have checked bounds. The posi
 
 ## Develop locally
 
-Cobra is a [Fe workspace](fe.toml) with three ingots. Run `fe tree .` from the repository root to see the dependencies.
+Cobra is a [Fe workspace](fe.toml) with four ingots. Run `fe tree .` from the repository root to see the dependencies.
 
 | Ingot | Responsibility |
 | --- | --- |
 | [`cobra_lang`](ingots/cobra_lang/src/lib.fe) | Shared [compiler](ingots/cobra_lang/src/compiler/expressions.fe), [bytecode validation](ingots/cobra_lang/src/vm/image.fe), interpreter and [language tests](ingots/cobra_lang/src/tests.fe) |
 | [`cobra`](ingots/cobra/src/lib.fe) | Native command line, [shell](ingots/cobra/src/shell.fe) and [diagnostics](ingots/cobra/src/diagnostics.fe) |
 | [`cobra_evm`](ingots/cobra_evm/src/lib.fe) | [Compiler contract](ingots/cobra_evm/src/compiler.fe), interpreter contract, [chain reads](ingots/cobra_evm/src/reads.fe) and [contract tests](ingots/cobra_evm/src/tests.fe) |
+| [`cobra_defi`](ingots/cobra_defi/src/lib.fe) | Optional [ERC-4626 adapter](ingots/cobra_defi/src/vault.fe) and [owner-controlled trader](ingots/cobra_defi/src/trader.fe) |
 
-`make` builds both hosts. `make check` checks the workspace on both backends. Run `make test` for native and EVM tests or `make compare` to compare results and gas on Anvil.
+`make` builds both hosts and the optional contracts. `make evm` builds just the shared contracts and `make defi` builds the adapter and trader. `make check` checks the workspace on both backends. Run `make test` for native and EVM tests or `make compare` to compare results and gas on Anvil.
 
-The native CLI lets you try scripts in a shell, test them and compile bytecode for the EVM. It uses zero for both `msg.sender` and `self.address`. You can compile a script containing chain reads offline. Executing a block, transaction, balance, code or token read locally raises `ContextError`. Use the EVM to supply these values.
+The native CLI lets you try scripts in a shell, test them and compile bytecode for the EVM. It uses zero for both `msg.sender` and `self.address`. You can compile a script containing chain reads offline. Executing a block, transaction, balance, code, token or protocol read in the CLI raises `ContextError`. Use the EVM to supply these values.
 
 Build the CLI with Fe's native Cranelift backend.
 
@@ -406,13 +429,13 @@ The shell keeps definitions, variables and state fields. Each submission recompi
 
 The lexer packs short names into Fe's `String<31>` so the compiler can match keywords, units and built-ins directly. Local variables and functions still use their full source text for name lookup.
 
-`make evm` writes per-function size reports to `out/evm/CobraCompiler.sizes.txt` and `out/evm/Cobra.sizes.txt`. With the [build settings above](#gas-usage), the compiler runtime uses 22,701 of 24,576 bytes and the interpreter uses 22,044. `make compare` checks the limit for each contract.
+`make evm` writes per-function size reports to `out/evm/CobraCompiler.sizes.txt` and `out/evm/Cobra.sizes.txt`. With the [build settings above](#gas-usage), the compiler runtime uses 23,864 of 24,576 bytes and the interpreter uses 24,334. `make compare` checks the limit for each contract.
 
 The [operator table](ingots/cobra_lang/src/compiler/operators.fe) defines each infix operator's precedence and opcode in one Fe `match`. Fe evaluates that function at build time to produce seven lookup words and a bit mask for chained comparisons. Augmented assignments such as `+=` carry the corresponding binary opcode with precedence zero, which ends an expression. The parser can tell whether the next token continues a chain like `low <= price < high` with one bit test. The `infix_lookup` test checks every possible token byte against the original function.
 
-At build time, Fe's `Reflect` capability reads the [token message declarations](ingots/cobra_lang/src/ethereum.fe). For example, `ownerOf(uint256)` takes a token ID and returns an address. Cobra adds the target contract as the first argument, so `erc721.owner_of(token, id)` takes two inputs. The VM checks that the token address and the reply fit in 160 bits while allowing a wider ID. Fe packs these rules and the other built-in argument counts into one 256-bit constant shared by the compiler and VM. A flag in each entry tells the VM whether the operation supports `try_`. Reflection runs only when building Cobra.
+At build time, Fe's `Reflect` capability reads the [token message declarations](ingots/cobra_lang/src/ethereum.fe). For example, `ownerOf(uint256)` takes a token ID and returns an address. Cobra adds the target contract as the first argument, so `erc721.owner_of(token, id)` takes two inputs. The VM checks that the token address and the reply fit in 160 bits while allowing a wider ID. Fe packs these rules and the other built-in argument counts into two 256-bit constants shared by the compiler and VM. A flag in each entry tells the VM whether the operation supports `try_`. The [EVM host](ingots/cobra_evm/src/reads.fe) returns a byte buffer for single and multiword reads. The [market decoders](ingots/cobra_lang/src/ethereum/markets.fe) check the fields before exposing tuples. Reflection runs only when building Cobra.
 
-A v1 image begins with the bytes `43 42 01` in hex, then a one-byte constant count, that many 32-byte words and a sequence of three-byte instructions. Each instruction has a one-byte [opcode](ingots/cobra_lang/src/op.fe) and a big-endian unsigned 16-bit operand. Jumps use absolute instruction indices. Numbers use big-endian words. A string starts with a one-byte length and occupies whole words. A source field key is one word containing its length byte, identifier and zero padding. Raw bytecode may use any 32-byte key in the caller’s namespace. Source evaluation carries a separate mapping from instruction indices to source offsets. The `BUILTIN` opcode takes a fixed-arity [operation number](ingots/cobra_lang/src/ethereum.fe). Earlier v1 images still run on this interpreter. The six bitwise opcodes follow `BUILTIN`. The next three opcodes take an item count. `UNPACK` and `REVERSE` accept 2 through 64, and `TUPLE` accepts 0 through 64. The four dictionary methods and `ARGS` use zero operands. `TRY_READ` takes a token operation number and shares the corresponding `BUILTIN` signature. Older interpreters reject images that use unsupported opcodes. This format can change before a stable release.
+A v1 image begins with the bytes `43 42 01` in hex, then a one-byte constant count, that many 32-byte words and a sequence of three-byte instructions. Each instruction has a one-byte [opcode](ingots/cobra_lang/src/op.fe) and a big-endian unsigned 16-bit operand. Jumps use absolute instruction indices. Numbers use big-endian words. A string starts with a one-byte length and occupies whole words. A source field key is one word containing its length byte, identifier and zero padding. Raw bytecode may use any 32-byte key in the caller’s namespace. Source evaluation carries a separate mapping from instruction indices to source offsets. The `BUILTIN` opcode takes a fixed-arity [operation number](ingots/cobra_lang/src/ethereum.fe). Earlier v1 images still run on this interpreter. The six bitwise opcodes follow `BUILTIN`. The next three opcodes take an item count. `UNPACK` and `REVERSE` accept 2 through 64, and `TUPLE` accepts 0 through 64. The four dictionary methods and `ARGS` use zero operands. `TRY_READ` takes a token, market or adapter read operation number and shares the corresponding `BUILTIN` signature. Older interpreters reject images that use unsupported opcodes. This format can change before a stable release.
 
 The limits are 4,096 source bytes, 2,048 instructions, 255 constant words, 64 slots per frame, 64 live operand values, 16 nested function calls and 10,000 executed instructions per CLI submission or contract call. Compiler-generated temporaries share the slots. Dictionary method results count toward the heap limits. The immutable heap holds up to 512 objects and 4,096 elements, counting each dictionary entry twice and each string byte once. A value can be at most eight objects deep with an expanded size of 2,048 nodes including repeated references. A string literal holds up to 255 decoded bytes. The shell shares these limits across successful submissions until `.reset`. The parser also bounds block and expression nesting. The instruction budget is independent of EVM gas. A transaction can exhaust gas sooner.
 
@@ -420,6 +443,7 @@ The limits are 4,096 source bytes, 2,048 instructions, 255 constant words, 64 sl
 
 - `make test` runs formatting, Fe checks and native and EVM tests at O0 and O2. The Fe EVM tests check persistence, caller isolation, preview and rollback in a local test VM. The command also runs [CPython comparisons](tests/differential.py), shell rollback checks and malformed-image cases using Python 3.
 - `make compare` requires Python 3 and Anvil with Osaka, `debug_traceCall` and `eth_simulateV1` support. Set `ANVIL=/path/to/anvil` to select the executable. [The harness](tests/evm.py) compares native and EVM bytecode, checks results and error locations, and prints [gas usage](#gas-usage). It simulates deployment and calls on a private Anvil instance, including three blocks of check-ins. It broadcasts no transactions.
+- `make fork` runs the optional [Ethereum fork tests](tests/mainnet.py) with `FORK_RPC_URL` set to an archive endpoint. These check the block hash, real protocol reads and simulated one- and two-hop trades. No private key is required.
 
 ## Logo
 
