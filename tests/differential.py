@@ -83,6 +83,23 @@ def expressions():
         "[x for x, x in enumerate([10, 20])]",
         "[i for i, x in enumerate([3], ~(-1 << 255))]",
     )
+    yield from (
+        "()", "(1)", "1,", "(False,)", "1,2,3", "('ETH', 2, [1, 2], {})",
+        "((1,2), (3,4))[1][0]", "(1,) + (2,3)", "(1,2,3)[::-1]",
+        "(1, 2, 3)[1:2]", "() or (2,)", "not (0,)", "len((1,2))",
+        "(1, 2) != [1, 2]", "(True,) == (1,)", "(1, 2) in [(1, 2)]",
+        "{('x',1): 42}['x',1]", "{(1,): 'x'}[1,]", "{(): 1, (1,): 2}",
+        "{(0,1): 2, (False,True): 3}", "((1, 2), 3) in {((1,2), 3): 4}",
+        "(1 if True else 2, 3 if False else 4)", "sum((1, 2, 3))",
+        "[a*b for a,b in [(1,2), (3,4)] if a > 1]",
+        "{(x,y): x+y for x,y in [(1,2),(1,3)]}",
+        "[x for x in enumerate('ETH', 1)]", "[(i,x) for (i,x) in enumerate('ETH')]",
+        "[[i,a,b] for i,(a,b) in enumerate([(1,2),(3,4)], -1)]",
+        "[a+b for [a,b] in ['AB','CD']]", "[k for k in {('X',1): 5}]",
+        "[a+b for a,b in {(1,2): 3,(3,4): 7}]",
+        "sum(a+b+c for a,(b,c) in [(1,(2,3)),(4,[5,6])])",
+        "[(i, x) for i,x in []]", "[x for x,x in [(1,2),(3,4)]]",
+    )
     # Exercise both orders of every pair of numeric infix operators.
     # Keep the exponent chain small and division operands nonzero.
     operators = ("or", "and", "==", "!=", "<", "<=", ">", ">=",
@@ -156,6 +173,30 @@ def loop_cases():
                "n"), result
 
 
+def unpack_cases():
+    # Compare direct stack transfers, immutable tuples and list unpacking.
+    for width in (2, 3, 4, 9, 31, 32, 63, 64):
+        keys = [f"x{i}" for i in range(width)]
+        names = ",".join(keys)
+        values = tuple(range(width))
+        for rhs in (",".join(map(str, values)), repr(values), repr(list(values))):
+            yield f"{names} = {rhs}\n{names}", values
+        yield (f"{names} = {values!r}\n{names} = {','.join(reversed(keys))}\n{names}",
+               values[::-1])
+    yield "x,y=2,3\nx,y=y,x\nx,y", (3, 2)
+    yield "def split(n):\n  return n//7, n%7\nq,r=split(25)\nq,r", (3, 4)
+    yield "a,b='Fe'\na,b", ("F", "e")
+    yield "(x,y) = {2:5,3:6}\nx,y", (2, 3)
+    yield "s=0\nfor a,(b,c) in [(1,(2,3)),(4,(5,6))]:\n  s+=a*b*c\ns", 126
+    yield "state.a, (b,state.c) = 3, (4,5)\nstate.a,b,state.c", (3, 4, 5)
+    yield "state.a,state.b=1,2\nstate.a,state.b=state.b,state.a\nstate.a,state.b", (2, 1)
+    yield "x, x, x = 4, 5, 6\nx", 6
+    yield "(x, y), z = [1, 2], 3\nz, x, y", (3, 1, 2)
+    yield "[x, (y, z)] = 1, (2, 3)\nx, y, z", (1, 2, 3)
+    yield "def enumerate(n):\n  return [(n, n+2)]\n[a+b for a,b in enumerate(4)]", [10]
+    yield "for [i, x] in enumerate(range(515)):\n  n=x\nn", 514
+
+
 def assignment_cases():
     for target in ("n", "state.n"):
         for value in (-17, -1, 0, 1, 17):
@@ -204,7 +245,8 @@ def main():
             assert replay == expected, (expression, replay, expected)
         print(f"{index} expressions agree with CPython through both execution paths")
 
-        for name, cases in (("amount", amounts), ("loop", loop_cases), ("assignment", assignment_cases)):
+        for name, cases in (("amount", amounts), ("loop", loop_cases),
+                            ("assignment", assignment_cases), ("unpacking", unpack_cases)):
             for index, (text, expected) in enumerate(cases(), start=1):
                 assert invoke("-c", text).stdout == repr(expected) + "\n", text
                 image = directory / f"{name}-{index}.cob"
@@ -235,6 +277,15 @@ def main():
         invoke("compile", "-", path, stdin="42", ok=False)
         assert path.read_bytes() == b"keep"
 
+    for row, msg in (("[1]", "not enough values"), ("[1,2,3]", "too many values")):
+        p = invoke("-c", f"a, b = {row}", ok=False)
+        assert "line 1, column 6" in p.stderr and msg in p.stderr, p
+    # A failed nested assignment rolls back local, heap and state changes.
+    p = invoke(stdin="a, state.b = 1, 2\na, state.b, (x,y) = 8, 9, [3]\na, state.b\n.quit\n")
+    assert "not enough values" in p.stderr and ">>> (1, 2)\n" in p.stdout, p
+    assert "LimitError" in invoke("-c", ",".join(["0"]*65), ok=False).stderr
+    assert "LimitError" in invoke("-c", ",".join(["x"]*65)+"=[]", ok=False).stderr
+    assert invoke("examples/net_quotes.cobra").stdout == "('B', '0.499250250000000000', '0.000249750000000000')\n"
     p = invoke("-c", "mask = 4\nmask >>= -1", ok=False)
     assert "line 2, column 6" in p.stderr and "negative shift count" in p.stderr
     p = invoke("-c", "x = 4\n3 // (x - 4)", ok=False)

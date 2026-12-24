@@ -35,6 +35,8 @@ pub const BAD_ADDRESS: u8 = 20
 pub const NO_CHAIN: u8 = 21
 pub const READ_FAILED: u8 = 22
 pub const NEGATIVE_SHIFT: u8 = 23
+pub const TOO_FEW_VALUES: u8 = 24
+pub const TOO_MANY_VALUES: u8 = 25
 pub const MAX_CALLS: usize = 16
 
 /// Only the host supplies these values. No account mutation capabilities.
@@ -53,6 +55,7 @@ pub const BOOLEAN: u8 = 2
 pub const TEXT: u8 = 3
 pub const LIST: u8 = 4
 pub const DICT: u8 = 5
+pub const TUPLE: u8 = 6
 
 pub struct Value { pub kind: u8, pub number: i256 }
 impl Copy for Value {}

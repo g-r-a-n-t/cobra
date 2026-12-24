@@ -35,6 +35,9 @@ impl Copy for Function {}
 
 struct Iteration { base: usize, sequence: bool, position: Option<usize>, offset: Option<usize> }
 
+struct Targets { first: usize, width: usize }
+impl Copy for Targets {}
+
 // Each unpatched jump holds the previous jump of its kind in its operand.
 // Zero ends a chain because a loop's test always precedes its body.
 struct LoopJumps { breaks: usize, continues: usize }
@@ -162,16 +165,16 @@ impl Compiler {
         self.code.push((arg % 256).downcast_unchecked())
         self.offsets.push(at)
     }
-    // Emit a forward branch and return the instruction to patch.
-    fn forward(mut self, _ tag: u8, _ at: usize) -> usize {
+    // Return the instruction index so its operand can be filled in later.
+    fn placeholder(mut self, _ tag: u8, _ at: usize) -> usize {
         let pc = self.pc()
         self.emit(tag, 0, at)
         pc
     }
     fn patch(mut self, _ instruction: usize) {
-        self.patch_to(instruction, self.pc())
+        self.set_operand(instruction, self.pc())
     }
-    fn patch_to(mut self, _ instruction: usize, _ target: usize) {
+    fn set_operand(mut self, _ instruction: usize, _ target: usize) {
         self.code.write_be<u16>(
                 offset: instruction * 3 + 1,
                 value: target.downcast_unchecked(),
@@ -181,7 +184,7 @@ impl Compiler {
         var jump = head
         while jump != 0 {
             let previous = self.code.span().read_be<u16>(jump * 3 + 1)
-            self.patch_to(jump, target)
+            self.set_operand(jump, target)
             jump = previous as usize
         }
     }
@@ -274,7 +277,7 @@ impl Compiler {
         self.suite(0)?
         self.emit(op::MISSING, 0, name.at)
         let layout = arity * 256 + self.names.len() - self.first
-        self.code.write_be<u16>(offset: entry * 3 + 1, value: layout.downcast_unchecked())
+        self.set_operand(entry, layout)
         self.patch(entry - 1)
         self.names.truncate(self.first)
         self.first = 0
@@ -298,20 +301,20 @@ impl Compiler {
             } else if self.take(lex::WHILE) {
                 let start = self.pc()
                 self.expr(0)?
-                let skip = self.forward(op::IF_FALSE, t.at)
+                let skip = self.placeholder(op::IF_FALSE, t.at)
                 let jumps = self.loop_body(depth)?
                 self.patch_chain(jumps.continues, start)
                 self.emit(op::JUMP, start, t.at)
                 self.patch(skip)
                 self.loop_else(jumps, depth)?
             } else if self.take(lex::FOR) {
-                let target = self.pos
+                let targets = self.targets(false, 0)?
                 let plan = self.for_source(0, false)?
                 let base = plan.base
                 let start = self.pc()
                 self.emit(op::MORE, base, t.at)
                 self.emit(op::IF_FALSE, 0, t.at)
-                self.bind_item(plan, target, false, t.at)?
+                self.bind_item(plan, targets, false, t.at)?
                 let jumps = self.loop_body(depth)?
                 // A counted loop must advance even when the body ends early.
                 self.patch_chain(jumps.continues, self.pc())
@@ -360,7 +363,7 @@ impl Compiler {
             if !self.inside {
                 return Err(Fault { code: SYNTAX, at: t.at })
             }
-            self.expr(0)?
+            self.values(0, lex::NEWLINE, 0, t.at)?
             self.emit(op::RETURN, 0, t.at)
             return Ok(())
         }
@@ -369,6 +372,9 @@ impl Compiler {
             self.emit(op::ASSERT, 0, t.at)
             return Ok(())
         }
+        if (t.kind == lex::OPEN || t.kind == lex::LBRACKET) && self.clause(lex::ASSIGN).is_some() {
+            return self.unpack_assignment()
+        }
         if t.kind == lex::WORD {
             let field = t.word() == "state"
                 && self.tokens[self.pos + 1].kind == lex::DOT
@@ -376,6 +382,9 @@ impl Compiler {
                 && self.tokens[self.pos + 2].kind == lex::WORD
             let end = self.pos + (if field { 3 } else { 1 })
             let assign = self.tokens[end]
+            if assign.kind == lex::COMMA && self.clause(lex::ASSIGN).is_some() {
+                return self.unpack_assignment()
+            }
             let update = match assign.kind {
                 lex::PLUS_EQ => Some(op::ADD),
                 lex::MINUS_EQ => Some(op::SUB),
@@ -401,7 +410,7 @@ impl Compiler {
                 if update.is_some() {
                     self.emit(if field { op::STATE_LOAD } else { op::LOAD }, slot, t.at)
                 }
-                self.expr(0)?
+                self.values(0, lex::NEWLINE, 0, assign.at)?
                 if let Some(op_code) = update {
                     self.emit(op_code, 0, assign.at)
                 }
@@ -413,8 +422,91 @@ impl Compiler {
                 return Ok(())
             }
         }
-        self.expr(0)?
+        self.values(0, lex::NEWLINE, 0, t.at)?
         self.emit(if self.inside { op::DISCARD } else { op::OUT }, 0, t.at)
+        Ok(())
+    }
+
+    // Validate the binding pattern before compiling the value. Defer
+    // binding its names until the right-hand side is fully evaluated.
+    fn targets(mut self, _ fields: bool, _ depth: usize) -> Result<Fault, Targets> {
+        let first = self.pos
+        if depth > 8 {
+            return Err(Fault { code: LIMIT, at: self.token().at })
+        }
+        var count: usize = 0
+        while true {
+            let t = self.token()
+            if self.take(lex::OPEN) || self.take(lex::LBRACKET) {
+                let nested = self.targets(fields, depth + 1)?
+                if nested.width < 2 {
+                    return Err(Fault { code: SYNTAX, at: t.at })
+                }
+                self.expect(
+                    if t.kind == lex::OPEN {
+                        lex::CLOSE
+                    } else {
+                        lex::RBRACKET
+                    },
+                )?
+                // Outer brackets do not change the shape of a binding.
+                // Keep (a, b) on the same stack-only path as a, b.
+                if depth == 0 && count == 0 && self.kind() != lex::COMMA {
+                    return Ok(nested)
+                }
+            } else {
+                self.expect(lex::WORD)?
+                if fields && t.word() == "state" && self.take(lex::DOT) {
+                    self.expect(lex::WORD)?
+                }
+            }
+            count += 1
+            if count > ingot::MAX_STACK {
+                return Err(Fault { code: LIMIT, at: t.at })
+            }
+            if !self.take(lex::COMMA) {
+                break
+            }
+        }
+        Ok(Targets { first, width: count })
+    }
+
+    fn unpack_assignment(mut self) -> Result<Fault, ()> {
+        let targets = self.targets(true, 0)?
+        let at = self.token().at
+        self.expect(lex::ASSIGN)?
+        self.values(0, lex::NEWLINE, targets.width, at)?
+        self.store_targets(targets, false, at)
+    }
+
+    // A comma makes a tuple. When the number of expressions matches a
+    // flat assignment, use the stack directly so swaps allocate no objects.
+    fn values(mut self, _ depth: usize, _ stop: u8, _ width: usize, _ at: usize) -> Result<
+        Fault,
+        (),
+    > {
+        self.expr(depth)?
+        if self.take(lex::COMMA) {
+            var count: usize = 1
+            while self.kind() != stop {
+                if count == ingot::MAX_STACK {
+                    return Err(Fault { code: LIMIT, at: self.token().at })
+                }
+                self.expr(depth)?
+                count += 1
+                if !self.take(lex::COMMA) {
+                    break
+                }
+            }
+            if width == count {
+                self.emit(op::REVERSE, count, at)
+                return Ok(())
+            }
+            self.emit(op::TUPLE, count, at)
+        }
+        if width != 0 {
+            self.emit(op::UNPACK, width, at)
+        }
         Ok(())
     }
 
@@ -450,12 +542,12 @@ impl Compiler {
             return Err(Fault { code: LIMIT, at })
         }
         self.expr(0)?
-        let skip = self.forward(op::IF_FALSE, at)
+        let skip = self.placeholder(op::IF_FALSE, at)
         self.suite(depth)?
         let next = self.token()
         if next.kind == lex::ELIF || next.kind == lex::ELSE {
             self.pos += 1
-            let done = self.forward(op::JUMP, next.at)
+            let done = self.placeholder(op::JUMP, next.at)
             self.patch(skip)
             if next.kind == lex::ELIF {
                 self.branch(next.at, depth + 1)?
@@ -479,21 +571,15 @@ impl Compiler {
         Ok(base)
     }
 
-    // Parse both for statements and comprehensions. A two-name target
-    // consumes enumerate directly, without building a list of pairs.
+    // An indexed loop consumes enumerate directly. Other multi-name
+    // targets unpack one row at a time, after the iterable is evaluated.
     fn for_source(mut self, _ depth: usize, _ scoped: bool) -> Result<Fault, Iteration> {
-        self.expect(lex::WORD)?
-        let indexed = self.take(lex::COMMA)
-        if indexed {
-            self.expect(lex::WORD)?
-        }
         self.expect(lex::WITHIN)?
-        if !indexed {
-            return self.iterable(depth, scoped)
-        }
         let t = self.token()
-        if t.word() != "enumerate" {
-            return Err(Fault { code: SYNTAX, at: t.at })
+        if t.word() != "enumerate"
+            || self.tokens[self.pos + 1].kind != lex::OPEN
+            || self.find_function(t).is_some() {
+            return self.iterable(depth, scoped)
         }
         self.pos += 1
         self.expect(lex::OPEN)?
@@ -563,14 +649,55 @@ impl Compiler {
         Ok(())
     }
 
+    fn store_targets(mut self, _ targets: Targets, _ scoped: bool, _ at: usize) -> Result<
+        Fault,
+        (),
+    > {
+        var pos = targets.first
+        for _ in 0 .. targets.width {
+            pos = self.store_target(pos, scoped, at)? + 1
+        }
+        Ok(())
+    }
+
+    // Walk a validated target, returning the index just after it. Fill in
+    // each nested UNPACK's width once all its child stores are emitted.
+    fn store_target(mut self, _ pos: usize, _ scoped: bool, _ at: usize) -> Result<Fault, usize> {
+        let name = self.tokens[pos]
+        if name.kind != lex::WORD {
+            let unpack = self.placeholder(op::UNPACK, name.at)
+            var next = pos + 1
+            var count: usize = 0
+            while true {
+                next = self.store_target(next, scoped, at)?
+                count += 1
+                if self.tokens[next].kind != lex::COMMA {
+                    break
+                }
+                next += 1
+            }
+            self.set_operand(unpack, count)
+            return Ok(next + 1)
+        }
+        if self.tokens[pos + 1].kind == lex::DOT {
+            let field = self.tokens[pos + 2]
+            let key = self.field_key(field)?
+            self.emit(op::STATE_STORE, key, name.at)
+            return Ok(pos + 3)
+        }
+        self.bind(name, scoped, at)?
+        Ok(pos + 1)
+    }
+
     fn bind_item(
         mut self,
         _ plan: Iteration,
-        _ target: usize,
+        _ targets: Targets,
         _ scoped: bool,
         _ at: usize,
     ) -> Result<Fault, ()> {
-        var item = target
+        var item = targets.first
+        let direct_pair = plan.position.is_some() && targets.width == 2
         if let Some(position) = plan.position {
             self.emit(op::LOAD, position, at)
             // Add the requested start only for items actually visited. A
@@ -579,9 +706,9 @@ impl Compiler {
                 self.emit(op::LOAD, offset, at)
                 self.emit(op::ADD, 0, at)
             }
-            let index_name = self.tokens[target]
-            self.bind(index_name, scoped, at)?
-            item += 2
+            if direct_pair {
+                item = self.store_target(item, scoped, at)? + 1
+            }
             if !plan.sequence {
                 self.emit(op::LOAD, position, at)
                 self.emit(op::SMALL, 1, at)
@@ -590,8 +717,17 @@ impl Compiler {
             }
         }
         self.iter_item(plan, at)
-        let item_name = self.tokens[item]
-        self.bind(item_name, scoped, at)
+        // The common two-name enumerate form binds directly. Other
+        // targets consume the pair as a tuple, like any other row.
+        if plan.position.is_some() && !direct_pair {
+            self.emit(op::TUPLE, 2, at)
+        }
+        if targets.width > 1 && !direct_pair {
+            self.emit(op::UNPACK, targets.width, at)
+            return self.store_targets(targets, scoped, at)
+        }
+        let _ = self.store_target(item, scoped, at)?
+        Ok(())
     }
 
     fn iter_item(mut self, _ plan: Iteration, _ at: usize) {
@@ -647,7 +783,7 @@ impl Compiler {
                 if kind == keyword {
                     return Some(i)
                 }
-                if kind == lex::COMMA {
+                if kind == lex::COMMA && keyword != lex::ASSIGN {
                     break
                 }
                 // A dict comprehension can span a colon. A conditional
@@ -677,11 +813,12 @@ impl Compiler {
         _ clause: Option<usize>,
     ) -> Result<Fault, ()> {
         let body = self.pos
-        let plan = if let Some(index) = clause {
+        let (plan, binding) = if let Some(index) = clause {
             self.pos = index + 1
-            self.for_source(depth, true)?
+            let targets = self.targets(false, 0)?
+            (self.for_source(depth, true)?, Some((index, targets)))
         } else {
-            self.iterable(depth, false)?
+            (self.iterable(depth, false)?, None)
         }
         let base = plan.base
         if combine == op::ADD {
@@ -691,14 +828,14 @@ impl Compiler {
         self.emit(op::MORE, base, at)
         self.emit(op::IF_FALSE, 0, at)
         var skip: Option<usize> = None
-        if let Some(index) = clause {
+        if let Some((index, targets)) = binding {
             // Shadow outer names only while compiling the filter and body.
             let first = self.names.len()
-            self.bind_item(plan, index + 1, true, at)?
+            self.bind_item(plan, targets, true, at)?
             let end = self.names.len()
             if self.take(lex::IF) {
                 self.binary(1, depth + 1)?
-                skip = Some(self.forward(op::IF_FALSE, at))
+                skip = Some(self.placeholder(op::IF_FALSE, at))
             }
             let resume = self.pos
             self.pos = body
@@ -828,7 +965,7 @@ impl Compiler {
         // One bit per supplied slice component, in evaluation order.
         var mask: usize = 0
         if self.kind() != lex::COLON {
-            self.expr(depth + 1)?
+            self.values(depth + 1, lex::RBRACKET, 0, at)?
             if self.take(lex::RBRACKET) {
                 self.emit(op::INDEX, 0, at)
                 return Ok(())
@@ -915,8 +1052,12 @@ impl Compiler {
         } else if self.take(lex::FALSE) {
             self.emit(op::FALSE, 0, t.at)
         } else if self.take(lex::OPEN) {
-            self.expr(depth + 1)?
-            self.expect(lex::CLOSE)?
+            if self.take(lex::CLOSE) {
+                self.emit(op::TUPLE, 0, t.at)
+            } else {
+                self.values(depth + 1, lex::CLOSE, 0, t.at)?
+                self.expect(lex::CLOSE)?
+            }
         } else if t.kind == lex::MINUS
             || t.kind == lex::PLUS
             || t.kind == lex::INVERT
@@ -982,13 +1123,13 @@ impl Compiler {
         self.binary(1, depth + 1)?
         self.expect(lex::ELSE)?
         let fallback = self.pos
-        let skip = self.forward(op::IF_FALSE, at)
+        let skip = self.placeholder(op::IF_FALSE, at)
         self.pos = body
         self.binary(1, depth + 1)?
         if self.pos != index {
             return Err(Fault { code: SYNTAX, at: self.token().at })
         }
-        let done = self.forward(op::JUMP, at)
+        let done = self.placeholder(op::JUMP, at)
         self.patch(skip)
         self.pos = fallback
         self.expr(depth + 1)?
@@ -1048,7 +1189,7 @@ impl Compiler {
                 if let Some(previous) = pending {
                     self.patch(previous)
                 }
-                pending = Some(self.forward(op::AND, t.at))
+                pending = Some(self.placeholder(op::AND, t.at))
                 self.emit(op::LOAD, slot, t.at)
             } else {
                 self.emit(tag, 0, t.at)

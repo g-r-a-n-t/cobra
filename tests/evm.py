@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import time
 
-from differential import ROOT, amounts, assignment_cases, expressions, invoke, loop_cases
+from differential import ROOT, amounts, assignment_cases, expressions, invoke, loop_cases, unpack_cases
 
 
 ACCOUNT = "0x" + "12" * 20
@@ -103,6 +103,10 @@ def main():
             response = rpc("eth_call", request(name, data), "latest", override)
             return bytes.fromhex(response[2:])
 
+        def compile_image(src):
+            encoded = call("compile", src)
+            return encoded[64:64 + int.from_bytes(encoded[32:64], "big")]
+
         def gas_used(tx, expected_runtime=None):
             trace = rpc("debug_traceCall", tx, "latest",
                         {"tracer": "callTracer", "stateOverrides": override})
@@ -142,6 +146,9 @@ def main():
         for index, (text, expected) in enumerate(assignment_cases(), start=1):
             check(text, expected)
         print(f"{index} arithmetic assignments agree with Python on the EVM")
+        for index, (text, expected) in enumerate(unpack_cases(), start=1):
+            check(text, expected)
+        print(f"{index} unpacking cases agree on the EVM")
         check("msg.sender", int(SENDER, 16))
         check("self.address", int(ACCOUNT, 16))
         print("EVM caller and contract identity agree")
@@ -177,8 +184,22 @@ def main():
         # must still fail during image validation, before the VM runs.
         for tag in range(53, 59):
             fault("execute", b"CB\x01\x00\x06\x00\x02" + bytes([tag, 0, 1]), 9, 1)
+        for row, code in ((b"4", 15), (b"[1]", 24), (b"1, 2, 3", 25)):
+            fault("eval", b"a, b = " + row, code, 5)
+        fault("eval", b"a, (b, c) = 1, [2]", 24, 3)
+        fault("eval", b"for a,b in [(1,2),(3,)]:\n  a", 24, 0)
+        # Invalid tuple, unpack and reverse widths are rejected even if skipped.
+        for tag, width in ((59, 0), (59, 1), (60, 0), (60, 1), (59, 65), (60, 65), (61, 65)):
+            fault("execute", b"CB\x01\x00\x06\x00\x02" + bytes([tag, 0, width]), 9, 1)
+        # Leave one caller value below the frame. A callee with one value
+        # cannot reverse or pack two, or unpack the caller's value.
+        prefix = b"CB\x01\x00" + bytes([0, 0, 9, 35, 0, 3, 14, 0, 0, 34, 0, 0])
+        for tag in (60, 61):
+            fault("execute", prefix + bytes([0, 0, 1, tag, 0, 2, 36, 0, 0]), 9, 5)
+        fault("execute", prefix + bytes([59, 0, 2, 36, 0, 0]), 9, 4)
         fault("eval", b"7 // 0", 6, 2)
         fault("eval", b"[1]", 15, 0)
+        fault("eval", b"(1, 2)", 15, 1)  # First emitted instruction is the literal 1.
         fault("evalRepr", b"[1][1]", 16, 3)
         fault("evalRepr", b"{}['x']", 17, 2)
         fault("evalRepr", b"'abc'[::0]", 8, 5)
@@ -295,13 +316,27 @@ def main():
         read = b"erc20.total_supply(0x1004)"
         # Short, long, reverting, and state-writing callees all fail. A
         # commit must still use STATICCALL for the external token read.
-        encoded = call("compile", read)
-        script = encoded[64:64 + int.from_bytes(encoded[32:64], "big")]
+        script = compile_image(read)
         for code in ("601f5ff3", "60405ff3", "5f5ffd", "60015f5560205ff3"):
             override[fixture] = {"code": "0x" + code}
             fault("eval", read, 22, 0)
             fault("commit", script, 22, 1)
         print("Token selectors, approval checks and failed reads agree")
+
+        # A later nested unpack can fail after the first field was assigned.
+        # The next call must still see both original values.
+        seed = check("state.x,state.y=1,2\n10*state.x+state.y", 12)
+        partial = compile_image(b"state.x,(a,state.y)=8,[9]")
+        swap_fields = check("state.x,state.y=state.y,state.x\n10*state.x+state.y", 0)
+        block = {"stateOverrides": override,
+                 "calls": [request("commit", image) for image in (seed, partial, swap_fields)]}
+        result = rpc("eth_simulateV1", {"blockStateCalls": [block]}, "latest")
+        original, failed, swapped = result[0]["calls"]
+        assert [int(c["status"], 16) for c in result[0]["calls"]] == [1, 0, 1]
+        assert original["returnData"] == "0x" + (word(1) + word(12)).hex()
+        assert failed["returnData"].startswith(signature + word(24).hex())
+        assert swapped["returnData"] == "0x" + (word(1) + word(21)).hex()
+        print("Failed nested unpacking preserves previously committed fields")
 
         print("Osaka gas used, including transaction overhead")
         for contract, args, expected in [("CobraCompiler", "", compiler),
@@ -322,6 +357,8 @@ def main():
             ("check allowance", (ROOT / "examples/check_allowance.cobra").read_text(), True),
             ("swap check", swap, 497_500_000_000_000_000),
             ("first funded", funded, 0x1001),
+            ("net quotes (repr)", (ROOT / "examples/net_quotes.cobra").read_text(),
+             ("B", "0.499250250000000000", "0.000249750000000000")),
             ("token mask", mask, 0b101),
             ("routes (repr)", (ROOT / "examples/compare_routes.cobra").read_text(),
              ["two hops", "direct", "direct"]),

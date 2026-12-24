@@ -55,6 +55,12 @@ fn message(_ code: u8) -> MemBuffer {
     if code == ingot::NEGATIVE_SHIFT {
         return format!("ValueError: negative shift count")
     }
+    if code == ingot::TOO_FEW_VALUES {
+        return format!("ValueError: not enough values to unpack")
+    }
+    if code == ingot::TOO_MANY_VALUES {
+        return format!("ValueError: too many values to unpack")
+    }
     if code == ingot::ZERO_STEP {
         return format!("ValueError: range or slice step cannot be zero")
     }

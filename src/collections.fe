@@ -5,6 +5,7 @@ use ingot::{
     TEXT,
     LIST,
     DICT,
+    TUPLE,
     INTEGER,
     BOOLEAN,
     LIMIT,
@@ -37,7 +38,7 @@ impl Builder {
         Fault,
         (),
     > {
-        if key.kind >= LIST {
+        if !heap.valid_key(key) {
             return Err(Fault { code: TYPE_ERROR, at })
         }
         var i: usize = 0
@@ -133,6 +134,19 @@ impl Heap {
         self.objects[id(v)].items[index]
     }
 
+    // A tuple is a valid key only if each of its elements is a valid key.
+    fn valid_key(self, _ key: Value) -> bool {
+        if key.kind == TUPLE {
+            for i in 0 .. self.size(key) {
+                if !self.valid_key(self.element(key, i)) {
+                    return false
+                }
+            }
+            return true
+        }
+        key.kind < LIST
+    }
+
     fn find(self, _ container: Value, _ key: Value) -> Option<usize> {
         let stride: usize = if container.kind == DICT { 2 } else { 1 }
         for i in 0 .. self.size(container) {
@@ -173,7 +187,7 @@ impl Heap {
 
     fn contains(self, _ v: Value, _ key: Value, _ at: usize) -> Result<Fault, bool> {
         let bad = Fault { code: TYPE_ERROR, at }
-        if v.kind < TEXT || (v.kind == DICT && key.kind >= LIST) {
+        if v.kind < TEXT || (v.kind == DICT && !self.valid_key(key)) {
             return Err(bad)
         }
         if v.kind != TEXT {
@@ -220,7 +234,9 @@ impl Heap {
         if tag == op::ITER_ITEM || tag == op::INDEX {
             return self.index(a, b, at)
         }
-        if tag == op::ADD && a.kind == b.kind && (a.kind == LIST || a.kind == TEXT) {
+        if tag == op::ADD
+            && a.kind == b.kind
+            && (a.kind == LIST || a.kind == TUPLE || a.kind == TEXT) {
             var builder = Builder::new(a.kind)
             for i in 0 .. self.size(a) {
                 builder.items.push(self.element(a, i))
@@ -236,7 +252,7 @@ impl Heap {
     fn index(mut self, _ v: Value, _ key: Value, _ at: usize) -> Result<Fault, Value> {
         let bad = Fault { code: TYPE_ERROR, at }
         if v.kind == DICT {
-            if key.kind >= LIST {
+            if !self.valid_key(key) {
                 return Err(bad)
             }
             let Some(i) = self.find(v, key) else {
@@ -257,7 +273,7 @@ impl Heap {
             return Err(Fault { code: INDEX_ERROR, at })
         }
         let item = self.element(v, i.downcast_unchecked())
-        if v.kind == LIST {
+        if v.kind == LIST || v.kind == TUPLE {
             return Ok(item)
         }
         var builder = Builder::new(TEXT)
@@ -273,7 +289,7 @@ impl Heap {
         _ step: Value,
         _ at: usize,
     ) -> Result<Fault, Value> {
-        if (value.kind != TEXT && value.kind != LIST)
+        if (value.kind != TEXT && value.kind != LIST && value.kind != TUPLE)
             || start.kind >= TEXT
             || stop.kind >= TEXT
             || step.kind >= TEXT {
@@ -333,9 +349,10 @@ impl Heap {
                 }
             }
             out.push(quote)
-        } else if v.kind == LIST || v.kind == DICT {
+        } else if v.kind == LIST || v.kind == DICT || v.kind == TUPLE {
             let dict = v.kind == DICT
-            out.push(if dict { 123 } else { 91 })
+            let tuple = v.kind == TUPLE
+            out.push(if dict { 123 } else if tuple { 40 } else { 91 })
             for i in 0 .. self.size(v) {
                 if i != 0 {
                     write!(mut out, ", ")
@@ -348,7 +365,10 @@ impl Heap {
                     self.render(self.element(v, i), mut out)
                 }
             }
-            out.push(if dict { 125 } else { 93 })
+            if tuple && self.size(v) == 1 {
+                out.push(44)
+            }
+            out.push(if dict { 125 } else if tuple { 41 } else { 93 })
         } else {
             write!(mut out, "None")
         }

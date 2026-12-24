@@ -61,3 +61,8 @@ pub const BIT_XOR: u8 = 55
 pub const LSHIFT: u8 = 56
 pub const RSHIFT: u8 = 57
 pub const INVERT: u8 = 58
+// Both leave the first value on top for left-to-right stores.
+pub const UNPACK: u8 = 59
+pub const REVERSE: u8 = 60
+// Build an immutable tuple from the last N operands, in source order.
+pub const TUPLE: u8 = 61

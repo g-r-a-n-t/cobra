@@ -1,0 +1,12 @@
+def after_fee(gross, rate):
+    fee = bps(gross, rate)
+    return gross - fee, fee
+
+quotes = [('A', 0.5 ether, 30), ('B', 0.4995 ether, 5)]
+best, net, fee = '', 0, 0
+for venue, gross, rate in quotes:
+    candidate, charge = after_fee(gross, rate)
+    if candidate > net:
+        best, net, fee = venue, candidate, charge
+
+best, format_units(net, 18), format_units(fee, 18)

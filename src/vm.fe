@@ -198,8 +198,12 @@ pub(ingot) fn prepare(_ image: MemSpan) -> Result<Fault, Prepared> {
             arg % 256 <= MAX_SLOTS && arg / 256 <= arg % 256
         } else if tag == op::CALL {
             arg < count && code[arg * 3] == op::ENTRY
+        } else if tag <= op::INVERT {
+            arg == 0 || (tag == op::SLICE && arg <= 7)
+        } else if tag == op::TUPLE {
+            arg <= MAX_STACK
         } else {
-            (tag == op::SLICE && arg <= 7) || (tag <= op::INVERT && arg == 0)
+            (tag == op::UNPACK || tag == op::REVERSE) && arg >= 2 && arg <= MAX_STACK
         }
         if !valid {
             return Err(Fault { code: BYTECODE, at })
@@ -501,6 +505,51 @@ uses F::E
             }
         } else if tag == op::JUMP {
             pc = arg
+        } else if tag >= op::UNPACK {
+            // Only rearrange values above the caller's stack floor.
+            let top = stack.len()
+            if tag == op::UNPACK {
+                if top <= floor {
+                    return Err(bad)
+                }
+                let rhs = stack.pop().unwrap()
+                if rhs.kind < TEXT {
+                    return Err(type_error)
+                }
+                let size = heap.size(rhs)
+                if size != arg {
+                    let code = if size < arg {
+                        ingot::TOO_FEW_VALUES
+                    } else {
+                        ingot::TOO_MANY_VALUES
+                    }
+                    return Err(Fault { code, at })
+                }
+                if stack.len() + arg > MAX_STACK {
+                    return Err(bad)
+                }
+                for i in 0 .. arg {
+                    let index = Value::int((arg - 1 - i).downcast_unchecked())
+                    stack.push(heap.binary(op::ITER_ITEM, rhs, index, at)?)
+                }
+            } else {
+                if top < floor + arg {
+                    return Err(bad)
+                }
+                let first = top - arg
+                if tag == op::REVERSE {
+                    for i in 0 .. arg / 2 {
+                        stack.swap(first + i, top - 1 - i)
+                    }
+                } else {
+                    var tuple = Builder::new(ingot::TUPLE)
+                    for i in first .. top {
+                        tuple.items.push(stack[i])
+                    }
+                    stack.truncate(first)
+                    stack.push(heap.save(tuple, at)?)
+                }
+            }
         } else {
             if stack.len() <= floor {
                 return Err(bad)
