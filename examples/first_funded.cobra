@@ -1,0 +1,10 @@
+# Replace these addresses with known ERC-20s in order of preference.
+tokens = [0x1003, 0x1002, 0x1001]
+for token in tokens:
+    if not token.has_code:
+        continue
+    if erc20.balance_of(token, msg.sender) >= units('1', erc20.decimals(token)):
+        break
+else:
+    token = 0
+token

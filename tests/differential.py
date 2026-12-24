@@ -69,6 +69,32 @@ def expressions():
         yield f"sum(i**2 for i in range({a}, {b}, {y}) if i % 3)"
 
 
+def loop_cases():
+    # Exercise the same search over different containers and step directions.
+    for values in ([], [0, 2, 4], [1, 4, 3, 7], {7: 9, 3: 4}, range(9), range(7, -4, -2)):
+        for target in (1, 3, 7, 11):
+            result = next((n for n in values if n % 2 and n >= target), -1)
+            yield (f"for n in {values!r}:\n"
+                   "    if n % 2 == 0:\n"
+                   "        continue\n"
+                   f"    if n >= {target}:\n"
+                   "        break\n"
+                   "else:\n"
+                   "    n = -1\n"
+                   "n"), result
+    for stop in (0, 1, 4, 7, 8, 12):
+        result = next((n for n in range(1, stop + 1) if n % 2 and n >= 7), -1)
+        yield (f"n = 0\nwhile n < {stop}:\n"
+               "    n += 1\n"
+               "    if n % 2 == 0:\n"
+               "        continue\n"
+               "    if n >= 7:\n"
+               "        break\n"
+               "else:\n"
+               "    n = -1\n"
+               "n"), result
+
+
 def amounts():
     """Independent integer reference for amounts that exceed one product word."""
     rng = Random(2026)
@@ -110,9 +136,16 @@ def main():
             assert invoke("run", image).stdout == repr(expected) + "\n", expression
         print(f"{index} exact amount and rounding cases agree with Python integers")
 
+        for index, (text, expected) in enumerate(loop_cases(), start=1):
+            assert invoke("-c", text).stdout == f"{expected}\n", text
+            image = directory / f"loop-{index}.cob"
+            invoke("compile", "-", image, stdin=text)
+            assert invoke("run", image).stdout == f"{expected}\n", text
+        print(f"{index} loop searches agree with Python through both execution paths")
+
         # EVM reads can be compiled offline, but executing them must never
         # silently substitute zero for an unavailable balance or token.
-        for name in ("portfolio", "check_allowance", "check_in", "swap_check"):
+        for name in ("portfolio", "check_allowance", "check_in", "swap_check", "first_funded"):
             script = f"examples/{name}.cobra"
             image = directory / f"{name}.cob"
             invoke("compile", script, image)
@@ -136,6 +169,8 @@ def main():
     p = invoke("-c", "x = 4\n3 // (x - 4)", ok=False)
     assert "line 2, column 3" in p.stderr and "ZeroDivisionError" in p.stderr
     assert "LimitError" in invoke("-c", "while True:\n    1", ok=False).stderr
+    p = invoke(stdin="x = 0\nfor i in range(3):\n    x += 1\n    break\nelse:\n    x = 99\n\nx\ncontinue\nx\n.quit\n")
+    assert p.stdout.count(">>> 1\n") == 2 and "SyntaxError" in p.stderr, p
     assert invoke("examples/factorial.cobra").stdout == "3628800\n"
     assert invoke("examples/squares.cobra").stdout == "165\n"
     assert invoke("examples/rebalance.cobra").stdout == "1\n"

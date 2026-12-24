@@ -50,6 +50,8 @@ pub const RETURN: u8 = 154
 
 pub const STRING: u8 = 155
 pub const NOT_WITHIN: u8 = 156
+pub const BREAK: u8 = 157
+pub const CONTINUE: u8 = 158
 
 pub struct Token { pub kind: u8, pub at: usize, pub end: usize, pub n: i256 }
 impl Copy for Token {}
@@ -96,6 +98,12 @@ fn keyword(_ word: MemSpan) -> u8 {
     }
     if word == "return" {
         return RETURN
+    }
+    if word == "break" {
+        return BREAK
+    }
+    if word == "continue" {
+        return CONTINUE
     }
     WORD
 }

@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import time
 
-from differential import ROOT, amounts, expressions, invoke
+from differential import ROOT, amounts, expressions, invoke, loop_cases
 
 
 ACCOUNT = "0x" + "12" * 20
@@ -137,6 +137,9 @@ def main():
         for index, (expression, expected) in enumerate(amounts(), start=1):
             check(expression, expected)
         print(f"{index} exact amount and rounding cases agree on the EVM")
+        for index, (text, expected) in enumerate(loop_cases(), start=1):
+            check(text, expected)
+        print(f"{index} loop searches agree with Python on the EVM")
         check("msg.sender", int(SENDER, 16))
         check("self.address", int(ACCOUNT, 16))
         print("EVM caller and contract identity agree")
@@ -157,6 +160,9 @@ def main():
             else:
                 raise AssertionError("expected CobraError")
 
+        for keyword in (b"break", b"continue"):
+            invalid = b"if False:\n    " + keyword
+            fault("compile", invalid, 1, invalid.index(keyword))
         fault("eval", b"7 // 0", 6, 2)
         fault("eval", b"[1]", 15, 0)
         fault("evalRepr", b"[1][1]", 16, 3)
@@ -217,6 +223,13 @@ def main():
         })
         second = account(0x1002)
         override[second] = responder(rpc, {"decimals()": 2, "balanceOf(address)": 35})
+        # Skip the address without code, then a balance below one token.
+        funded = (ROOT / "examples/first_funded.cobra").read_text()
+        check(funded, 0x1001)
+        check(funded.replace("0x1001", "0x1002"), 0)
+        # A later contract reverts on every read. A successful break skips it.
+        override[account(0x1006)] = {"code": "0x5f5ffd"}
+        check(funded.replace("0x1002, 0x1001", "0x1001, 0x1006"), 0x1001)
         check("erc20.total_supply(0x1001)", 10**14)
         exact = account(0x1005)
         override[exact] = responder(rpc, {"allowance(address,address)": 25_500_000})
@@ -276,6 +289,7 @@ def main():
             ("token", "erc20.balance_of(0x1001, msg.sender)", 25_500_000),
             ("check allowance", (ROOT / "examples/check_allowance.cobra").read_text(), True),
             ("swap check", swap, 497_500_000_000_000_000),
+            ("first funded", funded, 0x1001),
             ("routes (repr)", (ROOT / "examples/compare_routes.cobra").read_text(),
              ["two hops", "direct", "direct"]),
             ("split (repr)", (ROOT / "examples/split.cobra").read_text(),

@@ -489,3 +489,54 @@ fn builtin_signatures() {
     fails("erc20.approved(1, 2, 3)", ingot::ARITY)
     fails("erc20.allowance(1, 2, 3, 4)", ingot::ARITY)
 }
+
+#[test]
+fn loop_control() {
+    // The first jump of each kind still has to work after a later one
+    // has been compiled. A continued range advances exactly once.
+    expect(
+        "s=0\nfor i in range(9, 0, -1):\n  if i==9:\n    continue\n  if i==7:\n    continue\n  if i==5:\n    break\n  if i==3:\n    break\n  s+=i\nelse:\n  assert False\ns",
+        14,
+    )
+    expect(
+        "i=0\nwhile i<4:\n  i+=1\n  if i<3:\n    continue\n  if i==4:\n    break\nelse:\n  assert False\ni",
+        4,
+    )
+    expect("for i in []:\n  break\nelse:\n  42", 42)
+    expect("while False:\n  break\nelse:\n  42", 42)
+    expect("for i in 'Fe':\n  continue\nelse:\n  len(i)", 1)
+    expect("7\nwhile True:\n  break", 7)
+    fails("while True:\n  continue", ingot::FUEL)
+    fails(
+        "for i in range(0,0,0):\n  break\nelse:\n  42",
+        ingot::ZERO_STEP,
+    )
+}
+
+#[test]
+fn nested_loop_control() {
+    // An inner loop's else belongs to the enclosing loop for control flow.
+    expect(
+        "s=0\nfor i in [0,1,2,3]:\n  for j in range(i):\n    break\n  else:\n    continue\n  s+=i\n  if i==2:\n    break\ns",
+        3,
+    )
+    expect(
+        "for i in range(3):\n  while False:\n    continue\n  else:\n    break\nelse:\n  assert False\ni",
+        0,
+    )
+    expect(
+        "def first(xs):\n  for x in xs:\n    if x>0:\n      break\n  else:\n    return 0\n  return x\nfirst([-1,42,7])+first([])",
+        42,
+    )
+}
+
+#[test]
+fn loop_syntax() {
+    fails("break", ingot::SYNTAX)
+    fails("if False:\n  continue", ingot::SYNTAX)
+    fails("def f():\n  break", ingot::SYNTAX)
+    fails("for i in []:\n  break\nelse:\n  continue", ingot::SYNTAX)
+    fails("while False:\n  continue\nelse:\n  break", ingot::SYNTAX)
+    fails("while True:\n  break 1", ingot::SYNTAX)
+    fails("for i in []:\n  continue\nbreak", ingot::SYNTAX)
+}

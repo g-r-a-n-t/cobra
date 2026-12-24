@@ -35,6 +35,11 @@ impl Copy for Function {}
 
 struct Iteration { base: usize, sequence: bool }
 
+// Each unpatched jump holds the previous jump of its kind in its operand.
+// Zero ends a chain because a loop's test always precedes its body.
+struct LoopJumps { breaks: usize, continues: usize }
+impl Copy for LoopJumps {}
+
 struct Compiler {
     source: MemBuffer,
     tokens: MemVec<Token>,
@@ -43,6 +48,7 @@ struct Compiler {
     functions: MemVec<Function>,
     first: usize,
     inside: bool,
+    loop_jumps: Option<LoopJumps>,
     pool: MemBuffer,
     code: MemBuffer,
     offsets: MemVec<usize>,
@@ -58,6 +64,7 @@ pub fn compile(_ source: MemSpan) -> Result<Fault, Program> {
         functions: MemVec::new(),
         first: 0,
         inside: false,
+        loop_jumps: None,
         pool: MemBuffer::empty(),
         code: MemBuffer::empty(),
         offsets: MemVec::new(),
@@ -157,11 +164,21 @@ impl Compiler {
         self.offsets.push(at)
     }
     fn patch(mut self, _ instruction: usize) {
-        let target = self.pc()
+        self.patch_to(instruction, self.pc())
+    }
+    fn patch_to(mut self, _ instruction: usize, _ target: usize) {
         self.code.write_be<u16>(
                 offset: instruction * 3 + 1,
                 value: target.downcast_unchecked(),
             )
+    }
+    fn patch_chain(mut self, _ head: usize, _ target: usize) {
+        var jump = head
+        while jump != 0 {
+            let previous = self.code.span().read_be<u16>(jump * 3 + 1)
+            self.patch_to(jump, target)
+            jump = previous as usize
+        }
     }
     fn literal(mut self, _ t: Token) -> Result<Fault, ()> {
         if t.n <= 65535 {
@@ -277,9 +294,11 @@ impl Compiler {
                 self.expr(1, 0)?
                 let skip = self.pc()
                 self.emit(op::IF_FALSE, 0, t.at)
-                self.suite(depth)?
+                let jumps = self.loop_body(depth)?
+                self.patch_chain(jumps.continues, start)
                 self.emit(op::JUMP, start, t.at)
                 self.patch(skip)
+                self.loop_else(jumps, depth)?
             } else if self.take(lex::FOR) {
                 let name = self.token()
                 self.expect(lex::WORD)?
@@ -292,8 +311,11 @@ impl Compiler {
                 self.emit(op::IF_FALSE, 0, t.at)
                 self.iter_item(plan, t.at)
                 self.emit(op::STORE, dest, t.at)
-                self.suite(depth)?
+                let jumps = self.loop_body(depth)?
+                // A counted loop must advance even when the body ends early.
+                self.patch_chain(jumps.continues, self.pc())
                 self.next_iteration(base, start, t.at)
+                self.loop_else(jumps, depth)?
             } else {
                 if t.kind == lex::IN {
                     return Err(Fault { code: INDENT, at: t.at })
@@ -319,6 +341,20 @@ impl Compiler {
     }
 
     fn simple(mut self, _ t: Token) -> Result<Fault, ()> {
+        if self.take(lex::BREAK) || self.take(lex::CONTINUE) {
+            let Some(jumps) = self.loop_jumps else {
+                return Err(Fault { code: SYNTAX, at: t.at })
+            }
+            let pc = self.pc()
+            if t.kind == lex::BREAK {
+                self.emit(op::JUMP, jumps.breaks, t.at)
+                self.loop_jumps = Some(LoopJumps { breaks: pc, continues: jumps.continues })
+            } else {
+                self.emit(op::JUMP, jumps.continues, t.at)
+                self.loop_jumps = Some(LoopJumps { breaks: jumps.breaks, continues: pc })
+            }
+            return Ok(())
+        }
         if self.take(lex::RETURN) {
             if !self.inside {
                 return Err(Fault { code: SYNTAX, at: t.at })
@@ -384,6 +420,25 @@ impl Compiler {
         self.expect(lex::IN)?
         self.lines(depth + 1)?
         self.expect(lex::OUT)
+    }
+
+    fn loop_body(mut self, _ depth: usize) -> Result<Fault, LoopJumps> {
+        let outer = self.loop_jumps
+        self.loop_jumps = Some(LoopJumps { breaks: 0, continues: 0 })
+        self.suite(depth)?
+        let jumps = self.loop_jumps.unwrap()
+        self.loop_jumps = outer
+        Ok(jumps)
+    }
+
+    // Normal exhaustion enters the else suite. A break skips it. Inside
+    // that suite, break and continue belong to the enclosing loop, if any.
+    fn loop_else(mut self, _ jumps: LoopJumps, _ depth: usize) -> Result<Fault, ()> {
+        if self.take(lex::ELSE) {
+            self.suite(depth)?
+        }
+        self.patch_chain(jumps.breaks, self.pc())
+        Ok(())
     }
 
     fn branch(mut self, _ at: usize, _ depth: usize) -> Result<Fault, ()> {

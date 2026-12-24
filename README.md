@@ -41,7 +41,7 @@ make native
 
 Both runs print the same list. To run it on the EVM, pass the contents of `out/routes.cob` to `executeRepr(bytes)` or the source file to `evalRepr(bytes)`. These methods return display text as bytes. For an integer or boolean, use `execute` or `eval`.
 
-With Python 3 and Anvil installed, run `make compare` to try all four examples on a local EVM and see their [gas usage](#gas-usage). No wallet or RPC endpoint is needed.
+With Python 3 and Anvil installed, run `make compare` to try the examples on a local EVM and see their [gas usage](#gas-usage). No wallet or RPC endpoint is needed.
 
 Build the contracts and try two tests in Fe's local EVM. The first checks persistence, caller isolation and rollback. The second reads a sample token contract and records the sum of two balances.
 
@@ -74,6 +74,24 @@ muldiv_up(quote, 10_000 - tolerance_bps, 10_000)
 Replace the token and router addresses and supply your own quote. When simulating `eval` with `eth_call`, set `from` to the wallet you want to check. Each run reads the token's decimals, balance and allowance. Either failed assertion stops execution. With the sample quote, success returns **497,500,000,000,000,000 wei** (0.4975 ETH). If the calculation falls between two whole wei, `muldiv_up` rounds up to preserve the minimum.
 
 The result is a number you can pass to a router separately. The quote can go stale. For just the yes/no allowance check, see [check_allowance.cobra](examples/check_allowance.cobra).
+
+### Find the first token with a full unit available
+
+[Check a list of ERC-20s](examples/first_funded.cobra) in order of preference. Stop as soon as the caller has at least one whole token.
+
+```python
+tokens = [0x1003, 0x1002, 0x1001]
+for token in tokens:
+    if not token.has_code:
+        continue
+    if erc20.balance_of(token, msg.sender) >= units('1', erc20.decimals(token)):
+        break
+else:
+    token = 0
+token
+```
+
+In the local EVM example, `continue` skips `0x1003` because it has no code. The caller holds 0.35 of `0x1002` and 25.50 of `0x1001`, so `break` leaves `token` set to `0x1001`. If the loop finishes without a match, `else` sets the result to zero. Use known token addresses. A contract with code can still fail a token read, which stops the script.
 
 ### Split a payment down to the last unit
 
@@ -122,13 +140,14 @@ The table shows **gas used by one simulated transaction per complete script**, i
 
 | Program | Send source | Send precompiled bytecode |
 | --- | ---: | ---: |
-| `bps(0.025 ether, 30)` | 86,587 | 43,278 |
-| [Check an allowance](examples/check_allowance.cobra) | 257,460 | 74,278 |
-| [Check a swap and calculate minimum output](examples/swap_check.cobra) | 436,793 | 107,256 |
-| [Compare routes at three gas prices](examples/compare_routes.cobra) | 523,900 | 252,242 |
-| [Read and format two token balances](examples/portfolio.cobra) | 641,742 | 331,169 |
-| [Split a payment and format three amounts](examples/split.cobra) | 714,014 | 346,625 |
-| `sum(range(100))` | 1,029,342 | 974,546 |
+| `bps(0.025 ether, 30)` | 86,702 | 43,278 |
+| [Check an allowance](examples/check_allowance.cobra) | 261,735 | 74,278 |
+| [Check a swap and calculate minimum output](examples/swap_check.cobra) | 444,127 | 107,256 |
+| [Find the first funded token](examples/first_funded.cobra) | 475,869 | 182,187 |
+| [Compare routes at three gas prices](examples/compare_routes.cobra) | 526,441 | 252,242 |
+| [Read and format two token balances](examples/portfolio.cobra) | 646,617 | 331,169 |
+| [Split a payment and format three amounts](examples/split.cobra) | 719,900 | 346,625 |
+| `sum(range(100))` | 1,029,937 | 974,546 |
 
 **Source** runs the compiler and interpreter in one call. **Bytecode** skips the on-chain compiler. Compile locally once and send the image with each call. The route, portfolio and split examples include the cost of formatting the result with the `Repr` methods. No trade takes place in either swap example.
 
@@ -136,7 +155,7 @@ Precompiling the swap check saves about 75% of its gas. For `sum(range(100))` th
 
 **The first check-in** used 110,379 gas to write two new fields. The next successful check-in 24 hours later used 76,179 gas because both fields already held nonzero values. At an [effective gas price](https://ethereum.org/developers/docs/gas/) of 1 gwei, the first check-in would cost 0.000110379 ETH.
 
-**Deploying the shared contracts** used **9,233,457 gas** in total. That covers `CobraCompiler` (5,025,781) and `Cobra` (4,207,676). All scripts and callers can reuse that pair.
+**Deploying the shared contracts** used **9,223,016 gas** in total. That covers `CobraCompiler` (5,015,340) and `Cobra` (4,207,676). All scripts and callers can reuse that pair.
 
 Reproduce the measurements with `make compare`. These runs used Fe 26.7.0 at `38e20cfba` with `-O 2` and Anvil 1.7.1 on Osaka. [The harness](tests/evm.py) uses local token fixtures with fixed replies. Actual costs vary with the token contracts, input, state and execution path.
 
@@ -213,6 +232,7 @@ Each field belongs to the **immediate EVM caller**. All scripts run by that call
 | Boolean expressions | `and` and `or` return the selected operand. They and chained comparisons short-circuit. `not` returns a boolean. |
 | Bindings | Assignment and `+=`, `-=`, `*=`. Blocks use consistent spaces. Comments start with `#`. |
 | Loops | `while` and `for i in range(start, stop, step)`. Start and step default to 0 and 1. The stop is exclusive. You can also iterate over strings, lists and dictionaries. |
+| Loop control | `continue` skips to the next iteration. `break` exits the innermost loop. An optional `else` runs when a `for` or `while` loop finishes normally, even after zero iterations. |
 | Functions | Top-level `def`, positional parameters, explicit `return`, early returns, bounded recursion and fresh local variables per call. |
 | Built-ins | `abs(x)`, `min(a, b, ...)`, `max(a, b, ...)`, and `sum`, `any`, `all` over collections, ranges or generator expressions with an optional filter. |
 | State | Named integer fields such as `state.count` start at zero. Functions and top-level code share the same fields. |
