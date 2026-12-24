@@ -24,7 +24,7 @@ impl Session {
     }
 
     pub fn submit(mut self, _ fragment: MemSpan) -> Result<Fault, MemBuffer> {
-        let (tokens, _) = ingot::lexer::scan(fragment)?
+        let (tokens, _, _) = ingot::lexer::scan(fragment)?
         let first = tokens[0]
         if first.kind == ingot::lexer::END {
             return Ok(MemBuffer::empty())
@@ -68,6 +68,7 @@ impl Session {
             self.entry,
             mut globals,
             mut self.heap,
+            MemSpan::empty(),
             ingot::ethereum::offline,
         )
         match result {
@@ -94,12 +95,14 @@ fn relative(_ e: Fault, _ old: usize) -> Fault {
     Fault { code: e.code, at: if e.at < old { 0 } else { e.at - old } }
 }
 
-// Use the language lexer so a '#' inside a string cannot hide the colon.
-pub fn starts_suite(_ line: MemSpan) -> bool {
-    let Ok((tokens, _)) = ingot::lexer::scan(line) else {
-        return false
+/// The shell waits for the closing delimiter of an expression or a
+/// blank line after a compound statement. Quoted text and comments are
+/// handled by the same scanner used for files.
+pub fn input_status(_ source: MemSpan) -> (bool, bool) {
+    let Ok((tokens, _, nesting)) = ingot::lexer::scan(source) else {
+        return (false, false)
     }
     let n = tokens.len()
-    // A top-level line ends with NEWLINE, END.
-    n >= 3 && tokens[n - 3].kind == ingot::lexer::COLON
+    let suite = n >= 3 && tokens[n - 3].kind == ingot::lexer::COLON
+    (nesting > 0, suite)
 }

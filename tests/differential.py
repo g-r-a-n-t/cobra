@@ -100,6 +100,22 @@ def expressions():
         "sum(a+b+c for a,(b,c) in [(1,(2,3)),(4,[5,6])])",
         "[(i, x) for i,x in []]", "[x for x,x in [(1,2),(3,4)]]",
     )
+    yield from (
+        "(\n 1 +\n 2 * 3\n)",
+        "(\n 0 if False\n else 7\n)",
+        "[\n n ** 2  # comment with ]\n for n in range(9,)\n if n % 2\n]",
+        "{\n n: n * n\n for n in [1,2,3]\n}",
+        "min(\r\n 1,\r\n 3,\r\n)",
+        "{1: 2}.get(0, 17)", "{1: False}.get(True, 5)",
+        "{(1,2):'a'}.get((1,2), 'b')",
+        "{'a':{'b':3}}.get('a', {}).get('b', 42)",
+        "[k for k in {3: 9, 1: 7, 3: 8}.keys()]",
+        "[v for v in {0: 1, 1: 2, False: 3}.values()]",
+        "[(k,v) for k,v in {'a': 1,'b': 2, 'a': 3}.items()]",
+        "sum(n*v for (n,v) in {4:7,3:2}.items())",
+        "[[x,y] for (x,y),a in {(1,2): 3,(4,5): 6}.items() if a > 4]",
+        "(\n 'x'\n not in\n {'e': 2}\n)",
+    )
     # Exercise both orders of every pair of numeric infix operators.
     # Keep the exponent chain small and division operands nonzero.
     operators = ("or", "and", "==", "!=", "<", "<=", ">", ">=",
@@ -254,6 +270,27 @@ def main():
                 assert invoke("run", image).stdout == repr(expected) + "\n", text
             print(f"{index} {name} cases agree with Python through both execution paths")
 
+        # One image, many independent sets of arguments. Decimal and hex
+        # spellings both end up as signed 256-bit values.
+        program = "def args():\n    return msg.args\nargs()"
+        image = directory / "args.cob"
+        invoke("compile", "-", image, stdin=program)
+        for args in [(), ("0",), ("0xAB", "-1", "+4"), (str(-2**255), str(2**255-1)),
+                     tuple(map(str, range(64)))]:
+            expected = repr(tuple(int(n, 0) for n in args)) + "\n"
+            assert invoke("-c", program, "--", *args).stdout == expected
+            assert invoke("run", image, "--", *args).stdout == expected
+        for bad in ("", "0x", "0x0x1", "0X0x4", "42\n0", "1+2", "foo", "1.5",
+                    str(2**255), hex(2**255), str(-2**255-1)):
+            p = subprocess.run([COBRA, "run", image, "--", bad], capture_output=True, timeout=5)
+            assert p.returncode == 2 and b"Argument 1" in p.stderr, (bad,p)
+        p = subprocess.run([COBRA, "run", image, "--"] + ["1"]*65, capture_output=True, timeout=5)
+        assert p.returncode == 2 and b"at most 64" in p.stderr, p
+        assert invoke("-c", "msg.args").stdout == "()\n"
+        assert invoke("-c", "sum(msg.args[0] for i in range(520))", "--", "2").stdout == "1040\n"
+        assert "ContextError" in invoke("examples/token_watch.cobra", "--", "1", "2", ok=False).stderr
+        print("CLI argument boundaries, isolation and replay passed")
+
         # EVM reads can be compiled offline, but executing them must never
         # silently substitute zero for an unavailable balance or token.
         for name in ("portfolio", "check_allowance", "check_in", "swap_check", "first_funded", "token_mask"):
@@ -277,6 +314,14 @@ def main():
         invoke("compile", "-", path, stdin="42", ok=False)
         assert path.read_bytes() == b"keep"
 
+    p = invoke(stdin="d = {\n    'a': 2, # }\n\n    'b': 3,\n}\n"
+                     "if (\n  d.get('a', 0)\n):\n    sum(\n       d.values(),\n    )\n\n"
+                     "d.items()\n.quit\n")
+    assert not p.stderr and "... 5\n" in p.stdout and ">>> [('a', 2), ('b', 3)]" in p.stdout, p
+    p = invoke("-c", "x = (\n  1\n  // 0\n)", ok=False)
+    assert "line 3, column 3" in p.stderr, p
+    p = invoke(stdin="xs = [\n.reset\nmsg.args\n.quit\n")
+    assert ">>> ()\n" in p.stdout and not p.stderr, p
     for row, msg in (("[1]", "not enough values"), ("[1,2,3]", "too many values")):
         p = invoke("-c", f"a, b = {row}", ok=False)
         assert "line 1, column 6" in p.stderr and msg in p.stderr, p

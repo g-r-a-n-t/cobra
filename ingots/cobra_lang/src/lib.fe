@@ -1,10 +1,11 @@
 /// Cobra's interpreter is shared by the native CLI and the EVM.
-pub use vm::{execute, execute_repr}
+pub use vm::{execute, execute_repr, execute_repr_with_args}
 
 pub const MAX_SOURCE: usize = 4096
 pub const MAX_CODE: usize = 2048
 pub const MAX_SLOTS: usize = 64
 pub const MAX_STACK: usize = 64
+pub const MAX_ARGS: usize = 64
 pub const DEFAULT_FUEL: usize = 10000
 
 /// Error codes are stable across hosts. `at` is a source byte offset for
@@ -70,10 +71,10 @@ impl Value {
         Self { kind: BOOLEAN, number: if b { 1 } else { 0 } }
     }
 }
-pub use compiler::{compile, eval, eval_repr, Program}
+pub use compiler::{compile, eval, eval_repr, eval_repr_with_args, Program}
 
 pub use ethereum
 pub use vm::{prepare, Field, Prepared, interpret, Output}
 
 #[cfg(target = "native")]
-pub use session::{Session, starts_suite}
+pub use session::{Session, input_status}

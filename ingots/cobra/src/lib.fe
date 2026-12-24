@@ -17,7 +17,8 @@ fn help() uses (out: mut Stdout) {
         "  cobra script.cobra           run source (use - for stdin)",
     )
     println!("  cobra compile script.cobra script.cob")
-    println!("  cobra run script.cob")
+    println!("  cobra run script.cob [-- arg ...]")
+    println!("  cobra -c 'sum(msg.args)' -- 42 -7 0x10")
 }
 
 pub fn main() -> i32
@@ -38,7 +39,7 @@ uses (args: Args, fs: mut Fs, input: mut Stdin, out: mut Stdout, err: mut Stderr
     let required: usize = if building {
         4
     } else if literal || replay { 3 } else { 2 }
-    if count != required {
+    if count < required || (count > required && (building || args.get(required) != "--")) {
         help()
         return 2
     }
@@ -85,9 +86,12 @@ uses (args: Args, fs: mut Fs, input: mut Stdin, out: mut Stdout, err: mut Stderr
             },
         }
     }
+    let Some(inputs) = ingot::arguments::parse(required + 1) else {
+        return 2
+    }
     let ctx = Context::empty()
     if replay {
-        match cobra_lang::execute_repr(src.span(), ctx, DEFAULT_FUEL) {
+        match cobra_lang::execute_repr_with_args(src.span(), ctx, DEFAULT_FUEL, inputs.span()) {
             Ok(value) => show(value),
             Err(error) => {
                 eprintln!("instruction ", error.at, ": ", message(error.code))
@@ -95,7 +99,7 @@ uses (args: Args, fs: mut Fs, input: mut Stdin, out: mut Stdout, err: mut Stderr
             },
         }
     } else {
-        match cobra_lang::eval_repr(src.span(), ctx, DEFAULT_FUEL) {
+        match cobra_lang::eval_repr_with_args(src.span(), ctx, DEFAULT_FUEL, inputs.span()) {
             Ok(value) => show(value),
             Err(error) => report(src.span(), error),
         }

@@ -26,13 +26,30 @@ struct Frame { resume: usize, base: usize, floor: usize, builders: usize }
 /// Execute an untrusted v1 image. No program has access to caller memory.
 pub fn execute(_ image: MemSpan, _ ctx: Context, _ fuel: usize) -> Result<Fault, Value> {
     var prepared = prepare(image)?
-    interpret(mut prepared, ctx, fuel, ethereum::offline)?.scalar()
+    interpret(
+        mut prepared,
+        ctx,
+        fuel,
+        MemSpan::empty(),
+        ethereum::offline,
+    )?.scalar()
 }
 
 pub fn execute_repr(_ image: MemSpan, _ ctx: Context, _ fuel: usize) -> Result<Fault, MemBuffer> {
+    execute_repr_with_args(image, ctx, fuel, MemSpan::empty())
+}
+
+/// Inputs use the same signed big-endian words as a Solidity int256[]
+/// payload, excluding the array's length word.
+pub fn execute_repr_with_args(
+    _ image: MemSpan,
+    _ ctx: Context,
+    _ fuel: usize,
+    _ inputs: MemSpan,
+) -> Result<Fault, MemBuffer> {
     var prepared = prepare(image)?
     Ok(
-        interpret(mut prepared, ctx, fuel, ethereum::offline)?.display(),
+        interpret(mut prepared, ctx, fuel, inputs, ethereum::offline)?.display(),
     )
 }
 
@@ -61,13 +78,23 @@ pub fn interpret<F: Fn(Query) -> Result<Fault, u256>>(
     _ prepared: mut Prepared,
     _ ctx: Context,
     _ fuel: usize,
+    _ inputs: MemSpan,
     _ read: F,
 ) -> Result<Fault, Output>
 uses F::E
 {
     var vars = slots()
     var heap = Heap::new()
-    let value = run_image(mut prepared, ctx, fuel, 0, mut vars, mut heap, read)?
+    let value = run_image(
+        mut prepared,
+        ctx,
+        fuel,
+        0,
+        mut vars,
+        mut heap,
+        inputs,
+        read,
+    )?
     Ok(Output { value, heap })
 }
 
@@ -88,10 +115,15 @@ pub(ingot) fn run_image<F: Fn(Query) -> Result<Fault, u256>>(
     _ entry: usize,
     _ locals: mut MemVec<Value>,
     _ heap: mut Heap,
+    _ inputs: MemSpan,
     _ read: F,
 ) -> Result<Fault, Value>
 uses F::E
 {
+    if inputs.len() % 32 != 0 || inputs.len() > 32 * ingot::MAX_ARGS {
+        return Err(Fault { code: ingot::LIMIT, at: 0 })
+    }
+    var arguments = Value::none()
     let malformed = Fault { code: BYTECODE, at: 0 }
     let start = prepared.start
     let image = prepared.image.span()
@@ -268,9 +300,6 @@ uses F::E
             stack.push(Value::int(ctx.address))
         } else if tag == op::SENDER {
             stack.push(Value::int(ctx.sender))
-        } else if tag == op::BUILTIN {
-            let value = ethereum::apply(arg, mut stack, floor, mut heap, at, read)?
-            stack.push(value)
         } else if tag == op::LOAD {
             if locals[slot].kind == NONE {
                 return Err(unknown)
@@ -311,50 +340,27 @@ uses F::E
             }
         } else if tag == op::JUMP {
             pc = arg
-        } else if tag >= op::UNPACK {
-            // Only rearrange values above the caller's stack floor.
-            let top = stack.len()
-            if tag == op::UNPACK {
-                if top <= floor {
-                    return Err(bad)
-                }
-                let rhs = stack.pop().unwrap()
-                if rhs.kind < TEXT {
-                    return Err(type_error)
-                }
-                let size = heap.size(rhs)
-                if size != arg {
-                    let code = if size < arg {
-                        ingot::TOO_FEW_VALUES
-                    } else {
-                        ingot::TOO_MANY_VALUES
-                    }
-                    return Err(Fault { code, at })
-                }
-                if stack.len() + arg > MAX_STACK {
-                    return Err(bad)
-                }
-                for i in 0 .. arg {
-                    let index = Value::int((arg - 1 - i).downcast_unchecked())
-                    stack.push(heap.binary(op::ITER_ITEM, rhs, index, at)?)
-                }
+        } else if tag == op::BUILTIN || tag == op::TRY_READ {
+            let result = ethereum::apply(arg, mut stack, floor, mut heap, at, read)
+            let value = if tag == op::TRY_READ {
+                ethereum::try_result(result, arg, mut heap, at)?
             } else {
-                if top < floor + arg {
-                    return Err(bad)
-                }
-                let first = top - arg
-                if tag == op::REVERSE {
-                    for i in 0 .. arg / 2 {
-                        stack.swap(first + i, top - 1 - i)
-                    }
-                } else {
+                result?
+            }
+            stack.push(value)
+        } else if tag >= op::UNPACK {
+            if tag == op::ARGS {
+                // Materialize once, only in programs that actually read msg.args.
+                if arguments.kind == NONE {
                     var tuple = Builder::new(ingot::TUPLE)
-                    for i in first .. top {
-                        tuple.items.push(stack[i])
+                    for i in 0 .. inputs.len() / 32 {
+                        tuple.items.push(Value::int(inputs.read_be<i256>(i * 32)))
                     }
-                    stack.truncate(first)
-                    stack.push(heap.save(tuple, at)?)
+                    arguments = heap.save(tuple, at)?
                 }
+                stack.push(arguments)
+            } else {
+                sequences::apply(tag, arg, mut stack, floor, mut heap, at)?
             }
         } else {
             if stack.len() <= floor {

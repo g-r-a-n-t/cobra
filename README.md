@@ -108,6 +108,27 @@ funded
 
 In the local example the first and third tokens have balances. The middle address has no code, so the script skips that call. The result is `5` (binary `0b101`). Test position `i` with `funded & (1 << i) != 0`. This mask can hold 255 positions, numbered 0 through 254, in a positive signed integer. A token read that fails stops the script.
 
+### Reuse a watchlist with different owners and tokens
+
+Compile [token_watch.cobra](examples/token_watch.cobra) once. The first argument is the owner address. The remaining arguments are ERC-20 contract addresses. Each read returns a success flag and a raw token balance.
+
+```python
+owner = msg.args[0]
+balances = {
+    token: erc20.try_balance_of(token, owner)
+    for token in msg.args[1:]
+}
+{
+    hex_address(token): amount
+    for token, (ok, amount) in balances.items()
+    if ok and amount
+}
+```
+
+Pass the image and the signed integer array `[owner, 0x1001, 0x1003, 0x1002]` to `executeReprWithArgs`. With the local fixtures the result contains 25,500,000 base units for `0x1001` and 35 for `0x1002`. The middle address has no code. The final comprehension omits failed reads and zero balances. Return `balances` to see which addresses failed.
+
+The same bytecode works for a different owner or token list. The caller chooses the owner explicitly, and `msg.sender` still identifies the immediate caller.
+
 ### Compare two quotes after fees
 
 [Compare two offers for the same trade](examples/net_quotes.cobra). Each row gives the venue, the gross ETH output and a fee in basis points. The function returns both the amount you keep and the fee.
@@ -176,24 +197,25 @@ The table shows **gas used by one simulated transaction per complete script**, i
 
 | Program | Send source | Send precompiled bytecode |
 | --- | ---: | ---: |
-| `bps(0.025 ether, 30)` | 84,330 | 43,676 |
-| [Check an allowance](examples/check_allowance.cobra) | 241,406 | 74,910 |
-| [Check a swap and calculate minimum output](examples/swap_check.cobra) | 410,111 | 108,452 |
-| [Check a list of token balances](examples/token_mask.cobra) | 438,956 | 197,191 |
-| [Find the first funded token](examples/first_funded.cobra) | 457,731 | 184,697 |
-| [Compare routes at three gas prices](examples/compare_routes.cobra) | 531,039 | 257,355 |
-| [Read and format two token balances](examples/portfolio.cobra) | 618,005 | 333,594 |
-| [Split a payment and format three amounts](examples/split.cobra) | 709,439 | 351,755 |
-| [Compare two quotes after fees](examples/net_quotes.cobra) | 866,621 | 331,293 |
-| `sum(range(100))` | 1,043,608 | 990,705 |
+| `bps(0.025 ether, 30)` | 85,166 | 44,075 |
+| [Check an allowance](examples/check_allowance.cobra) | 246,461 | 75,610 |
+| [Check a swap and calculate minimum output](examples/swap_check.cobra) | 418,509 | 109,722 |
+| [Check a list of token balances](examples/token_mask.cobra) | 444,039 | 198,717 |
+| [Watch three tokens with runtime arguments](examples/token_watch.cobra) | 772,797 | 449,235 |
+| [Find the first funded token](examples/first_funded.cobra) | 464,804 | 186,507 |
+| [Compare routes at three gas prices](examples/compare_routes.cobra) | 533,649 | 258,520 |
+| [Read and format two token balances](examples/portfolio.cobra) | 623,862 | 332,836 |
+| [Split a payment and format three amounts](examples/split.cobra) | 713,446 | 353,129 |
+| [Compare two quotes after fees](examples/net_quotes.cobra) | 875,948 | 334,316 |
+| `sum(range(100))` | 1,040,226 | 986,690 |
 
-**Source** runs the compiler and interpreter in one call. **Bytecode** skips the on-chain compiler. Compile locally once and send the image with each call. The route, portfolio, split and quote examples include the cost of formatting the result with the `Repr` methods. None of these scripts execute a trade.
+**Source** runs the compiler and interpreter in one call. **Bytecode** skips the on-chain compiler. Compile locally once and send the image with each call. The route, portfolio, split, quote and watchlist examples include the cost of formatting the result with the `Repr` methods. Watchlist costs include the owner and three token addresses in calldata. None of these scripts execute a trade.
 
 Precompiling the swap check saves about 74% of its gas. For `sum(range(100))` the saving is only 5% because the interpreter still has to run all 100 iterations.
 
-**The first check-in** used 111,249 gas to write two new fields. The next successful check-in 24 hours later used 77,049 gas because both fields already held nonzero values. At an [effective gas price](https://ethereum.org/developers/docs/gas/) of 1 gwei, the first check-in would cost 0.000111249 ETH.
+**The first check-in** used 111,891 gas to write two new fields. The next successful check-in 24 hours later used 77,691 gas because both fields already held nonzero values. At an [effective gas price](https://ethereum.org/developers/docs/gas/) of 1 gwei, the first check-in would cost 0.000111891 ETH.
 
-**Deploying the shared contracts** used **9,569,434 gas** in total. That covers `CobraCompiler` (4,982,394) and `Cobra` (4,587,040). All scripts and callers can reuse that pair.
+**Deploying the shared contracts** used **10,236,427 gas** in total. That covers `CobraCompiler` (5,127,690) and `Cobra` (5,108,737). All scripts and callers can reuse that pair.
 
 Reproduce the measurements with `make compare`. These runs used Fe 26.7.0 at `38e20cfba` and Anvil 1.7.1 on Osaka. The Makefile builds `CobraCompiler` with `-O s` to save space and the interpreter with `-O 2` for repeated execution. [The harness](tests/evm.py) uses local token fixtures with fixed replies. Actual costs vary with the token contracts, input, state and execution path.
 
@@ -214,7 +236,9 @@ Reproduce the measurements with `make compare`. These runs used Fe 26.7.0 at `38
 
 Addresses are integers. `address(x)` checks the unsigned 160-bit range and `hex_address(x)` returns the lowercase, zero-padded hex string. Account and token reads check addresses automatically. Use [portfolio.cobra](examples/portfolio.cobra) with `evalRepr` or `executeRepr` to read a list of token balances as a dictionary.
 
-Token reads use fixed selectors and `STATICCALL`, including during `commit`. Each read forwards at most 100,000 gas and expects exactly one 32-byte result. Missing code, reverts and malformed replies fail the script with error 22. A token can still report inaccurate data. Numeric results above 2²⁵⁵ − 1 raise overflow. Choose `approved` when you only need a comparison.
+The standard token reads use fixed selectors and `STATICCALL`, including during `commit`. Each read forwards at most 100,000 gas and expects exactly one 32-byte result. Missing code, reverts and malformed replies fail the script with error 22. A token can still report inaccurate data. Numeric results above 2²⁵⁵ − 1 raise overflow. Choose `approved` when you only need a comparison.
+
+Every token method in the table has a fallible `try_` form. For example, `ok, balance = erc20.try_balance_of(token, owner)` gives `(True, 0)` for a successful zero balance. Missing code, a reverted call, an invalid reply or a result above the signed range gives `(False, 0)`. The fallback for `try_approved` is `(False, False)`. Bad input addresses, invalid argument types and the absence of an EVM host still stop execution. Check `ok` before relying on the value.
 
 ### Calculate amounts
 
@@ -245,9 +269,19 @@ Try [fees.cobra](examples/fees.cobra) locally with `./out/cobra examples/fees.co
 | `preview(bytes image)` | Scalar result using the caller's saved fields. Discards writes. |
 | `commit(bytes image)` | Scalar result using the caller's saved fields. Persists changes on success. |
 
+Each execution method also accepts arguments through a `WithArgs` variant. Append `int256[] args` to the original parameters. The return types and state behavior stay the same.
+
+| Input | Scalar | Display |
+| --- | --- | --- |
+| Source | `evalWithArgs` | `evalReprWithArgs` |
+| Bytecode | `executeWithArgs` | `executeReprWithArgs` |
+| Bytecode with saved fields | `previewWithArgs`, `commitWithArgs` | — |
+
+The read-only tuple `msg.args` holds up to 64 signed integers for the current call. Addresses fit in one argument. The original methods and the interactive shell supply `()`. Missing positions raise an index error. The argument count limit applies even if a program never reads `msg.args`. The [ABI tests](tests/evm_host.py) show how to encode both dynamic parameters.
+
 The scalar methods report a type error for a string, list, tuple or dictionary result. Kind 0 means no result, 1 an integer and 2 a boolean encoded as 0 or 1. `CobraError(uint8 code, uint256 at)` reports a zero-based source byte offset for source methods or an instruction index for bytecode methods. [The library](ingots/cobra_lang/src/lib.fe) defines the error codes.
 
-The EVM supplies the immediate caller as `msg.sender` and the interpreter address as `self.address`. Every call starts with fresh variables and collections. The `eval`, `execute` and display methods use temporary, zero-initialized fields. Only `preview` and `commit` load saved fields. The interpreter stages changes in memory and writes changed values only after successful execution and scalar result checking. An assertion, malformed image, invalid return type or other failure leaves storage unchanged.
+The EVM supplies the immediate caller as `msg.sender` and the interpreter address as `self.address`. Every call starts with fresh variables and collections. The `eval`, `execute` and display methods use temporary, zero-initialized fields. Only `preview`, `commit` and their `WithArgs` variants load saved fields. The interpreter stages changes in memory and writes changed values only after successful execution and scalar result checking. An assertion, malformed image, invalid return type or other failure leaves storage unchanged.
 
 Cobra can query tokens and update its own caller-scoped fields. Scripts cannot transfer funds, call arbitrary selectors, change another contract’s state or delegate account authority. The interpreter is nonpayable. This interpreter has not been audited.
 
@@ -266,6 +300,8 @@ Each field belongs to the **immediate EVM caller**. All scripts run by that call
 | Tuples | A comma makes a tuple. Write `()` for an empty tuple, `(x,)` for one item or `return net, fee` for two. A tuple and a list compare unequal even when their elements match. |
 | Unpacking | Bind several names at once in assignments, loops, comprehensions and generator expressions. Patterns can nest, as in `for i, (token, amount) in enumerate(rows)`. |
 | Dictionaries | Keys can be integers, booleans, strings or tuples of valid keys. Use `quotes[token, venue]` to look up a pair. Iteration yields keys in insertion order. Updating a duplicate key keeps its original position. |
+| Dictionary methods | `d.get(key, default)` requires an explicit default and evaluates it on every call. `d.keys()`, `d.values()` and `d.items()` return lists in insertion order. Each item is a `(key, value)` tuple. |
+| Logical lines | Expressions inside parentheses, brackets and braces can span lines with blank lines and comments. Function calls and parameter lists allow a trailing comma. |
 | Comprehensions | Lists and dictionaries support one `for` clause and an optional `if` filter. Nested expressions have their own loop bindings. |
 | Arithmetic | `+ - * // % **`, unary signs, parentheses, right-associative powers. Division floors and remainders take the divisor's sign. |
 | Bitwise operations | `&`, `\|`, `^`, `~`, `<<`, `>>` use Python precedence. Right shifts preserve the sign. Negative counts and overflowing left shifts raise errors. |
@@ -279,7 +315,7 @@ Each field belongs to the **immediate EVM caller**. All scripts run by that call
 | Functions | Top-level `def`, positional parameters, explicit `return`, early returns, bounded recursion and fresh local variables per call. |
 | Built-ins | `abs(x)`, `min(a, b, ...)`, `max(a, b, ...)`, and `sum`, `any`, `all` over collections, ranges or generator expressions with an optional filter. |
 | State | Named integer fields such as `state.count` start at zero. Functions and top-level code share the same fields. |
-| EVM context | `msg.sender` and `self.address` are read-only integers. |
+| EVM context | `msg.sender` and `self.address` are read-only integers. `msg.args` contains the inputs for this invocation. |
 
 ```python
 def odd_squares(limit):
@@ -326,7 +362,14 @@ make native
 
 The first two commands after the build print `4950` and `3628800`. The final command prints `165`. You can also pass the contents of `out/squares.cob` to the contract’s `execute(bytes)` method. Compiling creates a new file and refuses to overwrite an existing one. Use `-` for a source or bytecode file on standard input.
 
-Run `./out/cobra` for an interactive session. Finish an indented block with a blank line.
+Pass script arguments after `--` when running a file, an expression or precompiled bytecode. The CLI accepts signed decimal integers and nonnegative hex integers, including addresses. The following calls print `51` and `(500, 25)`.
+
+```sh
+./out/cobra -c 'sum(msg.args)' -- 42 -7 0x10
+./out/cobra -c 'msg.args' -- 500 25
+```
+
+Run `./out/cobra` for an interactive session. Close the last delimiter to finish a multiline expression. Finish an indented block with a blank line.
 
 ```pycon
 >>> def square(x):
@@ -363,15 +406,15 @@ The shell keeps definitions, variables and state fields. Each submission recompi
 
 The lexer packs short names into Fe's `String<31>` so the compiler can match keywords, units and built-ins directly. Local variables and functions still use their full source text for name lookup.
 
-`make evm` writes per-function size reports to `out/evm/CobraCompiler.sizes.txt` and `out/evm/Cobra.sizes.txt`. With the [build settings above](#gas-usage), the compiler runtime uses 22,795 of 24,576 bytes and the interpreter uses 20,857. `make compare` checks the limit for each contract.
+`make evm` writes per-function size reports to `out/evm/CobraCompiler.sizes.txt` and `out/evm/Cobra.sizes.txt`. With the [build settings above](#gas-usage), the compiler runtime uses 23,467 of 24,576 bytes and the interpreter uses 23,272. `make compare` checks the limit for each contract.
 
-The parser defines each infix operator's precedence and opcode in one Fe `match`. Fe evaluates that function at build time to produce seven lookup words and a bit mask for chained comparisons. The parser can tell whether the next token continues a chain like `low <= price < high` with one bit test. The `infix_lookup` test checks every possible token byte against the original function.
+The [operator table](ingots/cobra_lang/src/compiler/operators.fe) defines each infix operator's precedence and opcode in one Fe `match`. Fe evaluates that function at build time to produce seven lookup words and a bit mask for chained comparisons. The parser can tell whether the next token continues a chain like `low <= price < high` with one bit test. The `infix_lookup` test checks every possible token byte against the original function.
 
 At build time, Fe's `Reflect` capability reads the [token message declarations](ingots/cobra_lang/src/ethereum.fe). For example, `ownerOf(uint256)` takes a token ID and returns an address. Cobra adds the target contract as the first argument, so `erc721.owner_of(token, id)` takes two inputs. The VM checks that the token address and the reply fit in 160 bits while allowing a wider ID. Fe packs these rules and the other built-in argument counts into one 256-bit constant shared by the compiler and VM. Reflection runs only when building Cobra.
 
-A v1 image begins with the bytes `43 42 01` in hex, then a one-byte constant count, that many 32-byte words and a sequence of three-byte instructions. Each instruction has a one-byte [opcode](ingots/cobra_lang/src/op.fe) and a big-endian unsigned 16-bit operand. Jumps use absolute instruction indices. Numbers use big-endian words. A string starts with a one-byte length and occupies whole words. A source field key is one word containing its length byte, identifier and zero padding. Raw bytecode may use any 32-byte key in the caller’s namespace. Source evaluation carries a separate mapping from instruction indices to source offsets. The `BUILTIN` opcode takes a fixed-arity [operation number](ingots/cobra_lang/src/ethereum.fe). Earlier v1 images still run on this interpreter. The six bitwise opcodes follow `BUILTIN`. The next three opcodes take an item count. `UNPACK` and `REVERSE` accept 2 through 64, and `TUPLE` accepts 0 through 64. Older interpreters reject images that use unsupported opcodes. This format can change before a stable release.
+A v1 image begins with the bytes `43 42 01` in hex, then a one-byte constant count, that many 32-byte words and a sequence of three-byte instructions. Each instruction has a one-byte [opcode](ingots/cobra_lang/src/op.fe) and a big-endian unsigned 16-bit operand. Jumps use absolute instruction indices. Numbers use big-endian words. A string starts with a one-byte length and occupies whole words. A source field key is one word containing its length byte, identifier and zero padding. Raw bytecode may use any 32-byte key in the caller’s namespace. Source evaluation carries a separate mapping from instruction indices to source offsets. The `BUILTIN` opcode takes a fixed-arity [operation number](ingots/cobra_lang/src/ethereum.fe). Earlier v1 images still run on this interpreter. The six bitwise opcodes follow `BUILTIN`. The next three opcodes take an item count. `UNPACK` and `REVERSE` accept 2 through 64, and `TUPLE` accepts 0 through 64. The four dictionary methods and `ARGS` use zero operands. `TRY_READ` takes a token operation number and shares the corresponding `BUILTIN` signature. Older interpreters reject images that use unsupported opcodes. This format can change before a stable release.
 
-The initial limits are 4,096 source bytes, 2,048 instructions, 255 constant words, 64 slots per frame, 64 live operand values, 16 nested function calls and 10,000 executed instructions per CLI submission or contract call. Compiler-generated temporaries share the slots. The immutable heap holds up to 512 objects and 4,096 elements, counting each dictionary entry twice and each string byte once. A value can be at most eight objects deep with an expanded size of 2,048 nodes including repeated references. A string literal holds up to 255 decoded bytes. The shell shares these limits across successful submissions until `.reset`. The parser also bounds block and expression nesting. The instruction budget is independent of EVM gas. A transaction can exhaust gas sooner.
+The limits are 4,096 source bytes, 2,048 instructions, 255 constant words, 64 slots per frame, 64 live operand values, 16 nested function calls and 10,000 executed instructions per CLI submission or contract call. Compiler-generated temporaries share the slots. Dictionary method results count toward the heap limits. The immutable heap holds up to 512 objects and 4,096 elements, counting each dictionary entry twice and each string byte once. A value can be at most eight objects deep with an expanded size of 2,048 nodes including repeated references. A string literal holds up to 255 decoded bytes. The shell shares these limits across successful submissions until `.reset`. The parser also bounds block and expression nesting. The instruction budget is independent of EVM gas. A transaction can exhaust gas sooner.
 
 ## Verification
 

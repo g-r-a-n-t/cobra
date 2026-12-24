@@ -26,13 +26,14 @@ impl Compiler {
         self.pos += 1
         self.expect(lex::OPEN)?
         var plan = self.iterable(depth + 1, false)?
-        if self.take(lex::COMMA) {
+        if self.more_args() {
             let offset = self.allocate(Token::hidden(t.at))?
             self.expr(depth + 1)?
             // Check the start once, even for an empty input.
             self.emit(op::POS, 0, t.at)
             self.emit(op::STORE, offset, t.at)
             plan.offset = Some(offset)
+            let _ = self.take(lex::COMMA)
         }
         self.expect(lex::CLOSE)?
         // A sequence already has a zero-based position. A range may start
@@ -189,12 +190,13 @@ impl Compiler {
         self.expect(lex::OPEN)?
         let base = self.iter_slots(at, 3)?
         self.expr(depth + 1)?
-        if self.take(lex::COMMA) {
+        if self.more_args() {
             self.emit(op::STORE, base, at)
             self.expr(depth + 1)?
             self.emit(op::STORE, base + 1, at)
-            if self.take(lex::COMMA) {
+            if self.more_args() {
                 self.expr(depth + 1)?
+                let _ = self.take(lex::COMMA)
             } else {
                 self.emit(op::SMALL, 1, at)
             }

@@ -45,7 +45,7 @@ struct Compiler {
 }
 
 pub fn compile(_ source: MemSpan) -> Result<Fault, Program> {
-    let (tokens, last_if) = lex::scan(source)?
+    let (tokens, last_if, _) = lex::scan(source)?
     var c = Compiler {
         source: MemBuffer::from_span(source),
         tokens,
@@ -87,8 +87,17 @@ pub fn eval(_ source: MemSpan, _ ctx: Context, _ fuel: usize) -> Result<Fault, V
 }
 
 pub fn eval_repr(_ source: MemSpan, _ ctx: Context, _ fuel: usize) -> Result<Fault, MemBuffer> {
+    eval_repr_with_args(source, ctx, fuel, MemSpan::empty())
+}
+
+pub fn eval_repr_with_args(
+    _ source: MemSpan,
+    _ ctx: Context,
+    _ fuel: usize,
+    _ inputs: MemSpan,
+) -> Result<Fault, MemBuffer> {
     let program = compile(source)?
-    match ingot::vm::execute_repr(program.image.span(), ctx, fuel) {
+    match ingot::vm::execute_repr_with_args(program.image.span(), ctx, fuel, inputs) {
         Ok(value) => Ok(value),
         Err(e) => Err(program.locate(e)),
     }
@@ -107,6 +116,10 @@ impl Compiler {
         }
         self.pos += 1
         true
+    }
+    // Consume a separator or the optional trailing comma in a call.
+    fn more_args(mut self) -> bool {
+        self.take(lex::COMMA) && self.kind() != lex::CLOSE
     }
     fn expect(mut self, _ kind: u8) -> Result<Fault, ()> {
         if self.take(kind) {

@@ -1,33 +1,35 @@
 #![cfg(target = "evm")]
-use std::abi::Bytes
+use std::abi::{Bytes, DynArray}
 use std::evm::{Address, Call, Ctx}
 use cobra_lang::{Context, Fault, Value, Prepared, DEFAULT_FUEL}
 use ingot::reads::read
 pub use compiler::{CompilerApi, CobraCompiler}
 
 // Both result formats share one instantiation of the interpreter.
-fn interpret(_ work: mut Prepared) -> Result<Fault, cobra_lang::Output>
+fn interpret(_ work: mut Prepared, _ inputs: MemSpan) -> Result<Fault, cobra_lang::Output>
 uses (ctx: Ctx, call: Call)
 {
-    cobra_lang::interpret(mut work, context(), DEFAULT_FUEL, read)
+    cobra_lang::interpret(mut work, context(), DEFAULT_FUEL, inputs, read)
 }
 
-fn scalar(_ work: mut Prepared) -> Result<Fault, Value>
+fn scalar(_ work: mut Prepared, _ inputs: MemSpan) -> Result<Fault, Value>
 uses (ctx: Ctx, call: Call)
 {
-    interpret(mut work)?.scalar()
+    interpret(mut work, inputs)?.scalar()
 }
 
-fn run(_ image: MemSpan) -> Result<Fault, Value> uses (ctx: Ctx, call: Call) {
-    var work = cobra_lang::prepare(image)?
-    scalar(mut work)
-}
-
-fn display(_ image: MemSpan) -> Result<Fault, MemBuffer>
+fn run(_ image: MemSpan, _ inputs: MemSpan) -> Result<Fault, Value>
 uses (ctx: Ctx, call: Call)
 {
     var work = cobra_lang::prepare(image)?
-    Ok(interpret(mut work)?.display())
+    scalar(mut work, inputs)
+}
+
+fn display(_ image: MemSpan, _ inputs: MemSpan) -> Result<Fault, MemBuffer>
+uses (ctx: Ctx, call: Call)
+{
+    var work = cobra_lang::prepare(image)?
+    Ok(interpret(mut work, inputs)?.display())
 }
 
 #[error]
@@ -48,6 +50,18 @@ pub msg Script {
     Preview { image: Bytes } -> (u8, i256),
     #[selector = sol("commit(bytes)")]
     Commit { image: Bytes } -> (u8, i256),
+    #[selector = sol("evalWithArgs(bytes,int256[])")]
+    EvalWithArgs { source: Bytes, args: DynArray<i256> } -> (u8, i256),
+    #[selector = sol("evalReprWithArgs(bytes,int256[])")]
+    EvalReprWithArgs { source: Bytes, args: DynArray<i256> } -> Bytes,
+    #[selector = sol("executeWithArgs(bytes,int256[])")]
+    ExecuteWithArgs { image: Bytes, args: DynArray<i256> } -> (u8, i256),
+    #[selector = sol("executeReprWithArgs(bytes,int256[])")]
+    ExecuteReprWithArgs { image: Bytes, args: DynArray<i256> } -> Bytes,
+    #[selector = sol("previewWithArgs(bytes,int256[])")]
+    PreviewWithArgs { image: Bytes, args: DynArray<i256> } -> (u8, i256),
+    #[selector = sol("commitWithArgs(bytes,int256[])")]
+    CommitWithArgs { image: Bytes, args: DynArray<i256> } -> (u8, i256),
 }
 
 fn result(_ value: Result<Fault, Value>) -> (u8, i256) {
@@ -101,6 +115,62 @@ uses (ctx: Ctx, records: StorageMap<(Address, u256), i256>)
     work
 }
 
+// A DynArray<i256> is a length word followed by signed 32-byte words.
+// Pass the borrowed payload through to the VM without another ABI copy.
+fn inputs(_ args: DynArray<i256>) -> ref MemSpan {
+    args.encoded_span().tail(32)
+}
+
+fn evaluate(_ compiler: Address, _ source: own Bytes, _ args: MemSpan) -> (u8, i256)
+uses (ctx: Ctx, call: Call)
+{
+    let packet = assembled(compiler, source)
+    let code = packet.span().slice(offset: 2, len: packet.span().read_be<u16>(0) as usize)
+    match run(code, args) {
+        Ok(v) => (v.kind, v.number),
+        Err(e) => revert_error(mapped(packet.span(), e)),
+    }
+}
+
+fn evaluate_repr(_ compiler: Address, _ source: own Bytes, _ args: MemSpan) -> Bytes
+uses (ctx: Ctx, call: Call)
+{
+    let packet = assembled(compiler, source)
+    let code = packet.span().slice(offset: 2, len: packet.span().read_be<u16>(0) as usize)
+    match display(code, args) {
+        Ok(text) => Bytes::from_payload(source: text.span()),
+        Err(e) => revert_error(mapped(packet.span(), e)),
+    }
+}
+
+fn execute_repr(_ image: MemSpan, _ args: MemSpan) -> Bytes
+uses (ctx: Ctx, call: Call)
+{
+    match display(image, args) {
+        Ok(text) => Bytes::from_payload(source: text.span()),
+        Err(e) => revert_error(CobraError { code: e.code, at: e.at as u256 }),
+    }
+}
+
+fn preview(_ image: MemSpan, _ args: MemSpan) -> (u8, i256)
+uses (ctx: Ctx, call: Call, records: StorageMap<(Address, u256), i256>)
+{
+    var work = staged(image)
+    result(scalar(mut work, args))
+}
+
+// Persist only after the last external read and scalar result check.
+fn persist(_ work: Prepared, _ owner: Address)
+uses (records: mut StorageMap<(Address, u256), i256>)
+{
+    for i in 0 .. work.field_count() {
+        let field = work.field(i)
+        if field.value != field.original {
+            records.set(key: (owner, field.key), value: field.value)
+        }
+    }
+}
+
 pub contract Cobra uses (ctx: Ctx, call: Call) {
     mut compiler: Address,
     mut records: StorageMap<(Address, u256), i256>,
@@ -116,47 +186,58 @@ pub contract Cobra uses (ctx: Ctx, call: Call) {
             )
         }
         Eval { source } -> (u8, i256) uses (compiler, ctx, call) {
-            let packet = assembled(compiler, source)
-            match run(
-                packet.span().slice(offset: 2, len: packet.span().read_be<u16>(0) as usize),
-            ) {
-                Ok(v) => (v.kind, v.number),
-                Err(e) => revert_error(mapped(packet.span(), e)),
-            }
+            evaluate(compiler, source, MemSpan::empty())
         }
         EvalRepr { source } -> Bytes uses (compiler, ctx, call) {
-            let packet = assembled(compiler, source)
-            match display(
-                packet.span().slice(offset: 2, len: packet.span().read_be<u16>(0) as usize),
-            ) {
-                Ok(text) => Bytes::from_payload(source: text.span()),
-                Err(e) => revert_error(mapped(packet.span(), e)),
-            }
+            evaluate_repr(compiler, source, MemSpan::empty())
+        }
+        Execute { image } -> (u8, i256) uses (ctx, call) {
+            result(run(image.span(), MemSpan::empty()))
         }
         ExecuteRepr { image } -> Bytes uses (ctx, call) {
-            match display(image.span()) {
-                Ok(text) => Bytes::from_payload(source: text.span()),
-                Err(e) => revert_error(CobraError { code: e.code, at: e.at as u256 }),
-            }
+            execute_repr(image.span(), MemSpan::empty())
         }
         Preview { image } -> (u8, i256) uses (ctx, call, records) {
-            var work = staged(image.span())
-            result(scalar(mut work))
+            preview(image.span(), MemSpan::empty())
         }
         Commit { image } -> (u8, i256) uses (ctx, call, mut records) {
             var work = staged(image.span())
-            let answer = result(scalar(mut work))
-            let owner = ctx.caller()
-            for i in 0 .. work.field_count() {
-                let field = work.field(i)
-                if field.value != field.original {
-                    records.set(key: (owner, field.key), value: field.value)
-                }
-            }
+            let answer = result(scalar(mut work, MemSpan::empty()))
+            persist(work, ctx.caller())
             answer
         }
-        Execute { image } -> (u8, i256) uses (ctx, call) {
-            result(run(image.span()))
+        EvalWithArgs { source, args } -> (u8, i256)
+        uses (compiler, ctx, call)
+        {
+            evaluate(compiler, source, inputs(args))
+        }
+        EvalReprWithArgs { source, args } -> Bytes
+        uses (compiler, ctx, call)
+        {
+            evaluate_repr(compiler, source, inputs(args))
+        }
+        ExecuteWithArgs { image, args } -> (u8, i256)
+        uses (ctx, call)
+        {
+            result(run(image.span(), inputs(args)))
+        }
+        ExecuteReprWithArgs { image, args } -> Bytes
+        uses (ctx, call)
+        {
+            execute_repr(image.span(), inputs(args))
+        }
+        PreviewWithArgs { image, args } -> (u8, i256)
+        uses (ctx, call, records)
+        {
+            preview(image.span(), inputs(args))
+        }
+        CommitWithArgs { image, args } -> (u8, i256)
+        uses (ctx, call, mut records)
+        {
+            var work = staged(image.span())
+            let answer = result(scalar(mut work, inputs(args)))
+            persist(work, ctx.caller())
+            answer
         }
     }
 }

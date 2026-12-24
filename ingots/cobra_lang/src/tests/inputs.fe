@@ -1,0 +1,82 @@
+use super::{must, displays, fails, compile, Context, DEFAULT_FUEL}
+
+#[test]
+fn arguments_are_per_execution() {
+    displays("msg.args", "()")
+    fails("msg.args[0]", ingot::INDEX_ERROR)
+    fails("msg.args = (1,2)", ingot::SYNTAX)
+    let text = format!(
+        "def subtract():\n    a,b = msg.args\n    return a-b\nsubtract()",
+    )
+    let program = must(compile(text.span()))
+    var inputs = MemBuffer::new(64)
+    inputs.write_be<i256>(offset: 0, value: -3)
+    inputs.write_be<i256>(offset: 32, value: 7)
+    let direct = must(
+        ingot::eval_repr_with_args(
+            text.span(),
+            Context::empty(),
+            DEFAULT_FUEL,
+            inputs.span(),
+        ),
+    )
+    let first = must(
+        ingot::execute_repr_with_args(
+            program.image.span(),
+            Context::empty(),
+            DEFAULT_FUEL,
+            inputs.span(),
+        ),
+    )
+    assert!(
+        direct.span() == first.span() && first.span() == format!("-10").span(),
+    )
+    inputs.write_be<i256>(offset: 0, value: 50)
+    let second = must(
+        ingot::execute_repr_with_args(
+            program.image.span(),
+            Context::empty(),
+            DEFAULT_FUEL,
+            inputs.span(),
+        ),
+    )
+    assert!(second.span() == format!("43").span())
+}
+
+#[test]
+fn argument_limits() {
+    let src = format!("len(msg.args)")
+    for n in [1, 31, 33, 2080] {
+        let invalid = MemBuffer::new(n)
+        let Err(e) = ingot::eval_repr_with_args(
+            src.span(),
+            Context::empty(),
+            DEFAULT_FUEL,
+            invalid.span(),
+        ) else {
+            core::panic_code(1)
+        }
+        assert!(e.code == ingot::LIMIT)
+    }
+    let inputs = MemBuffer::new(32 * ingot::MAX_ARGS)
+    let output = must(
+        ingot::eval_repr_with_args(src.span(), Context::empty(), DEFAULT_FUEL, inputs.span()),
+    )
+    assert!(output.span() == format!("64").span())
+}
+
+#[test]
+fn fallible_reads_require_a_host_and_valid_arguments() {
+    fails("erc20.try_balance_of(1,2)", ingot::NO_CHAIN)
+    fails("erc721.try_owner_of(0,-1)", ingot::DOMAIN)
+    fails("erc20.try_decimals(-1)", ingot::BAD_ADDRESS)
+    fails("erc1155.try_balance_of(0,2**160,1)", ingot::BAD_ADDRESS)
+    fails("erc20.try_allowance(1,2)", ingot::ARITY)
+    fails("erc20.try_try_decimals(1)", ingot::NAME)
+    fails("chain.try_id", ingot::NAME)
+    fails("msg.try_args", ingot::NAME)
+    fails(
+        "erc20.long_name_that_only_ends_in_try_decimals(1)",
+        ingot::NAME,
+    )
+}

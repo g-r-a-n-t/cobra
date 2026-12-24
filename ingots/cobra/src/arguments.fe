@@ -1,0 +1,62 @@
+#![cfg(target = "native")]
+use std::env::Args
+use std::io::Stderr
+
+// Treat command-line input as data. Never concatenate it with source.
+fn integer(_ s: MemSpan) -> Option<i256> {
+    if s.len() >= 2 && s[0] == 48 && (s[1] == 120 || s[1] == 88) {
+        // parse_hex_uint would also accept a second lowercase prefix.
+        let digits = s.tail(2)
+        if digits.len() >= 2 && digits[0] == 48 && digits[1] == 120 {
+            return None
+        }
+        let n = core::text::parse_hex_uint(digits)?
+        if n >> 255 != 0 {
+            return None
+        }
+        return Some(n.downcast_unchecked())
+    }
+    core::text::parse_int(s)
+}
+
+pub(ingot) fn parse(_ start: usize) -> Option<MemBuffer>
+uses (args: Args, err: mut Stderr)
+{
+    let end = args.count()
+    if end <= start {
+        return Some(MemBuffer::empty())
+    }
+    if end - start > cobra_lang::MAX_ARGS {
+        eprintln!(
+            "Expected at most ",
+            cobra_lang::MAX_ARGS,
+            " script arguments",
+        )
+        return None
+    }
+    var words = MemBuffer::new((end - start) * 32)
+    for i in start .. end {
+        let arg = args.get(i)
+        let Some(n) = integer(arg.span()) else {
+            eprintln!(
+                "Argument ",
+                i - start + 1,
+                " must be a signed 256-bit decimal or a nonnegative hex integer",
+            )
+            return None
+        }
+        words.write_be<i256>(offset: (i - start) * 32, value: n)
+    }
+    Some(words)
+}
+
+#[test]
+fn parse_words() {
+    assert!(integer(format!("0xFf").span()).unwrap() == 255)
+    assert!(integer(format!("0XA").span()).unwrap() == 10)
+    assert!(integer(format!("-7").span()).unwrap() == -7)
+    assert!(integer(format!("0X0xA").span()).is_none())
+    assert!(integer(format!("0x0xA").span()).is_none())
+    assert!(integer(format!("0x").span()).is_none())
+    assert!(integer(format!("1 + 2").span()).is_none())
+}

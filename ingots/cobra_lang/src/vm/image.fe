@@ -84,6 +84,10 @@ pub fn prepare(_ image: MemSpan) -> Result<Fault, Prepared> {
             arg % 256 <= MAX_SLOTS && arg / 256 <= arg % 256
         } else if tag == op::CALL {
             arg < count && code[arg * 3] == op::ENTRY
+        } else if tag == op::TRY_READ {
+            ethereum::token_read(arg)
+        } else if tag >= op::GET && tag <= op::ARGS {
+            arg == 0
         } else if tag <= op::INVERT {
             arg == 0 || (tag == op::SLICE && arg <= 7)
         } else if tag == op::TUPLE {

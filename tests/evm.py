@@ -1,81 +1,9 @@
 """Check programs and measure transaction gas on a private, ephemeral Anvil."""
-from contextlib import contextmanager
-import http.client
-import json
-import os
 from pathlib import Path
-import socket
-import subprocess
 import tempfile
-import time
 
 from differential import ROOT, amounts, assignment_cases, expressions, invoke, loop_cases, unpack_cases
-
-
-ACCOUNT = "0x" + "12" * 20
-COMPILER = "0x" + "56" * 20
-SENDER = "0x" + "34" * 20
-
-
-@contextmanager
-def local_evm():
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-    cmd = [os.environ.get("ANVIL", "anvil"), "--host", "127.0.0.1", "--port", str(port), "--quiet",
-           "--accounts", "0", "--timestamp", "1700000000", "--hardfork", "osaka", "--no-mining",
-           "--disable-default-create2-deployer"]
-    with subprocess.Popen(cmd) as process:
-        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-        try:
-            for _ in range(150):
-                if process.poll() is not None:
-                    raise RuntimeError("Local Anvil exited during startup")
-                try:
-                    connection.connect()
-                    break
-                except OSError:
-                    time.sleep(0.02)
-            else:
-                raise TimeoutError("Anvil did not become ready")
-
-            def rpc(method, *params):
-                data = json.dumps(dict(jsonrpc="2.0", id=1, method=method, params=params))
-                connection.request("POST", "/", data, {"Content-Type": "application/json"})
-                reply = json.load(connection.getresponse())
-                if "error" in reply:
-                    raise RuntimeError(method, reply["error"])
-                return reply["result"]
-
-            yield rpc
-        finally:
-            connection.close()
-            process.terminate()
-            try:
-                process.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                process.kill()
-
-
-def word(n):
-    return n.to_bytes(32, "big")
-
-
-def account(n):
-    return f"0x{n:040x}"
-
-
-def responder(rpc, methods):
-    """Build a local fixture independent of the Fe ABI. Unknown selectors revert."""
-    code = bytearray()
-    for signature, value in methods.items():
-        selector = rpc("web3_sha3", "0x" + signature.encode().hex())[2:10]
-        # if calldata[0:4] != selector, skip the constant return
-        test = bytes.fromhex("5f3560e01c63" + selector + "1415")
-        reply = b"\x7f" + word(value) + bytes.fromhex("5f5260205ff3")
-        dest = len(code) + len(test) + 4 + len(reply)
-        code += test + b"\x61" + dest.to_bytes(2, "big") + b"\x57" + reply + b"\x5b"
-    return {"code": "0x" + code.hex() + "5f5ffd"}
+from evm_host import ACCOUNT, COMPILER, SENDER, account, local_evm, responder, script_requests, word
 
 
 def main():
@@ -92,15 +20,10 @@ def main():
         COMPILER: {"code": "0x" + compiler},
     }
     with local_evm() as rpc, tempfile.TemporaryDirectory() as tmp:
-        selectors = {name: rpc("web3_sha3", "0x" + (name + "(bytes)").encode().hex())[:10]
-                     for name in ("compile", "eval", "execute", "evalRepr", "executeRepr", "preview", "commit")}
+        request = script_requests(rpc)
 
-        def request(name, data):
-            args = word(32) + word(len(data)) + data + bytes(-len(data) % 32)
-            return {"to": ACCOUNT, "from": SENDER, "data": selectors[name] + args.hex()}
-
-        def call(name, data):
-            response = rpc("eth_call", request(name, data), "latest", override)
+        def call(name, data, inputs=None):
+            response = rpc("eth_call", request(name, data, inputs), "latest", override)
             return bytes.fromhex(response[2:])
 
         def compile_image(src):
@@ -115,7 +38,7 @@ def main():
                 assert trace["type"] == "CREATE" and trace["output"] == "0x" + expected_runtime
             return int(trace["gasUsed"], 16)
 
-        def check(text, expected):
+        def check(text, expected, inputs=None):
             src = text.encode()
             native = Path(tmp) / "program.cob"
             invoke("compile", "-", native, stdin=text)
@@ -125,12 +48,12 @@ def main():
             assert encoded == word(32) + word(len(image)) + image + bytes(-len(image) % 32), text
             if isinstance(expected, int):
                 result = word(2 if isinstance(expected, bool) else 1) + expected.to_bytes(32, "big", signed=True)
-                assert call("eval", src) == result, text
-                assert call("execute", image) == result, text
+                assert call("eval", src, inputs) == result, text
+                assert call("execute", image, inputs) == result, text
             output = repr(expected).encode()
             display = word(32) + word(len(output)) + output + bytes(-len(output) % 32)
-            assert call("evalRepr", src) == display, text
-            assert call("executeRepr", image) == display, text
+            assert call("evalRepr", src, inputs) == display, text
+            assert call("executeRepr", image, inputs) == display, text
             return image
 
         for index, expression in enumerate(expressions(), start=1):
@@ -160,14 +83,38 @@ def main():
         print("Account entry points agree on an empty state")
         signature = rpc("web3_sha3", "0x" + b"CobraError(uint8,uint256)".hex())[:10]
 
-        def fault(name, data, code, offset):
+        def fault(name, data, code, offset, inputs=None):
             try:
-                call(name, data)
+                call(name, data, inputs)
             except RuntimeError as err:
                 actual = err.args[1]["data"]
                 assert actual == signature + (word(code) + word(offset)).hex(), actual
             else:
                 raise AssertionError("expected CobraError")
+
+        # The image does not depend on runtime arguments. Reuse it across
+        # calls, including the old ABI whose input tuple stays empty.
+        words = check("msg.args", ())
+        for args in [[], [-2**255, 0, 2**255 - 1], list(range(64))]:
+            assert check("msg.args", tuple(args), args) == words
+        fault("execute", words, 4, 0, [1]*65)
+        fault("eval", b"msg.args", 4, 0, [0]*65)
+        fault("eval", b"msg.args[1]", 16, 8, [1])
+        delta = check("a,b=msg.args\na-b", -13, [3, 16])
+        assert call("execute", delta, [300, 9]) == word(1) + word(291)
+        fault("eval", b"a,b=msg.args", 24, 3, [1])
+        check("msg.args[::2]", (1, 3), [1, 2, 3])
+        # Preview must leave storage alone. A bad second commit must roll back.
+        update = compile_image(b"state.n += msg.args[0]\nassert state.n >= 0\nstate.n")
+        block = {"stateOverrides": override, "calls": [
+            request("preview", update, [100]), request("commit", update, [7]),
+            request("commit", update, [-8]), request("preview", update, [1])]}
+        results = rpc("eth_simulateV1", {"blockStateCalls": [block]}, "latest")[0]["calls"]
+        assert [int(c["status"], 16) for c in results] == [1, 1, 0, 1]
+        assert results[2]["returnData"].startswith(signature + word(11).hex())
+        for i, n in ((0, 100), (1, 7), (3, 8)):
+            assert results[i]["returnData"] == "0x" + (word(1) + word(n)).hex()
+        print("All six argument entry points agree on replay, limits and state rollback")
 
         nested = b"1 if 0 else " * 17 + b"42"
         fault("compile", nested, 4, nested.rindex(b"0"))
@@ -197,6 +144,16 @@ def main():
         for tag in (60, 61):
             fault("execute", prefix + bytes([0, 0, 1, tag, 0, 2, 36, 0, 0]), 9, 5)
         fault("execute", prefix + bytes([59, 0, 2, 36, 0, 0]), 9, 4)
+        for tag in range(62, 67):
+            fault("execute", b"CB\x01\x00\x06\x00\x02" + bytes([tag, 0, 1]), 9, 1)
+        for operand in range(25):
+            if operand not in {9, 10, 12, 13, 21, 22, 23}:
+                fault("execute", b"CB\x01\x00\x06\x00\x02" + bytes([67, 0, operand]), 9, 1)
+        # Neither a dictionary method nor a fallible call can consume the caller's operand.
+        for tag, operand in ((62, 0), (63, 0), (64, 0), (65, 0), (67, 9)):
+            fault("execute", prefix + bytes([tag, 0, operand, 36, 0, 0]), 9, 4)
+        fault("eval", b"d = {1: 2}\nd.get([1],0)", 15, 13)
+        fault("eval", b"x = (\n  1\n  // 0\n)", 6, 12)
         fault("eval", b"7 // 0", 6, 2)
         fault("eval", b"[1]", 15, 0)
         fault("eval", b"(1, 2)", 15, 1)  # First emitted instruction is the literal 1.
@@ -258,12 +215,37 @@ def main():
         })
         second = account(0x1002)
         override[second] = responder(rpc, {"decimals()": 2, "balanceOf(address)": 35})
+        watch = (ROOT / "examples/token_watch.cobra").read_text()
+        watch_args = [int(SENDER, 16), 0x1001, 0x1003, 0x1002]
+        watch_image = check(watch, {token: 25_500_000, second: 35}, watch_args)
+        assert check(watch, {second: 35}, [7, 0x1002]) == watch_image
+        check(watch, {}, [7, 0x1003])
+        for expression, expected in [
+            ("erc20.try_decimals(0x1001)", 6),
+            ("erc20.try_total_supply(0x1001)", 10**14),
+            ("erc20.try_balance_of(0x1001, msg.sender)", 25_500_000),
+            ("erc20.try_approved(0x1001, 1, 2, 3)", True),
+            ("erc721.try_balance_of(0x1001, 2)", 25_500_000),
+            ("erc721.try_owner_of(0x1001, 7)", int(SENDER, 16)),
+            ("erc1155.try_balance_of(0x1001, 1, 42)", 42),
+        ]:
+            check(expression, (True, expected))
+            fallback = False if isinstance(expected, bool) else 0
+            check(expression.replace("0x1001", "0x1003"), (False, fallback))
+        check("erc20.try_allowance(0x1001, 1, 2)", (False, 0))  # Above signed range.
+        check("erc20.try_balance_of(0x1002, 1)", (True, 35))
+        fault("eval", b"erc20.try_decimals(-1)", 20, 0)
+        fault("eval", b"erc20.try_balance_of(1, 2**160)", 20, 0)
+        fault("eval", b"erc20.try_balance_of(1, True)", 15, 0)
+        print("Fallible reads distinguish failed token calls from valid balances")
         # Bits 0 and 2 have balances. Bit 1 is an address without code.
         mask = (ROOT / "examples/token_mask.cobra").read_text()
         image = check(mask, 0b101)
         saved = override[second]
         override[second] = responder(rpc, {"balanceOf(address)": 0})
         assert call("execute", image) == word(1) + word(0b001)
+        check("erc20.try_balance_of(0x1002, 1)", (True, 0))
+        assert check(watch, {token: 25_500_000}, watch_args) == watch_image
         override[second] = saved
         # Skip the address without code, then a balance below one token.
         funded = (ROOT / "examples/first_funded.cobra").read_text()
@@ -278,6 +260,8 @@ def main():
         check("erc20.approved(0x1005, 1, 2, 25500000)", True)
         check("erc20.approved(0x1005, 1, 2, 25500001)", False)
         check("erc20.allowance(0x1005, 1, 2)", 25_500_000)
+        check("erc20.try_allowance(0x1005, 1, 2)", (True, 25_500_000))
+        check("erc20.try_approved(0x1005, 1, 2, 25500001)", (True, False))
         check("erc721.owner_of(0x1001, 7)", int(SENDER, 16))
         check("erc1155.balance_of(0x1001, msg.sender, 42)", 42)
         check("erc721.balance_of(0x1001, msg.sender)", 25_500_000)
@@ -311,6 +295,8 @@ def main():
         check("erc721.owner_of(0x1004, 2**200)", 2**160 - 1)
         check("erc1155.balance_of(0x1004, 1, 2**200)", 2**200)
         override[fixture] = responder(rpc, {"decimals()": 256, "ownerOf(uint256)": 2**160})
+        check("erc20.try_decimals(0x1004)", (False, 0))
+        check("erc721.try_owner_of(0x1004, 1)", (False, 0))
         fault("eval", b"erc20.decimals(0x1004)", 22, 0)
         fault("eval", b"erc721.owner_of(0x1004, 1)", 22, 0)
         read = b"erc20.total_supply(0x1004)"
@@ -321,6 +307,7 @@ def main():
             override[fixture] = {"code": "0x" + code}
             fault("eval", read, 22, 0)
             fault("commit", script, 22, 1)
+            check("erc20.try_total_supply(0x1004)", (False, 0))
         print("Token selectors, approval checks and failed reads agree")
 
         # A later nested unpack can fail after the first field was assigned.
@@ -376,6 +363,11 @@ def main():
             source_cost = gas_used(request("eval" + suffix, src))
             image_cost = gas_used(request("execute" + suffix, image))
             print(f"{name:20} {compile_cost:10,} {source_cost:9,} {image_cost:9,}")
+
+        compile_cost = gas_used(request("compile", watch.encode()))
+        source_cost = gas_used(request("evalRepr", watch.encode(), watch_args))
+        image_cost = gas_used(request("executeRepr", watch_image, watch_args))
+        print(f"{'watch (repr)':20} {compile_cost:10,} {source_cost:9,} {image_cost:9,}")
 
         # Replay the README check-ins, carrying storage forward across three blocks.
         start = int(latest["timestamp"], 16) + 12

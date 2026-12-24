@@ -6,21 +6,28 @@ use ingot::ethereum as eth
 use super::operators::{COMPARISON_PREC, UNARY_PREC, infix, is_comparison}
 
 impl Compiler {
-    fn extension(mut self, _ id: usize, _ at: usize, _ depth: usize) -> Result<Fault, ()> {
-        let n = eth::arity(id)
-        if n > 0 {
-            for i in 0 .. n {
-                if self.kind() == lex::CLOSE || (i > 0 && !self.take(lex::COMMA)) {
-                    return Err(Fault { code: ARITY, at })
-                }
-                self.expr(depth + 1)?
-            }
-            if self.kind() == lex::COMMA {
+    fn arguments(mut self, _ count: usize, _ at: usize, _ depth: usize) -> Result<Fault, ()> {
+        for i in 0 .. count {
+            if (i > 0 && !self.take(lex::COMMA)) || self.kind() == lex::CLOSE {
                 return Err(Fault { code: ARITY, at })
             }
-            self.expect(lex::CLOSE)?
+            self.expr(depth + 1)?
         }
-        self.emit(op::BUILTIN, id, at)
+        if (count == 0 && self.kind() != lex::CLOSE) || (count > 0 && self.more_args()) {
+            return Err(Fault { code: ARITY, at })
+        }
+        self.expect(lex::CLOSE)
+    }
+
+    fn extension(mut self, _ tag: u8, _ id: usize, _ at: usize, _ depth: usize) -> Result<
+        Fault,
+        (),
+    > {
+        let n = eth::arity(id)
+        if n > 0 {
+            self.arguments(n, at, depth)?
+        }
+        self.emit(tag, id, at)
         Ok(())
     }
 
@@ -37,24 +44,26 @@ impl Compiler {
                 let Some(id) = helper(name) else {
                     return Err(Fault { code: NAME, at })
                 }
-                return self.extension(id, at, depth)
+                return self.extension(op::BUILTIN, id, at, depth)
             },
         }
         if tag == op::ADD || tag == op::OR || tag == op::AND {
             let clause = self.clause(lex::FOR)
             self.reduce(tag, at, depth, clause)?
+            if clause.is_none() {
+                let _ = self.take(lex::COMMA)
+            }
         } else if tag == op::MIN || tag == op::MAX {
             self.expr(depth + 1)?
             self.expect(lex::COMMA)?
             while true {
                 self.expr(depth + 1)?
                 self.emit(tag, 0, at)
-                if !self.take(lex::COMMA) {
-                    break
-                }
+                if !self.more_args() { break }
             }
         } else {
             self.expr(depth + 1)?
+            let _ = self.take(lex::COMMA)
             self.emit(tag, 0, at)
         }
         self.expect(lex::CLOSE)
@@ -112,7 +121,7 @@ impl Compiler {
     }
 
     fn reference(mut self, _ t: Token, _ depth: usize) -> Result<Fault, ()> {
-        // Account properties bind to arbitrary expressions, including locals.
+        // Account properties and dictionary methods work on arbitrary expressions.
         // Leave these for the postfix loop, except when reading state fields.
         let scope = t.word()
         if self.kind() != lex::DOT
@@ -124,10 +133,20 @@ impl Compiler {
         self.pos += 1
         let field = self.token()
         self.expect(lex::WORD)?
-        let id = match (scope, field.word()) {
+        // The try_ forms share the original selector and argument rules.
+        let method = if scope == "erc20" || scope == "erc721" || scope == "erc1155" {
+            field.without_try_prefix()
+        } else {
+            field.word()
+        }
+        let id = match (scope, method) {
             ("state", _) => {
                 let key = self.field_key(field)?
                 self.emit(op::STATE_LOAD, key, t.at)
+                return Ok(())
+            },
+            ("msg", "args") => {
+                self.emit(op::ARGS, 0, t.at)
                 return Ok(())
             },
             ("msg", "sender") => {
@@ -158,7 +177,12 @@ impl Compiler {
         if eth::arity(id) > 0 {
             self.expect(lex::OPEN)?
         }
-        self.extension(id, t.at, depth)
+        let tag = if method == field.word() {
+            op::BUILTIN
+        } else {
+            op::TRY_READ
+        }
+        self.extension(tag, id, t.at, depth)
     }
 
     fn atom(mut self, _ level: u8, _ depth: usize) -> Result<Fault, ()> {
@@ -205,20 +229,7 @@ impl Compiler {
         } else if self.take(lex::WORD) {
             if self.take(lex::OPEN) {
                 if let Some(f) = self.find_function(t) {
-                    var count: usize = 0
-                    if self.kind() != lex::CLOSE {
-                        while true {
-                            self.expr(depth + 1)?
-                            count += 1
-                            if !self.take(lex::COMMA) {
-                                break
-                            }
-                        }
-                    }
-                    self.expect(lex::CLOSE)?
-                    if count != f.arity {
-                        return Err(Fault { code: ARITY, at: t.at })
-                    }
+                    self.arguments(f.arity, t.at, depth)?
                     self.emit(op::CALL, f.entry, t.at)
                     return Ok(())
                 }
@@ -277,10 +288,16 @@ impl Compiler {
                 self.pos += 1
                 let field = self.token()
                 self.expect(lex::WORD)?
-                let Some(id) = property(field.word()) else {
+                let Some((tag, operand)) = property(field.word()) else {
                     return Err(Fault { code: NAME, at: field.at })
                 }
-                self.emit(op::BUILTIN, id, field.at)
+                if tag == op::BUILTIN {
+                    self.emit(tag, operand, field.at)
+                } else {
+                    self.expect(lex::OPEN)?
+                    self.arguments(operand, field.at, depth)?
+                    self.emit(tag, 0, field.at)
+                }
             }
         }
         var pending: Option<usize> = None
@@ -346,10 +363,14 @@ fn helper(_ name: lex::Name) -> Option<usize> {
     }
 }
 
-fn property(_ name: lex::Name) -> Option<usize> {
+fn property(_ name: lex::Name) -> Option<(u8, usize)> {
     match name {
-        "balance" => Some(eth::BALANCE),
-        "has_code" => Some(eth::HAS_CODE),
+        "balance" => Some((op::BUILTIN, eth::BALANCE)),
+        "has_code" => Some((op::BUILTIN, eth::HAS_CODE)),
+        "get" => Some((op::GET, 2)),
+        "keys" => Some((op::KEYS, 0)),
+        "items" => Some((op::ITEMS, 0)),
+        "values" => Some((op::VALUES, 0)),
         _ => None,
     }
 }

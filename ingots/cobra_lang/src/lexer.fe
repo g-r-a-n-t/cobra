@@ -88,6 +88,19 @@ impl Token {
         self.payload as Name
     }
 
+    // Words are packed right-aligned. Test the prefix only at the start
+    // of a representable name, preserving any later occurrences.
+    pub(ingot) fn without_try_prefix(self) -> Name {
+        let n = self.end - self.at
+        if n > 4 && n <= NAME_BYTES {
+            let shift = ((n - 4) * 8) as u256
+            let prefix: Name = "try_"
+            if self.payload >> shift == prefix as u256 {
+                return (self.payload & ((1 << shift) - 1)) as Name
+            }
+        }
+        self.word()
+    }
     pub fn hidden(_ at: usize) -> Token {
         simple(END, at)
     }
@@ -313,7 +326,7 @@ fn pair(_ a: u8, _ b: u8) -> u8 {
 
 // The parser can skip conditional lookahead past the last inline "if".
 // An "if" at the start of a line always introduces a statement.
-pub fn scan(_ src: MemSpan) -> Result<Fault, (MemVec<Token>, usize)> {
+pub fn scan(_ src: MemSpan) -> Result<Fault, (MemVec<Token>, usize, usize)> {
     if src.len() > MAX_SOURCE {
         return Err(Fault { code: LIMIT, at: MAX_SOURCE })
     }
@@ -324,6 +337,7 @@ pub fn scan(_ src: MemSpan) -> Result<Fault, (MemVec<Token>, usize)> {
     var i: usize = 0
     var beginning = true
     var indent: usize = 0
+    var nesting: usize = 0
     while i < src.len() {
         let b = src[i]
         if b == 32 {
@@ -338,6 +352,11 @@ pub fn scan(_ src: MemSpan) -> Result<Fault, (MemVec<Token>, usize)> {
             continue
         }
         if b == 10 || b == 13 {
+            // Only logical lines participate in indentation and inline-if lookup.
+            if nesting != 0 {
+                i += 1
+                continue
+            }
             if !beginning {
                 tokens.push(simple(NEWLINE, i))
             }
@@ -432,6 +451,14 @@ pub fn scan(_ src: MemSpan) -> Result<Fault, (MemVec<Token>, usize)> {
                 if b < 32 || b > 126 {
                     return Err(Fault { code: SYNTAX, at })
                 }
+                if b == OPEN || b == LBRACKET || b == LBRACE {
+                    nesting += 1
+                } else if b == CLOSE || b == RBRACKET || b == RBRACE {
+                    if nesting == 0 {
+                        return Err(Fault { code: SYNTAX, at })
+                    }
+                    nesting -= 1
+                }
                 tokens.push(simple(b, at))
             }
         }
@@ -444,5 +471,5 @@ pub fn scan(_ src: MemSpan) -> Result<Fault, (MemVec<Token>, usize)> {
         tokens.push(simple(OUT, i))
     }
     tokens.push(simple(END, i))
-    Ok((tokens, last_if))
+    Ok((tokens, last_if, nesting))
 }

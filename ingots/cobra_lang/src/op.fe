@@ -66,3 +66,12 @@ pub const UNPACK: u8 = 59
 pub const REVERSE: u8 = 60
 // Build an immutable tuple from the last N operands, in source order.
 pub const TUPLE: u8 = 61
+// Dictionary methods consume the receiver and any arguments from the stack.
+pub const GET: u8 = 62
+pub const KEYS: u8 = 63
+pub const VALUES: u8 = 64
+pub const ITEMS: u8 = 65
+// The host supplies one immutable argument tuple for each invocation.
+pub const ARGS: u8 = 66
+// Same signature as BUILTIN, restricted to token reads.
+pub const TRY_READ: u8 = 67

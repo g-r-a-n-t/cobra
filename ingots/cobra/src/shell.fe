@@ -1,6 +1,6 @@
 #![cfg(target = "native")]
 use std::io::{Stdout, Stderr, Stdin, StdinReader}
-use cobra_lang::{Session, starts_suite}
+use cobra_lang::{Session, input_status}
 use ingot::diagnostics::report
 
 pub(ingot) fn show(_ repr: MemBuffer) -> i32 uses (out: mut Stdout) {
@@ -16,6 +16,7 @@ pub(ingot) fn shell() -> i32 uses (input: mut Stdin, out: mut Stdout, err: mut S
     var reader = StdinReader::new()
     var line = MemBuffer::empty()
     var fragment = MemBuffer::empty()
+    var suite = false
     while true {
         if fragment.is_empty() {
             print!(">>> ")
@@ -30,21 +31,23 @@ pub(ingot) fn shell() -> i32 uses (input: mut Stdin, out: mut Stdout, err: mut S
             break
         }
         if line.span() == ".reset" {
+            suite = false
             session = Session::new()
             fragment.clear()
             continue
         }
-        let fresh = fragment.is_empty()
         if !line.is_empty() {
             fragment.extend_from(line.span())
             fragment.push(10)
-            if !fresh || starts_suite(line.span()) {
-                continue
-            }
         }
-        if fragment.is_empty() {
+        let (pending, header) = input_status(fragment.span())
+        if !pending && header {
+            suite = true
+        }
+        if pending || (suite && !line.is_empty()) || fragment.is_empty() {
             continue
         }
+        suite = false
         match session.submit(fragment.span()) {
             Ok(v) => {
                 let _ = show(v)

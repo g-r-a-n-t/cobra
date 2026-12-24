@@ -1,0 +1,10 @@
+owner = msg.args[0]
+balances = {
+    token: erc20.try_balance_of(token, owner)
+    for token in msg.args[1:]
+}
+{
+    hex_address(token): amount
+    for token, (ok, amount) in balances.items()
+    if ok and amount
+}

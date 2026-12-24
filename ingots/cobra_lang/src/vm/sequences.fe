@@ -1,0 +1,73 @@
+use ingot::{op, Value, Fault, MAX_STACK, TEXT}
+use ingot::collections::{Heap, Builder}
+
+// A nested call may use only the portion of the operand stack above floor.
+pub(ingot) fn apply(
+    _ tag: u8,
+    _ arg: usize,
+    _ stack: mut MemVec<Value>,
+    _ floor: usize,
+    _ heap: mut Heap,
+    _ at: usize,
+) -> Result<Fault, ()> {
+    let bad = Fault { code: ingot::BYTECODE, at }
+    if tag >= op::GET {
+        let count: usize = if tag == op::GET { 3 } else { 1 }
+        if stack.len() < floor + count {
+            return Err(bad)
+        }
+        let first = stack.len() - count
+        let result = if tag == op::GET {
+            heap.get(stack[first], stack[first + 1], stack[first + 2], at)?
+        } else {
+            heap.entries(stack[first], tag, at)?
+        }
+        stack.truncate(first)
+        stack.push(result)
+        return Ok(())
+    }
+    let top = stack.len()
+    if tag == op::UNPACK {
+        if top <= floor {
+            return Err(bad)
+        }
+        let rhs = stack.pop().unwrap()
+        if rhs.kind < TEXT {
+            return Err(Fault { code: ingot::TYPE_ERROR, at })
+        }
+        let size = heap.size(rhs)
+        if size != arg {
+            let code = if size < arg {
+                ingot::TOO_FEW_VALUES
+            } else {
+                ingot::TOO_MANY_VALUES
+            }
+            return Err(Fault { code, at })
+        }
+        if stack.len() + arg > MAX_STACK {
+            return Err(bad)
+        }
+        for i in 0 .. arg {
+            let index = Value::int((arg - 1 - i).downcast_unchecked())
+            stack.push(heap.binary(op::ITER_ITEM, rhs, index, at)?)
+        }
+    } else {
+        if top < floor + arg {
+            return Err(bad)
+        }
+        let first = top - arg
+        if tag == op::REVERSE {
+            for i in 0 .. arg / 2 {
+                stack.swap(first + i, top - 1 - i)
+            }
+        } else {
+            var tuple = Builder::new(ingot::TUPLE)
+            for i in first .. top {
+                tuple.items.push(stack[i])
+            }
+            stack.truncate(first)
+            stack.push(heap.save(tuple, at)?)
+        }
+    }
+    Ok(())
+}

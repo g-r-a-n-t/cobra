@@ -146,6 +146,37 @@ pub fn arity(_ id: usize) -> usize {
     (signature(id) & ARITY_MASK).downcast_unchecked()
 }
 
+pub(ingot) fn token_read(_ id: usize) -> bool {
+    match id {
+        DECIMALS | TOTAL_SUPPLY | BALANCE_OF | OWNER_OF | ALLOWANCE | MULTI_BALANCE | APPROVED => true,
+        _ => false,
+    }
+}
+
+// Only errors in the reply become a failed read. Invalid arguments,
+// bad stack frames and the absence of an EVM host remain errors.
+pub(ingot) fn try_result(
+    _ result: own Result<Fault, Value>,
+    _ id: usize,
+    _ heap: mut Heap,
+    _ at: usize,
+) -> Result<Fault, Value> {
+    let (ok, value) = match result {
+        Ok(v) => (true, v),
+        Err(e) => {
+            if e.code != ingot::READ_FAILED && e.code != OVERFLOW {
+                return Err(e)
+            }
+            (false, if id == APPROVED {
+                    Value::boolean(false)
+                } else {
+                    Value::int(0)
+                })
+        },
+    }
+    heap.pair(Value::boolean(ok), value, at)
+}
+
 /// Validated inputs to a host read. Addresses fit in 160 bits. The host
 /// chooses the selector, gas limit and response size for each operation.
 pub struct Query {

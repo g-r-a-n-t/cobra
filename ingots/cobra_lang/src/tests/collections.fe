@@ -158,3 +158,26 @@ fn unpack_failures() {
     fails("a,b += 1,2", ingot::SYNTAX)
     fails("a,(b,c] = 1,2", ingot::SYNTAX)
 }
+
+#[test]
+fn dictionary_methods() {
+    displays(
+        "d = {'A': 3, 'B': 5, 'A': 7}\nd.keys(), d.values(), d.items()",
+        "(['A', 'B'], [7, 5], [('A', 7), ('B', 5)])",
+    )
+    displays("{}.items(), {}.keys(), {}.values()", "([], [], [])")
+    displays(
+        "d={(2,'A'):0}\nd.get((2,'A'), 10), d.get('B', [4])",
+        "(0, [4])",
+    )
+    displays("d={'x': {'y': 4}}\nd.get('x', {}).get('y', 0)", "4")
+    expect("sum(x*y for x,y in {2:3, 4:5}.items())", 26)
+    // The default is an ordinary argument and is evaluated even on a hit.
+    fails("{1: 2}.get(1, 1//0)", ingot::ZERO_DIVISION)
+    fails("{}.get((1, []), 0)", ingot::TYPE_ERROR)
+    fails("[1].get(0, 2)", ingot::TYPE_ERROR)
+    fails("[1].items()", ingot::TYPE_ERROR)
+    fails("{}.get('a')", ingot::ARITY)
+    fails("{}.get(1, 2, 3)", ingot::ARITY)
+    fails("{}.values(1)", ingot::ARITY)
+}

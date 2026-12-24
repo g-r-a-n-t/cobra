@@ -23,9 +23,7 @@ impl Compiler {
                 if self.slot(param)? != count {
                     return Err(Fault { code: SYNTAX, at: param.at })
                 }
-                if !self.take(lex::COMMA) {
-                    break
-                }
+                if !self.more_args() { break }
             }
         }
         self.expect(lex::CLOSE)?

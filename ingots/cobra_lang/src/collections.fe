@@ -135,7 +135,7 @@ impl Heap {
     }
 
     // A tuple is a valid key only if each of its elements is a valid key.
-    fn valid_key(self, _ key: Value) -> bool {
+    fn valid_key(self, _ key: own Value) -> bool {
         if key.kind == TUPLE {
             for i in 0 .. self.size(key) {
                 if !self.valid_key(self.element(key, i)) {
@@ -147,7 +147,7 @@ impl Heap {
         key.kind < LIST
     }
 
-    fn find(self, _ container: Value, _ key: Value) -> Option<usize> {
+    fn find(self, _ container: own Value, _ key: own Value) -> Option<usize> {
         let stride: usize = if container.kind == DICT { 2 } else { 1 }
         for i in 0 .. self.size(container) {
             if self.equal(self.element(container, i * stride), key) {
@@ -157,7 +157,7 @@ impl Heap {
         None
     }
 
-    fn equal(self, _ a: Value, _ b: Value) -> bool {
+    fn equal(self, _ a: own Value, _ b: own Value) -> bool {
         if a.kind < TEXT && b.kind < TEXT {
             return a.number == b.number
         }
@@ -249,16 +249,53 @@ impl Heap {
         Err(Fault { code: TYPE_ERROR, at })
     }
 
+    // NONE marks a subscript, which reports a missing key. A supplied
+    // default never hides an invalid key or receiver.
+    pub(ingot) fn get(self, _ dict: Value, _ key: Value, _ default: Value, _ at: usize) -> Result<
+        Fault,
+        Value,
+    > {
+        if dict.kind != DICT || !self.valid_key(key) {
+            return Err(Fault { code: TYPE_ERROR, at })
+        }
+        if let Some(i) = self.find(dict, key) {
+            return Ok(self.element(dict, i + 1))
+        }
+        if default.kind == ingot::NONE {
+            return Err(Fault { code: KEY_ERROR, at })
+        }
+        Ok(default)
+    }
+
+    pub(ingot) fn pair(mut self, _ a: Value, _ b: Value, _ at: usize) -> Result<Fault, Value> {
+        var pair = Builder::new(TUPLE)
+        pair.items.push(a)
+        pair.items.push(b)
+        self.save(pair, at)
+    }
+
+    pub(ingot) fn entries(mut self, _ dict: Value, _ tag: u8, _ at: usize) -> Result<Fault, Value> {
+        if dict.kind != DICT {
+            return Err(Fault { code: TYPE_ERROR, at })
+        }
+        let n = self.size(dict)
+        var rows = Builder::new(LIST)
+        for i in 0 .. n {
+            let key = self.element(dict, 2 * i)
+            let value = self.element(dict, 2 * i + 1)
+            if tag == op::ITEMS {
+                rows.items.push(self.pair(key, value, at)?)
+            } else {
+                rows.items.push(if tag == op::KEYS { key } else { value })
+            }
+        }
+        self.save(rows, at)
+    }
+
     fn index(mut self, _ v: Value, _ key: Value, _ at: usize) -> Result<Fault, Value> {
         let bad = Fault { code: TYPE_ERROR, at }
         if v.kind == DICT {
-            if !self.valid_key(key) {
-                return Err(bad)
-            }
-            let Some(i) = self.find(v, key) else {
-                return Err(Fault { code: KEY_ERROR, at })
-            }
-            return Ok(self.element(v, i + 1))
+            return self.get(v, key, Value::none(), at)
         }
         if v.kind < TEXT || key.kind >= TEXT {
             return Err(bad)

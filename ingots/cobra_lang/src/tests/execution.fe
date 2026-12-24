@@ -157,3 +157,20 @@ fn state_fields() {
     program.image[4 + 32 * 2 + 2] = 2
     malformed(program.image)
 }
+
+#[test]
+fn logical_lines() {
+    expect(
+        "def add(\n a, # )\n b,\n):\n    return (\n      a +\n        b\n    )\nadd(\n 1,\r\n\n2,\n)",
+        3,
+    )
+    expect("if (\n  True\n):\n  x = [\n1,2,\n  ]\n  x[0] + x[1]", 3)
+    expect("x = (2\n    if 1\n    else 1//0)\nx", 2)
+    expect("sum(\n [x for x in range(4,) if x],\n)", 6)
+    expect("d = {\n ']': 1, # }\n 'b': 2,\n}\nd.get(\n'b',\n0,\n)", 2)
+    fails("x = [\n  1,\n  2", ingot::SYNTAX)
+    fails("1 +\n2", ingot::SYNTAX)
+    fails("([2\n)]", ingot::SYNTAX)
+    fails("1)", ingot::SYNTAX)
+    fails("len(1,,)", ingot::SYNTAX)
+}

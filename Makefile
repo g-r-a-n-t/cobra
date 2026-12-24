@@ -19,8 +19,8 @@ check:
 	$(FE) check .
 
 test: check native
-	$(FE) test --backend native --grouped --jobs 1 -O 0 ingots/cobra_lang
-	$(FE) test --backend native --grouped --jobs 1 -O 2 ingots/cobra_lang
+	$(FE) test --backend native --grouped --jobs 1 -O 0 ingots/cobra_lang ingots/cobra
+	$(FE) test --backend native --grouped --jobs 1 -O 2 ingots/cobra_lang ingots/cobra
 	$(FE) test --grouped --jobs 1 -O 0 ingots/cobra_lang ingots/cobra_evm
 	$(FE) test --grouped --jobs 1 -O 2 ingots/cobra_lang ingots/cobra_evm
 	python3 -B tests/differential.py
