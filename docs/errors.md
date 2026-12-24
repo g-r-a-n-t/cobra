@@ -65,11 +65,13 @@ For a bytecode error, keep the original source and inputs. Repeat with `eval` to
 | --- | ---: |
 | Source per script | 4,096 bytes |
 | Compiled instructions | 2,048 |
+| Complete v1 bytecode image | 14,308 bytes |
 | Constant pool | 255 words of 32 bytes |
 | Instructions executed per invocation | 10,000 |
 | Input arguments | 64 integers |
 | Local slots including compiler temporaries | 64 per frame |
 | Live operand values | 64 |
+| Open list and dictionary builders | 64 |
 | Nested function calls | 16 |
 | Different field keys referenced per image | 16 |
 | Source field name | 31 ASCII bytes |
@@ -77,6 +79,10 @@ For a bytecode error, keep the original source and inputs. Repeat with `eval` to
 | Heap allocations | 512 objects and 4,096 elements |
 | Nested collection depth and expanded size | 8 levels and 2,048 nodes |
 | Unpacking depth | 8 levels |
+
+The operand limit applies across function calls. A 64-element tuple literal fits on an empty stack. Using that literal inside `1 + len(…)` requires a 65th slot because the `1` is still on the stack. Exceeding the stack limit raises error 4. An instruction that tries to consume a missing operand raises error 9.
+
+For a file or piped script, the CLI reads at most one byte past the source or image limit. It rejects the entire input if it is too long. The interactive shell discards the rest of an oversized line before accepting another command. Calls with more than 64 arguments to a `WithArgs` method return error 4 at position zero before Cobra compiles or runs the script.
 
 A dictionary entry uses two heap elements and each string byte uses one. Repeated references count each time in the expanded size. Rebuilding an immutable list on every iteration can exhaust the heap even if the final list is short. Prefer a comprehension or a generator with `sum`, `any` or `all`. The parser also bounds expression and statement nesting.
 

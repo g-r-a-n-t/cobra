@@ -77,11 +77,13 @@ The shell keeps definitions, variables and state fields. Each submission recompi
 
 ## Implementation
 
-[The lexer](../ingots/cobra_lang/src/lexer.fe) produces indentation tokens. [The compiler](../ingots/cobra_lang/src/compiler.fe) parses expressions by precedence and emits bytecode with a separate source map. [The VM](../ingots/cobra_lang/src/vm.fe) checks the image layout and all instruction operands before execution. Stack depth, local initialization, frame boundaries and instruction budget are checked as execution proceeds.
+[The lexer](../ingots/cobra_lang/src/lexer.fe) produces indentation tokens. [The compiler](../ingots/cobra_lang/src/compiler.fe) parses expressions by precedence and emits bytecode with a separate source map. [The VM](../ingots/cobra_lang/src/vm.fe) checks the image layout and all instruction operands before execution. This includes the length and contents of every referenced string, even in skipped code. Stack depth, local initialization, frame boundaries and instruction budget are checked as execution proceeds.
+
+When embedding Cobra in Fe, `prepare` returns a reusable image with its field keys. Use `load_field` to supply starting values. On success, `interpret` publishes the field changes for the next run. On error, the last successful values remain intact. The `original` values stay at the last host load. If the host needs a scalar result, check `Output.scalar()` before persisting any changes. The [contract](../ingots/cobra_evm/src/lib.fe) does this for `commit`.
 
 The lexer packs short names into Fe's `String<31>` so the compiler can match keywords, units and built-ins directly. Local variables and functions still use their full source text for name lookup.
 
-`make evm` writes per-function size reports to `out/evm/CobraCompiler.sizes.txt` and `out/evm/Cobra.sizes.txt`. With the [measured build settings](gas.md), the compiler runtime uses 23,506 of 24,576 bytes and the interpreter uses 23,249. `make compare` checks the limit for each contract.
+`make evm` writes per-function size reports to `out/evm/CobraCompiler.sizes.txt` and `out/evm/Cobra.sizes.txt`. With the [measured build settings](gas.md), the compiler runtime uses 23,506 of 24,576 bytes and the interpreter uses 23,681. `make compare` checks the limit for each contract.
 
 The [operator table](../ingots/cobra_lang/src/compiler/operators.fe) defines each infix operator's precedence and opcode in one Fe `match`. Fe evaluates that function at build time to produce seven lookup words and a bit mask for chained comparisons. Augmented assignments such as `+=` carry the corresponding binary opcode with precedence zero, which ends an expression. The parser can tell whether the next token continues a chain like `low <= price < high` with one bit test. The `infix_lookup` test checks every possible token byte against the original function.
 
