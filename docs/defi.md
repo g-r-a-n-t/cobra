@@ -197,7 +197,7 @@ Run `make compare` for deterministic local fixtures. With `FORK_RPC_URL` set, `m
 
 | Input | Route | Amount received | Basic policy gas | Oracle policy gas |
 | --- | --- | ---: | ---: | ---: |
-| 0.1 WETH | WETH → DAI | 152.609131040587207659 DAI | 224,294 | 416,790 |
-| 0.1 WETH | WETH → DAI → USDC | 151.789628 USDC | 278,261 | 474,069 |
+| 0.1 WETH | WETH → DAI | 152.609131040587207659 DAI | 222,162 | 411,684 |
+| 0.1 WETH | WETH → DAI → USDC | 151.789628 USDC | 276,129 | 468,875 |
 
 A separate 100 WETH order had a 140,000 DAI minimum. The basic policy allowed it at **145,324.256705304137431700 DAI**. The oracle policy rejected the same funded order before transferring input. These are historical simulations. No funds moved on Ethereum.
