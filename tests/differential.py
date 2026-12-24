@@ -4,6 +4,8 @@ from random import Random
 import subprocess
 import tempfile
 
+from images import image_cases, maximum_image
+
 ROOT = Path(__file__).resolve().parents[1]
 COBRA = ROOT / "out" / "cobra"
 
@@ -247,9 +249,40 @@ def amounts():
             yield f"format_units({amount}, {places})", text
 
 
+def check_input_limits(directory):
+    source = b"42 #" + b"x" * 4092
+    for mode, valid, answer, error in [
+        ([], source, b"42\n", b"LimitError"),
+        (["run"], maximum_image(), b"31\n", b"BytecodeError"),
+    ]:
+        path = directory / "bounded"
+        path.write_bytes(valid)
+        assert invoke(*mode, path).stdout.encode() == answer
+        p = subprocess.run([COBRA, *mode, "-"], input=valid, capture_output=True, timeout=5)
+        assert p.returncode == 0 and p.stdout == answer, p
+        path.write_bytes(valid + b"x" * 65536)
+        assert error.decode() in invoke(*mode, path, ok=False).stderr
+        # A shared file offset tells us how much stdin the child consumed.
+        with path.open("rb") as stream:
+            p = subprocess.run([COBRA, *mode, "-"], stdin=stream, capture_output=True, timeout=5)
+            assert p.returncode == 1 and error in p.stderr, p
+            assert stream.tell() == len(valid) + 1
+
+    dest = directory / "oversized.cob"
+    assert "LimitError" in invoke("compile", "-", dest, stdin=source.decode() + "x", ok=False).stderr
+    assert not dest.exists()
+    # Drop the whole long line, then recover at the next command. A failed
+    # multiline suite must not run its prefix or leave the session stuck.
+    p = invoke(stdin="n=7\n" + " " * 8192 + "n=9\nn\n"
+                     "if True:\n  n=11\n" + "  # data\n" * 600 + "\nn\n.quit\n")
+    assert p.stderr.count("LimitError") == 2 and p.stdout.count(">>> 7\n") == 2, p.stdout
+    print("File, stdin and shell input limits agree")
+
+
 def main():
     with tempfile.TemporaryDirectory() as temp:
         directory = Path(temp)
+        check_input_limits(directory)
         for index, expression in enumerate(expressions(), start=1):
             expected = repr(eval(expression)) + "\n"
             direct = invoke("-c", expression).stdout
@@ -308,6 +341,17 @@ def main():
             p = subprocess.run([COBRA, "run", path], capture_output=True, timeout=5)
             assert p.returncode == 1 and b"instruction" in p.stderr, (op, p)
         print("256 single-instruction malformed or unfinished images rejected")
+
+        errors = {4: "LimitError", 9: "BytecodeError"}
+        for image, expected in image_cases():
+            path.write_bytes(image)
+            if isinstance(expected, int):
+                assert invoke("run", path).stdout == str(expected) + "\n"
+            else:
+                code, at = expected
+                error = invoke("run", path, ok=False).stderr
+                assert error.startswith(f"instruction {at}: {errors[code]}:"), error
+        print("Native bytecode limits and instruction offsets agree")
 
         # A second compile must never truncate an existing file.
         path.write_bytes(b"keep")

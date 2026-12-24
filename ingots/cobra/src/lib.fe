@@ -1,6 +1,6 @@
 #![cfg(target = "native")]
-use std::io::{Stdout, Stderr, Stdin, Write}
-use std::env::Args
+use std::io::{Stdout, Stderr, Stdin, Read, Write, Error, ErrorKind}
+use std::env::{Args, Arg}
 use std::fs::{Fs, OpenOptions}
 use cobra_lang::{Context, compile, DEFAULT_FUEL}
 use ingot::diagnostics::{report, message}
@@ -19,6 +19,33 @@ fn help() uses (out: mut Stdout) {
     println!("  cobra compile script.cobra script.cob")
     println!("  cobra run script.cob [-- arg ...]")
     println!("  cobra -c 'sum(msg.args)' -- 42 -7 0x10")
+}
+
+// Read one byte past the limit so a valid prefix cannot be run on its own.
+// A short read is not EOF, including on a pipe.
+fn read_program(_ path: Arg, _ limit: usize) -> Result<Error, MemBuffer>
+uses (fs: Fs, input: mut Stdin)
+{
+    var bytes = MemBuffer::new(limit + 1)
+    var n: usize = 0
+    if path == "-" {
+        while n < bytes.len() {
+            let Some(count) = input.read_stdin(bytes.span().tail(n)) else {
+                return Err(Error::new(ErrorKind::Other))
+            }
+            if count == 0 { break }
+            n += count
+        }
+    } else {
+        var file = fs.open(path)?
+        while n < bytes.len() {
+            let count = file.read(bytes.span().tail(n))?
+            if count == 0 { break }
+            n += count
+        }
+    }
+    bytes.truncate(n)
+    Ok(bytes)
 }
 
 pub fn main() -> i32
@@ -44,14 +71,17 @@ uses (args: Args, fs: mut Fs, input: mut Stdin, out: mut Stdout, err: mut Stderr
         return 2
     }
     let path = args.get(if required == 2 { 1 } else { 2 })
-    var src = MemBuffer::empty()
-    if literal {
-        src.extend_from(path.span())
-    } else if path == "-" {
-        std::io::read_to_end(mut src)
+    let limit = if replay {
+        cobra_lang::MAX_IMAGE
     } else {
-        match fs.read(path) {
-            Ok(bytes) => src = bytes,
+        cobra_lang::MAX_SOURCE
+    }
+    let src = if literal {
+        let len = core::num::min(path.len(), limit + 1)
+        MemBuffer::from_span(path.span().slice(offset: 0, len: len))
+    } else {
+        match read_program(path, limit) {
+            Ok(bytes) => bytes,
             Err(e) => {
                 eprintln!(path, ": ", e)
                 return 1

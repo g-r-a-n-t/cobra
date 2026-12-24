@@ -3,6 +3,8 @@ pub use vm::{execute, execute_repr, execute_repr_with_args}
 
 pub const MAX_SOURCE: usize = 4096
 pub const MAX_CODE: usize = 2048
+pub const MAX_CONSTANTS: usize = 255
+pub const MAX_IMAGE: usize = 4 + 32 * MAX_CONSTANTS + 3 * MAX_CODE
 pub const MAX_SLOTS: usize = 64
 pub const MAX_STACK: usize = 64
 pub const MAX_ARGS: usize = 64

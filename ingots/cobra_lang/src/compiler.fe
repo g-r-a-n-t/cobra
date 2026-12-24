@@ -197,7 +197,7 @@ impl Compiler {
             self.emit(op::SMALL, n.downcast_unchecked(), t.at)
         } else {
             let offset = self.pool.len()
-            if offset / 32 == 255 {
+            if offset / 32 == ingot::MAX_CONSTANTS {
                 return Err(Fault { code: LIMIT, at: t.at })
             }
             self.pool.extend_from_word(n.downcast_unchecked(), len: 32)
@@ -226,7 +226,7 @@ impl Compiler {
             i += 1
         }
         let n = self.pool.len() - offset - 1
-        if n > 255 || self.pool.len() > 255 * 32 {
+        if n > 255 || self.pool.len() > ingot::MAX_CONSTANTS * 32 {
             return Err(Fault { code: LIMIT, at: t.at })
         }
         self.pool.write_be<u8>(offset: offset, value: n.downcast_unchecked())

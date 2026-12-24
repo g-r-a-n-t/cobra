@@ -10,6 +10,21 @@ pub(ingot) fn show(_ repr: MemBuffer) -> i32 uses (out: mut Stdout) {
     0
 }
 
+// Drain an oversized physical line without keeping its tail or interpreting
+// the tail as another command. Keep one extra byte for the limit diagnostic.
+fn read_line(_ reader: mut StdinReader, _ line: mut MemBuffer) -> bool
+uses (input: mut Stdin)
+{
+    line.clear()
+    while let Some(b) = reader.read_byte() {
+        if b == 10 { return true }
+        if line.len() <= cobra_lang::MAX_SOURCE {
+            line.push(b)
+        }
+    }
+    !line.is_empty()
+}
+
 pub(ingot) fn shell() -> i32 uses (input: mut Stdin, out: mut Stdout, err: mut Stderr) {
     println!("Cobra 0.1   .reset clears the session   .quit exits")
     var session = Session::new()
@@ -23,8 +38,7 @@ pub(ingot) fn shell() -> i32 uses (input: mut Stdin, out: mut Stdout, err: mut S
         } else {
             print!("... ")
         }
-        line.clear()
-        if !reader.read_line(mut line) {
+        if !read_line(mut reader, mut line) {
             break
         }
         if line.span() == ".quit" {
@@ -36,7 +50,7 @@ pub(ingot) fn shell() -> i32 uses (input: mut Stdin, out: mut Stdout, err: mut S
             fragment.clear()
             continue
         }
-        if !line.is_empty() {
+        if !line.is_empty() && fragment.len() <= cobra_lang::MAX_SOURCE {
             fragment.extend_from(line.span())
             fragment.push(10)
         }
