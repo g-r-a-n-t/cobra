@@ -341,16 +341,6 @@ uses F::E
             }
             let collection = pop(mut stack, floor, at)?
             stack.push(heap.slice(collection, first, stop, step, at)?)
-        } else if tag == op::SMALL {
-            stack.push(Value::int(arg.downcast_unchecked()))
-        } else if tag == op::BIG {
-            stack.push(Value::int(image.read_be<i256>(4 + 32 * arg)))
-        } else if tag == op::TRUE || tag == op::FALSE {
-            stack.push(Value::boolean(tag == op::TRUE))
-        } else if tag == op::ADDRESS {
-            stack.push(Value::int(ctx.address))
-        } else if tag == op::SENDER {
-            stack.push(Value::int(ctx.sender))
         } else if tag == op::BUILTIN || tag == op::TRY_READ {
             let result = ethereum::apply(arg, mut stack, floor, mut heap, at, read)
             let value = if tag == op::TRY_READ {
@@ -374,36 +364,53 @@ uses F::E
                 sequences::apply(tag, arg, mut stack, floor, mut heap, at)?
             }
         } else {
-            let rhs = pop(mut stack, floor, at)?
-            let n = rhs.number
-            if tag == op::DISCARD {
-                continue
-            } else if tag == op::LEN {
-                if rhs.kind < TEXT {
-                    return Err(type_error)
-                }
-                stack.push(Value::int(heap.size(rhs).downcast_unchecked()))
-            } else if tag == op::OUT {
-                if !frames.is_empty() {
-                    return Err(bad)
-                }
-                result = rhs
-            } else if tag == op::ASSERT {
-                if !heap.truth(rhs) {
-                    return Err(Fault { code: ASSERTION, at })
-                }
-            } else if tag == op::NOT {
-                stack.push(Value::boolean(!heap.truth(rhs)))
-            } else if rhs.kind >= TEXT {
-                return Err(type_error)
-            } else if tag == op::INVERT {
-                stack.push(Value::int(!n))
-            } else if tag == op::POS || (tag == op::ABS && n >= 0) {
-                stack.push(Value::int(n))
+            // Literals and unary operators share one result push. Commands
+            // that only consume a value can continue without a stack check.
+            let value = if tag == op::SMALL {
+                Value::int(arg.downcast_unchecked())
+            } else if tag == op::BIG {
+                Value::int(image.read_be<i256>(4 + 32 * arg))
+            } else if tag == op::TRUE || tag == op::FALSE {
+                Value::boolean(tag == op::TRUE)
+            } else if tag == op::ADDRESS {
+                Value::int(ctx.address)
+            } else if tag == op::SENDER {
+                Value::int(ctx.sender)
             } else {
-                // NEG or ABS of a negative integer.
-                stack.push(number((0 as i256).checked_sub(n), at)?)
+                let rhs = pop(mut stack, floor, at)?
+                let n = rhs.number
+                if tag == op::DISCARD {
+                    continue
+                } else if tag == op::LEN {
+                    if rhs.kind < TEXT {
+                        return Err(type_error)
+                    }
+                    Value::int(heap.size(rhs).downcast_unchecked())
+                } else if tag == op::OUT {
+                    if !frames.is_empty() {
+                        return Err(bad)
+                    }
+                    result = rhs
+                    continue
+                } else if tag == op::ASSERT {
+                    if !heap.truth(rhs) {
+                        return Err(Fault { code: ASSERTION, at })
+                    }
+                    continue
+                } else if tag == op::NOT {
+                    Value::boolean(!heap.truth(rhs))
+                } else if rhs.kind >= TEXT {
+                    return Err(type_error)
+                } else if tag == op::INVERT {
+                    Value::int(!n)
+                } else if tag == op::POS || (tag == op::ABS && n >= 0) {
+                    Value::int(n)
+                } else {
+                    // NEG or ABS of a negative integer.
+                    number((0 as i256).checked_sub(n), at)?
+                }
             }
+            stack.push(value)
         }
         if stack.len() > MAX_STACK {
             return Err(bad)

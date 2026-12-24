@@ -3,6 +3,11 @@ use super::{must, expect, flag, fails, malformed, displays, compile}
 #[test]
 fn collection_values() {
     displays(
+        "x = [(1,2)]\n[x+x, x, []+x]",
+        "[[(1, 2), (1, 2)], [(1, 2)], [(1, 2)]]",
+    )
+    displays("('a',) + () + (False,)", "('a', False)")
+    displays(
         "['one'] + ['two', [], {}, True]",
         "['one', 'two', [], {}, True]",
     )

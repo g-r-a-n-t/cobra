@@ -238,12 +238,8 @@ impl Heap {
             && a.kind == b.kind
             && (a.kind == LIST || a.kind == TUPLE || a.kind == TEXT) {
             var builder = Builder::new(a.kind)
-            for i in 0 .. self.size(a) {
-                builder.items.push(self.element(a, i))
-            }
-            for i in 0 .. self.size(b) {
-                builder.items.push(self.element(b, i))
-            }
+            builder.items.extend_from_slice(self.objects[id(a)].items.as_slice())
+            builder.items.extend_from_slice(self.objects[id(b)].items.as_slice())
             return self.save(builder, at)
         }
         Err(Fault { code: TYPE_ERROR, at })

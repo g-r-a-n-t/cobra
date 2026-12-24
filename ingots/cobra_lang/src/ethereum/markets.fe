@@ -24,7 +24,7 @@ pub(ingot) fn unpack(_ id: usize, _ data: MemSpan, _ heap: mut Heap, _ at: usize
     let b = data.read_word(32)
     if id == LATEST {
         // latestRoundData returns uint80 round IDs and a signed answer.
-        if a >> 80 != 0 || data.read_word(128) >> 80 != 0 {
+        if (a | data.read_word(128)) >> 80 != 0 {
             return Err(failed)
         }
         return heap.pair(
@@ -38,9 +38,7 @@ pub(ingot) fn unpack(_ id: usize, _ data: MemSpan, _ heap: mut Heap, _ at: usize
         if a >> 160 != 0
             || tick < -8388608
             || tick > 8388607
-            || data.read_word(64) >> 16 != 0
-            || data.read_word(96) >> 16 != 0
-            || data.read_word(128) >> 16 != 0
+            || (data.read_word(64) | data.read_word(96) | data.read_word(128)) >> 16 != 0
             || data.read_word(160) >> 8 != 0
             || data.read_word(192) > 1 {
             return Err(failed)
@@ -48,7 +46,7 @@ pub(ingot) fn unpack(_ id: usize, _ data: MemSpan, _ heap: mut Heap, _ at: usize
         return heap.pair(signed(a, at)?, Value::int(tick), at)
     }
     if id == RESERVES {
-        if a >> 112 != 0 || b >> 112 != 0 || data.read_word(64) >> 32 != 0 {
+        if (a | b) >> 112 != 0 || data.read_word(64) >> 32 != 0 {
             return Err(failed)
         }
     } else if id != AAVE_ACCOUNT && id != SNAPSHOT {

@@ -13,33 +13,27 @@ pub(ingot) fn read(_ q: eth::Query) -> Result<Fault, MemBuffer>
 uses (ctx: Ctx, call: Call)
 {
     let id = q.id
-    if id == eth::BLOCK_NUMBER {
-        return scalar(ctx.block_number())
-    }
-    if id == eth::TIMESTAMP {
-        return scalar(ctx.timestamp().as_seconds())
-    }
-    if id == eth::BASE_FEE {
-        return scalar(ctx.basefee())
-    }
-    if id == eth::GAS_LIMIT {
-        return scalar(ctx.gaslimit())
-    }
-    if id == eth::CHAIN_ID {
-        return scalar(ctx.chainid())
-    }
-    if id == eth::GAS_PRICE {
-        return scalar(ctx.gasprice())
-    }
-
     let addr = Address::new(q.target)
-    if id == eth::BALANCE {
-        return scalar(ctx.balance(addr).as_wei())
+    let value = match id {
+        eth::BLOCK_NUMBER => ctx.block_number(),
+        eth::TIMESTAMP => ctx.timestamp().as_seconds(),
+        eth::BASE_FEE => ctx.basefee(),
+        eth::GAS_LIMIT => ctx.gaslimit(),
+        eth::CHAIN_ID => ctx.chainid(),
+        eth::GAS_PRICE => ctx.gasprice(),
+        eth::BALANCE => ctx.balance(addr).as_wei(),
+        eth::HAS_CODE => ctx.extcodesize(addr),
+        _ => {
+            return protocol(q, addr)
+        },
     }
-    if id == eth::HAS_CODE {
-        return scalar(ctx.extcodesize(addr))
-    }
+    scalar(value)
+}
 
+fn protocol(_ q: eth::Query, _ addr: Address) -> Result<Fault, MemBuffer>
+uses (ctx: Ctx, call: Call)
+{
+    let id = q.id
     let failed = Fault { code: cobra_lang::READ_FAILED, at: q.at }
     if ctx.extcodesize(addr) == 0 {
         return Err(failed)

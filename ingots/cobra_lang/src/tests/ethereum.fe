@@ -160,6 +160,18 @@ fn builtin_signatures() {
         start = ends[inputs]
     }
 
+    // The remaining v1 IDs are grouped by ABI family.
+    let vault: [usize; 12] = [1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2]
+    let markets: [usize; 9] = [1, 1, 1, 1, 1, 1, 1, 2, 3]
+    let math: [usize; 12] = [3, 3, 2, 2, 2, 2, 2, 2, 2, 3, 1, 3]
+    for i in 0 .. 12 {
+        assert!(ingot::ethereum::arity(24 + i) == vault[i])
+        assert!(ingot::ethereum::arity(45 + i) == math[i])
+    }
+    for i in 0 .. 9 {
+        assert!(ingot::ethereum::arity(36 + i) == markets[i])
+    }
+
     // TRY_READ is limited to these v1 operations, including approved.
     // A high operand must not alias the low bits of the packed table.
     for id in 0 .. 64 {
@@ -184,12 +196,31 @@ fn builtin_signatures() {
 }
 
 #[test]
+fn argument_domains() {
+    // Equal values in different positions can be amounts, IDs or addresses.
+    flag("muldiv(2**200, 2**200, 2**200) == 2**200", true)
+    fails(
+        "erc1155.try_balance_of(1, 2**200, 2**200)",
+        ingot::BAD_ADDRESS,
+    )
+    fails("erc1155.try_balance_of(1, 1, 2**200)", ingot::NO_CHAIN)
+    fails("erc1155.try_balance_of(1, 1, -1)", ingot::DOMAIN)
+    // Invalid arguments are never swallowed by try_. Preserve diagnostic order.
+    fails("erc20.try_approved(-1, True, 0, -1)", ingot::DOMAIN)
+    fails("erc20.try_approved(-1, True, 0, 1)", ingot::BAD_ADDRESS)
+    fails("units(0, -1)", ingot::DOMAIN)
+    fails("format_units(True, -1)", ingot::TYPE_ERROR)
+}
+
+#[test]
 fn defi_rounding() {
     expect("scale(125, 2, 18)", 1250000000000000000)
     expect("scale(1001, 3, 0)", 1)
     expect("scale_up(1001, 3, 0)", 2)
     expect("scale_up(1, 76, 0)", 1)
     expect("scale(10**76, 76, 0)", 1)
+    expect("min_out(201, 50)", 200)
+    expect("max_in(201, 50)", 202)
     expect("min_out(101, 50)", 101)
     expect("max_in(101, 50)", 101)
     expect("min_out(123, 10000)", 0)

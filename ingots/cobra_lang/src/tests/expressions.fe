@@ -24,6 +24,10 @@ fn big_numbers() {
     expect("10_000_000_000_000_000_000 // 1_000_000_000", 10000000000)
     expect("min(7, -9, 2) + max(4, 10, 8) + abs(-3)", 4)
     expect("0 ** 0", 1)
+    expect("(-1) ** (2**254 + 1)", -1)
+    // An equal integer and boolean keep the first operand's type.
+    flag("min(True, 1)", true)
+    expect("max(1, True)", 1)
     fails("2 ** 255", ingot::OVERFLOW)
     fails("2 ** -1", ingot::NEGATIVE_POWER)
     fails("1 / 3", ingot::TRUE_DIVISION)

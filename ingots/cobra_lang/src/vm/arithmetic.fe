@@ -55,14 +55,14 @@ pub(ingot) fn binary(_ tag: u8, _ left: Value, _ right: Value, _ at: usize) -> R
         if b < 0 {
             return Err(Fault { code: NEGATIVE_POWER, at })
         }
-        var n = b
+        var n: u256 = b.downcast_unchecked()
         var base = a
         var acc: i256 = 1
         while n > 0 {
-            if n % 2 == 1 {
+            if n & 1 != 0 {
                 acc = number(acc.checked_mul(base), at)?.number
             }
-            n = n / 2
+            n >>= 1
             if n > 0 {
                 base = number(base.checked_mul(base), at)?.number
             }
@@ -99,26 +99,17 @@ pub(ingot) fn binary(_ tag: u8, _ left: Value, _ right: Value, _ at: usize) -> R
         }
         return Ok(Value::int(bits))
     }
-    if tag == op::MIN {
-        return Ok(if a <= b { left } else { right })
+    if tag == op::MIN || tag == op::MAX {
+        let pick_left = if tag == op::MIN { a <= b } else { a >= b }
+        return Ok(if pick_left { left } else { right })
     }
-    if tag == op::MAX {
-        return Ok(if a >= b { left } else { right })
+    let condition = match tag {
+        op::EQ => a == b,
+        op::NE => a != b,
+        op::LT => a < b,
+        op::LE => a <= b,
+        op::GT => a > b,
+        _ => a >= b,
     }
-    if tag == op::EQ {
-        return Ok(Value::boolean(a == b))
-    }
-    if tag == op::NE {
-        return Ok(Value::boolean(a != b))
-    }
-    if tag == op::LT {
-        return Ok(Value::boolean(a < b))
-    }
-    if tag == op::LE {
-        return Ok(Value::boolean(a <= b))
-    }
-    if tag == op::GT {
-        return Ok(Value::boolean(a > b))
-    }
-    Ok(Value::boolean(a >= b))
+    Ok(Value::boolean(condition))
 }

@@ -150,6 +150,11 @@ pub msg AdapterRead {
 const ARITY_MASK: u256 = 0x07
 const FIRST_UINT: u256 = 0x08
 const SECOND_UINT: u256 = 0x10
+
+// Numeric helpers take only unsigned operands. The protocol flag keeps
+// reads with two unsigned ABI inputs distinct from these local operations.
+const MATH: u256 = FIRST_UINT | SECOND_UINT
+
 const RETURNS_BYTE: u256 = 0x20
 const RETURNS_ADDRESS: u256 = 0x40
 const PROTOCOL_READ: u256 = 0x80
@@ -207,12 +212,12 @@ const SIGNATURES: (u256, u256) uses (Reflect) = {
         (BALANCE_OF, read_signature<TokenRead::Balance>()),
         (OWNER_OF, read_signature<TokenRead::Owner>()),
         (UNITS, 2),
-        (FORMAT_UNITS, 2),
-        (CEILDIV, 2),
-        (BPS, 2),
-        (PERCENT, 2),
-        (MULDIV, 3),
-        (MULDIV_UP, 3),
+        (FORMAT_UNITS, MATH | 2),
+        (CEILDIV, MATH | 2),
+        (BPS, MATH | 2),
+        (PERCENT, MATH | 2),
+        (MULDIV, MATH | 3),
+        (MULDIV_UP, MATH | 3),
         (ALLOWANCE, allowance),
         (MULTI_BALANCE, read_signature<TokenRead::MultiBalance>()),
         (APPROVED, allowance + 1),
@@ -238,18 +243,18 @@ const SIGNATURES: (u256, u256) uses (Reflect) = {
         (POOL_FEE, read_signature<MarketRead::Fee>()),
         (AAVE_ACCOUNT, PROTOCOL_READ | 2),
         (SNAPSHOT, PROTOCOL_READ | 3),
-        (SCALE, 3),
-        (SCALE_UP, 3),
-        (MIN_OUT, 2),
-        (MAX_IN, 2),
-        (WAD_MUL, 2),
-        (WAD_DIV, 2),
-        (RAY_MUL, 2),
-        (RAY_DIV, 2),
-        (PRICE_IMPACT, 2),
-        (CLAMP, 3),
-        (SQRT, 1),
-        (V2_QUOTE, 3),
+        (SCALE, MATH | 3),
+        (SCALE_UP, MATH | 3),
+        (MIN_OUT, MATH | 2),
+        (MAX_IN, MATH | 2),
+        (WAD_MUL, MATH | 2),
+        (WAD_DIV, MATH | 2),
+        (RAY_MUL, MATH | 2),
+        (RAY_DIV, MATH | 2),
+        (PRICE_IMPACT, MATH | 2),
+        (CLAMP, MATH | 3),
+        (SQRT, MATH | 1),
+        (V2_QUOTE, MATH | 3),
     ]
     assert!(LAST_BUILTIN < 64, "builtin table exceeds two words")
     var low: u256 = 0
@@ -322,21 +327,16 @@ pub(ingot) fn offline(_ query: Query) -> Result<Fault, MemBuffer> {
     Err(Fault { code: ingot::NO_CHAIN, at: query.at })
 }
 
-fn unsigned(_ v: own Value, _ at: usize) -> Result<Fault, u256> {
+// The address domain is narrower than the unsigned integer domain.
+fn argument(_ v: own Value, _ wide: bool, _ at: usize) -> Result<Fault, u256> {
     if v.kind != INTEGER {
         return Err(Fault { code: TYPE_ERROR, at })
     }
-    if v.number < 0 {
-        return Err(Fault { code: DOMAIN, at })
-    }
-    Ok(v.number.downcast_unchecked())
-}
-
-fn account(_ v: own Value, _ at: usize) -> Result<Fault, u256> {
-    if v.kind != INTEGER {
-        return Err(Fault { code: TYPE_ERROR, at })
-    }
-    if v.number < 0 || v.number > 0xffffffffffffffffffffffffffffffffffffffff {
+    if wide {
+        if v.number < 0 {
+            return Err(Fault { code: DOMAIN, at })
+        }
+    } else if v.number < 0 || v.number > 0xffffffffffffffffffffffffffffffffffffffff {
         return Err(Fault { code: BAD_ADDRESS, at })
     }
     Ok(v.number.downcast_unchecked())
@@ -359,58 +359,57 @@ pub(ingot) fn apply<F: Fn(Query) -> Result<Fault, MemBuffer>>(
 ) -> Result<Fault, Value>
 uses F::E
 {
-    let count = arity(id)
+    let spec = signature(id)
+    let count: usize = (spec & ARITY_MASK).downcast_unchecked()
     if stack.len() < floor + count {
         return Err(Fault { code: ingot::BYTECODE, at })
     }
     let pos = stack.len() - count
-    let a = if count > 0 { stack[pos] } else { Value::none() }
-    let b = if count > 1 {
-        stack[pos + 1]
-    } else {
-        Value::none()
+    // units is the only helper that takes text. Check decimals first.
+    if id == UNITS {
+        let result = units(heap, stack[pos], argument(stack[pos + 1], true, at)?, at)
+        stack.truncate(pos)
+        return result
     }
-    let c = if count > 2 {
-        stack[pos + 2]
+    let arithmetic = spec & (PROTOCOL_READ | MATH) == MATH
+    // approved checks the requested amount first, even for invalid addresses.
+    let amount = if count == 4 {
+        argument(stack[pos + 3], true, at)?
     } else {
-        Value::none()
+        0
     }
-    let amount = if count > 3 {
-        unsigned(stack[pos + 3], at)?
+    let target = if count > 0 {
+        argument(stack[pos], arithmetic, at)?
+    } else {
+        0
+    }
+    let first = if count > 1 {
+        argument(stack[pos + 1], spec & FIRST_UINT != 0, at)?
+    } else {
+        0
+    }
+    let second = if count > 2 {
+        argument(stack[pos + 2], spec & SECOND_UINT != 0, at)?
     } else {
         0
     }
     stack.truncate(pos)
 
     if id == ADDRESS {
-        return signed(account(a, at)?, at)
+        return signed(target, at)
     }
     if id == HEX_ADDRESS {
-        let digits = core::text::hex(account(a, at)?, 20)
+        let digits = core::text::hex(target, 20)
         let text = format!("0x", digits.span())
         return heap.text(text.span(), at)
     }
     if id == FORMAT_UNITS {
-        let text = format_units(unsigned(a, at)?, unsigned(b, at)?, at)?
+        let text = format_units(target, first, at)?
         return heap.text(text.span(), at)
     }
-    if id == UNITS {
-        return units(heap, a, unsigned(b, at)?, at)
+    if arithmetic {
+        return finance::calculate(id, target, first, second, at)
     }
-    if (id >= CEILDIV && id <= MULDIV_UP) || id >= SCALE {
-        let x = unsigned(a, at)?
-        let y = if count >= 2 { unsigned(b, at)? } else { 0 }
-        let z = if count >= 3 { unsigned(c, at)? } else { 0 }
-        return finance::calculate(id, x, y, z, at)
-    }
-    let target = if count > 0 { account(a, at)? } else { 0 }
-    let spec = signature(id)
-    let first = if spec & FIRST_UINT != 0 {
-        unsigned(b, at)?
-    } else if count > 1 { account(b, at)? } else { 0 }
-    let second = if spec & SECOND_UINT != 0 {
-        unsigned(c, at)?
-    } else if count > 2 { account(c, at)? } else { 0 }
     let reply = read(Query { id, target, first, second, at })?
     if reply.len() != reply_size(id) {
         return Err(Fault { code: ingot::READ_FAILED, at })
