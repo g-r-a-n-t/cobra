@@ -1,0 +1,114 @@
+use ingot::{Fault, Value, op, OVERFLOW, ZERO_DIVISION, NEGATIVE_POWER}
+use core::ops::{CheckedAdd, CheckedSub, CheckedMul, CheckedDiv}
+
+pub(ingot) fn number(_ n: Option<i256>, _ at: usize) -> Result<Fault, Value> {
+    match n {
+        Some(v) => Ok(Value::int(v)),
+        None => Err(Fault { code: OVERFLOW, at }),
+    }
+}
+
+pub(ingot) fn binary(_ tag: u8, _ left: Value, _ right: Value, _ at: usize) -> Result<
+    Fault,
+    Value,
+> {
+    let a = left.number
+    let b = right.number
+    if tag == op::ADD {
+        return number(a.checked_add(b), at)
+    }
+    if tag == op::SUB {
+        return number(a.checked_sub(b), at)
+    }
+    if tag == op::MUL {
+        return number(a.checked_mul(b), at)
+    }
+    if tag == op::FLOOR || tag == op::MOD {
+        if b == 0 {
+            return Err(Fault { code: ZERO_DIVISION, at })
+        }
+        if b == -1 && tag == op::MOD {
+            return Ok(Value::int(0))
+        }
+        let Some(q) = a.checked_div(b) else {
+            return Err(Fault { code: OVERFLOW, at })
+        }
+        let r = a % b
+        // Python rounds down, and the remainder has the divisor's sign.
+        let adjust = r != 0 && (a < 0) != (b < 0)
+        if tag == op::MOD {
+            return Ok(Value::int(if adjust { r + b } else { r }))
+        }
+        return Ok(Value::int(if adjust { q - 1 } else { q }))
+    }
+    if tag == op::POW {
+        if b < 0 {
+            return Err(Fault { code: NEGATIVE_POWER, at })
+        }
+        var n = b
+        var base = a
+        var acc: i256 = 1
+        while n > 0 {
+            if n % 2 == 1 {
+                acc = number(acc.checked_mul(base), at)?.number
+            }
+            n = n / 2
+            if n > 0 {
+                base = number(base.checked_mul(base), at)?.number
+            }
+        }
+        return Ok(Value::int(acc))
+    }
+    if tag == op::LSHIFT || tag == op::RSHIFT {
+        if b < 0 {
+            return Err(Fault { code: ingot::NEGATIVE_SHIFT, at })
+        }
+        // Check the count before shifting on either host. Python right
+        // shifts preserve the sign, even for counts wider than a word.
+        if tag == op::RSHIFT {
+            return Ok(Value::int(a >> (if b > 255 { 255 } else { b })))
+        }
+        if a == 0 {
+            return Ok(Value::int(0))
+        }
+        if b >= 256 {
+            return Err(Fault { code: OVERFLOW, at })
+        }
+        let shifted = a << b
+        if (shifted >> b) != a {
+            return Err(Fault { code: OVERFLOW, at })
+        }
+        return Ok(Value::int(shifted))
+    }
+    if tag == op::BIT_AND || tag == op::BIT_OR || tag == op::BIT_XOR {
+        let bits = if tag == op::BIT_AND {
+            a & b
+        } else if tag == op::BIT_OR { a | b } else { a ^ b }
+        if left.kind == ingot::BOOLEAN && right.kind == ingot::BOOLEAN {
+            return Ok(Value::boolean(bits != 0))
+        }
+        return Ok(Value::int(bits))
+    }
+    if tag == op::MIN {
+        return Ok(if a <= b { left } else { right })
+    }
+    if tag == op::MAX {
+        return Ok(if a >= b { left } else { right })
+    }
+    if tag == op::EQ {
+        return Ok(Value::boolean(a == b))
+    }
+    if tag == op::NE {
+        return Ok(Value::boolean(a != b))
+    }
+    if tag == op::LT {
+        return Ok(Value::boolean(a < b))
+    }
+    if tag == op::LE {
+        return Ok(Value::boolean(a <= b))
+    }
+    if tag == op::GT {
+        return Ok(Value::boolean(a > b))
+    }
+    Ok(Value::boolean(a >= b))
+}

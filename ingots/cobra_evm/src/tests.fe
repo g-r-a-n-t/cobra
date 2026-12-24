@@ -1,0 +1,250 @@
+#![cfg(target = "evm")]
+use std::abi::Bytes
+use std::evm::{Address, Call, Wei}
+use cobra_lang::compile
+use cobra_lang::ethereum::TokenRead
+use ingot::{Cobra, CobraCompiler, Script}
+
+fn fixture(_ salt: u256) -> Address uses (evm: mut std::evm::Evm) {
+    let compiler = evm.create2<CobraCompiler>(value: Wei::zero(), args: (), salt: salt)
+    evm.create2<Cobra>(value: Wei::zero(), args: (compiler,), salt: salt)
+}
+
+#[test]
+fn contract_roundtrip() uses (evm: mut std::evm::Evm) {
+    let addr = fixture(17)
+    let text = format!(
+        "total = 0\nfor n in range(1, 6):\n    total += n ** 2\ntotal",
+    )
+    let source = Bytes::from_payload(source: text.span())
+    let image: Bytes = evm
+        .call(
+            addr: addr,
+            gas: 20000000,
+            value: Wei::zero(),
+            message: Script::Compile { source },
+        )
+    let local = compile(text.span())
+    let Ok(program) = local else {
+        core::panic_code(1)
+    }
+    assert!(program.image.span() == image.span())
+    let (k, n): (u8, i256) = evm
+        .call(
+            addr: addr,
+            gas: 20000000,
+            value: Wei::zero(),
+            message: Script::Execute { image },
+        )
+    assert!(k == cobra_lang::INTEGER && n == 55)
+    let (other, direct): (u8, i256) = evm
+        .call(
+            addr: addr,
+            gas: 20000000,
+            value: Wei::zero(),
+            message: Script::Eval { source: Bytes::from_payload(source: text.span()) },
+        )
+    assert!(k == other && n == direct)
+}
+
+#[test]
+fn contract_host_identity() uses (evm: mut std::evm::Evm) {
+    let addr = fixture(23)
+    let input = format!("msg.sender")
+    let (_, sender): (u8, i256) = evm
+        .call(
+            addr: addr,
+            gas: 8000000,
+            value: Wei::zero(),
+            message: Script::Eval { source: Bytes::from_payload(source: input.span()) },
+        )
+    let query = format!("self.address")
+    let (_, account): (u8, i256) = evm
+        .call(
+            addr: addr,
+            gas: 8000000,
+            value: Wei::zero(),
+            message: Script::Eval { source: Bytes::from_payload(source: query.span()) },
+        )
+    assert!(sender == evm.address().word().downcast_unchecked())
+    assert!(account == addr.word().downcast_unchecked())
+    assert!(sender != account)
+}
+
+fn bytecode<T: std::io::Display>(_ src: T) -> Bytes {
+    let source = format!(src)
+    let Ok(program) = compile(source.span()) else {
+        core::panic_code(1)
+    }
+    Bytes::from_payload(source: program.image.span())
+}
+
+// Test caller with a distinct address, forwarding the same bytecode.
+msg Forward {
+    #[selector = sol("run(address,bytes)")]
+    Run { target: Address, image: Bytes } -> (u8, i256),
+}
+
+contract SecondCaller uses (call: mut Call) {
+    recv Forward {
+        Run { target, image } -> (u8, i256) uses (mut call) {
+            call.call(
+                addr: target,
+                gas: 8000000,
+                value: Wei::zero(),
+                message: Script::Commit { image },
+            )
+        }
+    }
+}
+
+#[test]
+fn account_state() uses (evm: mut std::evm::Evm) {
+    let addr = fixture(31)
+    let script = "state.total += sum([2,3,4])\nstate.debt -= 1\nstate.total + state.debt"
+    let (_, preview): (u8, i256) = evm
+        .static(
+            addr: addr,
+            gas: 8000000,
+            message: Script::Preview { image: bytecode(script) },
+        )
+    assert!(preview == 8)
+    let (_, first): (u8, i256) = evm
+        .call(
+            addr: addr,
+            gas: 8000000,
+            value: Wei::zero(),
+            message: Script::Commit { image: bytecode(script) },
+        )
+    assert!(first == 8)
+    let (_, again): (u8, i256) = evm
+        .call(
+            addr: addr,
+            gas: 8000000,
+            value: Wei::zero(),
+            message: Script::Commit { image: bytecode(script) },
+        )
+    assert!(again == 16)
+    let (_, fresh): (u8, i256) = evm
+        .static(
+            addr: addr,
+            gas: 8000000,
+            message: Script::Execute { image: bytecode(script) },
+        )
+    assert!(fresh == 8)
+
+    let second = evm.create2<SecondCaller>(value: Wei::zero(), args: (), salt: 32)
+    let (_, separate): (u8, i256) = evm
+        .call(
+            addr: second,
+            gas: 10000000,
+            value: Wei::zero(),
+            message: Forward::Run { target: addr, image: bytecode(script) },
+        )
+    assert!(separate == 8)
+
+    let failed = evm
+        .try_call(
+            addr: addr,
+            gas: 8000000,
+            value: Wei::zero(),
+            message: Script::Commit {
+                image: bytecode("state.total = 100\nstate.debt = 1\nassert False"),
+            },
+        )
+    assert!(!failed.success())
+    let wrong_type = evm
+        .try_call(
+            addr: addr,
+            gas: 8000000,
+            value: Wei::zero(),
+            message: Script::Commit { image: bytecode("state.total = 10\n[1]") },
+        )
+    assert!(!wrong_type.success())
+    let (_, retained): (u8, i256) = evm
+        .static(
+            addr: addr,
+            gas: 8000000,
+            message: Script::Preview { image: bytecode("state.total * 100 + state.debt") },
+        )
+    assert!(retained == 1798)
+}
+
+// Read fixture with different answers for each signature, including the two
+// balanceOf overloads. A max allowance must be comparable without narrowing.
+contract ExampleToken {
+    recv TokenRead {
+        Balance { owner } -> u256 {
+            owner.word() + 1
+        }
+        Allowance { owner, spender } -> u256 {
+            if owner.word() == 1 && spender.word() == 2 {
+                u256::max()
+            } else {
+                0
+            }
+        }
+        Decimals -> u8 {
+            6
+        }
+        TotalSupply -> u256 {
+            25_500_000
+        }
+        Owner { id } -> Address {
+            Address::new(id + 1)
+        }
+        MultiBalance { owner, id } -> u256 {
+            owner.word() * 10 + id
+        }
+    }
+}
+
+#[test]
+fn token_queries() uses (evm: mut std::evm::Evm) {
+    let addr = fixture(81)
+    let token = evm.create2<ExampleToken>(value: Wei::zero(), args: (), salt: 82)
+    let query = format!(
+        "t = ",
+        token.word(),
+        "\n",
+        "assert t.has_code and self.address.has_code\n",
+        "assert erc20.total_supply(t) == units('25.50', erc20.decimals(t))\n",
+        "assert erc20.approved(t, 1, 2, 2**254)\n",
+        "assert erc20.allowance(t, 2, 1) == 0\n",
+        "assert erc721.owner_of(t, 7) == 8\n",
+        "assert erc721.balance_of(t, 8) == 9\n",
+        "assert erc1155.balance_of(t, 4, 2) == 42\n",
+        "state.saved += sum(erc20.balance_of(t, a) for a in [1, 2])\n",
+        "state.saved",
+    )
+    let (_, first): (u8, i256) = evm
+        .call(
+            addr: addr,
+            gas: 20_000_000,
+            value: Wei::zero(),
+            message: Script::Commit { image: bytecode(query.span()) },
+        )
+    assert!(first == 5)
+    let (_, next): (u8, i256) = evm
+        .static(
+            addr: addr,
+            gas: 20_000_000,
+            message: Script::Preview { image: bytecode(query.span()) },
+        )
+    assert!(next == 10)
+    let failed = evm
+        .try_call(
+            addr: addr,
+            gas: 8_000_000,
+            value: Wei::zero(),
+            message: Script::Commit { image: bytecode("state.saved = 0\nerc20.decimals(0)") },
+        )
+    assert!(!failed.success())
+    let (_, saved): (u8, i256) = evm
+        .static(
+            addr: addr,
+            gas: 8_000_000,
+            message: Script::Preview { image: bytecode("state.saved") },
+        )
+    assert!(saved == first)
+}

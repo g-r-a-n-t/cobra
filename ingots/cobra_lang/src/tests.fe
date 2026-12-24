@@ -1,0 +1,53 @@
+use ingot::{Context, compile, eval, execute, INTEGER, BOOLEAN, DEFAULT_FUEL}
+
+fn must<T>(_ outcome: own Result<ingot::Fault, T>) -> T {
+    match outcome {
+        Ok(value) => value,
+        Err(_) => core::panic_code(1),
+    }
+}
+
+fn expect<T: std::io::Display>(_ text: T, _ answer: i256) {
+    let source = format!(text)
+    let ctx = Context::empty()
+    let direct = must(eval(source.span(), ctx, DEFAULT_FUEL))
+    assert!(direct.kind == INTEGER && direct.number == answer)
+    let program = must(compile(source.span()))
+    let again = must(execute(program.image.span(), ctx, DEFAULT_FUEL))
+    assert!(again.kind == direct.kind && again.number == direct.number)
+}
+
+fn flag<T: std::io::Display>(_ text: T, _ expected: bool) {
+    let source = format!(text)
+    let v = must(eval(source.span(), Context::empty(), DEFAULT_FUEL))
+    assert!(v.kind == BOOLEAN && (v.number != 0) == expected)
+}
+
+fn fails<T: std::io::Display>(_ text: T, _ code: u8) {
+    let source = format!(text)
+    let Err(e) = eval(source.span(), Context::empty(), DEFAULT_FUEL) else {
+        core::panic_code(1)
+    }
+    assert!(e.code == code)
+}
+
+fn malformed(_ image: MemBuffer) {
+    let Err(e) = execute(image.span(), Context::empty(), 1000) else {
+        core::panic_code(1)
+    }
+    assert!(e.code == ingot::BYTECODE)
+}
+
+fn displays<T: std::io::Display, U: std::io::Display>(_ text: T, _ expected: U) {
+    let source = format!(text)
+    let output = format!(expected)
+    let ctx = Context::empty()
+    let direct = must(ingot::eval_repr(source.span(), ctx, DEFAULT_FUEL))
+    let program = must(compile(source.span()))
+    let replay = must(
+        ingot::execute_repr(program.image.span(), ctx, DEFAULT_FUEL),
+    )
+    assert!(
+        direct.span() == output.span() && replay.span() == direct.span(),
+    )
+}

@@ -1,0 +1,110 @@
+#![cfg(target = "native")]
+use std::io::Stderr
+use cobra_lang::Fault
+
+pub(ingot) fn message(_ code: u8) -> MemBuffer {
+    if code == cobra_lang::PRECISION {
+        return format!("ValueError: expected an exact amount in whole base units")
+    }
+    if code == cobra_lang::DOMAIN {
+        return format!(
+            "ValueError: expected a nonnegative amount or valid decimal scale",
+        )
+    }
+    if code == cobra_lang::BAD_ADDRESS {
+        return format!("ValueError: address must fit in 160 unsigned bits")
+    }
+    if code == cobra_lang::NO_CHAIN {
+        return format!(
+            "ContextError: this read needs the EVM, compile the script and run it there",
+        )
+    }
+    if code == cobra_lang::TYPE_ERROR {
+        return format!("TypeError: unsupported operand types")
+    }
+    if code == cobra_lang::INDEX_ERROR {
+        return format!("IndexError: index out of range")
+    }
+    if code == cobra_lang::KEY_ERROR {
+        return format!("KeyError: missing dictionary key")
+    }
+    if code == cobra_lang::INDENT {
+        return format!(
+            "IndentationError: expected consistent spaces and an indented block",
+        )
+    }
+    if code == cobra_lang::NAME {
+        return format!("NameError: unknown or uninitialized name")
+    }
+    if code == cobra_lang::LIMIT {
+        return format!("LimitError: program or memory limit exceeded")
+    }
+    if code == cobra_lang::OVERFLOW {
+        return format!("OverflowError: integer outside the signed 256-bit range")
+    }
+    if code == cobra_lang::ZERO_DIVISION {
+        return format!("ZeroDivisionError: integer division or modulo by zero")
+    }
+    if code == cobra_lang::NEGATIVE_POWER {
+        return format!("ValueError: exponent must be nonnegative")
+    }
+    if code == cobra_lang::NEGATIVE_SHIFT {
+        return format!("ValueError: negative shift count")
+    }
+    if code == cobra_lang::TOO_FEW_VALUES {
+        return format!("ValueError: not enough values to unpack")
+    }
+    if code == cobra_lang::TOO_MANY_VALUES {
+        return format!("ValueError: too many values to unpack")
+    }
+    if code == cobra_lang::ZERO_STEP {
+        return format!("ValueError: range or slice step cannot be zero")
+    }
+    if code == cobra_lang::BYTECODE {
+        return format!("BytecodeError: malformed Cobra image or invalid stack")
+    }
+    if code == cobra_lang::FUEL {
+        return format!("LimitError: instruction budget exhausted")
+    }
+    if code == cobra_lang::ASSERTION {
+        return format!("AssertionError: condition was false")
+    }
+    if code == cobra_lang::TRUE_DIVISION {
+        return format!("SyntaxError: use // for integer division")
+    }
+    if code == cobra_lang::NO_RETURN {
+        return format!(
+            "TypeError: function reached the end without returning a value",
+        )
+    }
+    if code == cobra_lang::ARITY {
+        return format!("TypeError: wrong number of arguments")
+    }
+    format!("SyntaxError: unexpected token or incomplete statement")
+}
+
+pub(ingot) fn report(_ src: MemSpan, _ error: Fault) -> i32 uses (err: mut Stderr) {
+    var line: usize = 1
+    var start: usize = 0
+    var at: usize = 0
+    while at < error.at && at < src.len() {
+        if src[at] == 10 {
+            line += 1
+            start = at + 1
+        }
+        at += 1
+    }
+    var end = at
+    while end < src.len() && src[end] != 10 && src[end] != 13 {
+        end += 1
+    }
+    var pad = MemBuffer::empty()
+    for _ in start .. at {
+        pad.push(32)
+    }
+    eprintln!("line ", line, ", column ", at - start + 1)
+    eprintln!("    ", src.slice(offset: start, len: end - start))
+    eprintln!("    ", pad, "^")
+    eprintln!(message(error.code))
+    1
+}

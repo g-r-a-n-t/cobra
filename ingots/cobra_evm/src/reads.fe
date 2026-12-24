@@ -1,0 +1,80 @@
+#![cfg(target = "evm")]
+use std::evm::{Address, Ctx, Call}
+use cobra_lang::Fault
+use cobra_lang::ethereum::{self as eth, TokenRead}
+
+pub(ingot) fn read(_ q: eth::Query) -> Result<Fault, u256> uses (ctx: Ctx, call: Call) {
+    let id = q.id
+    if id == eth::BLOCK_NUMBER {
+        return Ok(ctx.block_number())
+    }
+    if id == eth::TIMESTAMP {
+        return Ok(ctx.timestamp().as_seconds())
+    }
+    if id == eth::BASE_FEE {
+        return Ok(ctx.basefee())
+    }
+    if id == eth::GAS_LIMIT {
+        return Ok(ctx.gaslimit())
+    }
+    if id == eth::CHAIN_ID {
+        return Ok(ctx.chainid())
+    }
+    if id == eth::GAS_PRICE {
+        return Ok(ctx.gasprice())
+    }
+
+    let addr = Address::new(q.target)
+    if id == eth::BALANCE {
+        return Ok(ctx.balance(addr).as_wei())
+    }
+    if id == eth::HAS_CODE {
+        return Ok(ctx.extcodesize(addr))
+    }
+
+    let failed = Fault { code: cobra_lang::READ_FAILED, at: q.at }
+    if ctx.extcodesize(addr) == 0 {
+        return Err(failed)
+    }
+    let gas: u256 = 100_000
+    var ret = MemBuffer::with_capacity(32)
+    let outcome = if id == eth::DECIMALS {
+        call.try_static_into(addr, gas, message: TokenRead::Decimals {}, ret: mut ret)
+    } else if id == eth::TOTAL_SUPPLY {
+        call.try_static_into(
+            addr,
+            gas,
+            message: TokenRead::TotalSupply {},
+            ret: mut ret,
+        )
+    } else if id == eth::OWNER_OF {
+        call.try_static_into(
+            addr,
+            gas,
+            message: TokenRead::Owner { id: q.first },
+            ret: mut ret,
+        )
+    } else {
+        let owner = Address::new(q.first)
+        if id == eth::BALANCE_OF {
+            call.try_static_into(
+                addr,
+                gas,
+                message: TokenRead::Balance { owner },
+                ret: mut ret,
+            )
+        } else if id == eth::MULTI_BALANCE {
+            let message = TokenRead::MultiBalance { owner, id: q.second }
+            call.try_static_into(addr, gas, message, ret: mut ret)
+        } else if id == eth::ALLOWANCE || id == eth::APPROVED {
+            let message = TokenRead::Allowance { owner, spender: Address::new(q.second) }
+            call.try_static_into(addr, gas, message, ret: mut ret)
+        } else {
+            return Err(failed)
+        }
+    }
+    if !outcome.success() || outcome.returndata_len() != 32 {
+        return Err(failed)
+    }
+    Ok(ret.span().word_at(0))
+}

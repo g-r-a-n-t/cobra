@@ -1,0 +1,131 @@
+use super::{expect, flag, fails, displays}
+
+#[test]
+fn range_bounds() {
+    expect("sum(range(5, -3, -2))", 8)
+    expect("sum(range(-1))", 0)
+    expect("sum(range(6, 1))", 0)
+    expect("s = 3\nfor x in range(2, 7, 2):\n  s *= x\ns", 144)
+    expect("x = 10\nwhile x > 0:\n    x -= 3\nx", -2)
+    fails("sum(range(1, 2, 0))", ingot::ZERO_STEP)
+    fails("for i in range(0):\n  i\ni", ingot::NAME)
+}
+
+#[test]
+fn generator_reductions() {
+    expect("sum(x * x for x in range(10) if x % 2)", 165)
+    expect("x = 5\ny = sum(x for x in range(x))\nx + y", 15)
+    expect("sum(sum(i+j for j in range(i)) for i in range(4))", 18)
+    flag("any(x == 0 or 1 // x for x in range(3))", true)
+    flag("any(1 // (2-x) for x in range(1, 4))", true)
+    flag("all(3 // (1-x) < 0 for x in range(3))", false)
+    flag("any(1 // (n-1) for n in [0,2,1] if n)", true)
+    flag("all(n for n in [0,1] if n > 1)", true)
+    flag("all(range(0))", true)
+    flag("any(range(0))", false)
+    fails("sum(i for i in range(2))\ni", ingot::NAME)
+}
+
+#[test]
+fn loop_control() {
+    // The first jump of each kind still has to work after a later one
+    // has been compiled. A continued range advances exactly once.
+    expect(
+        "s=0\nfor i in range(9, 0, -1):\n  if i==9:\n    continue\n  if i==7:\n    continue\n  if i==5:\n    break\n  if i==3:\n    break\n  s+=i\nelse:\n  assert False\ns",
+        14,
+    )
+    expect(
+        "i=0\nwhile i<4:\n  i+=1\n  if i<3:\n    continue\n  if i==4:\n    break\nelse:\n  assert False\ni",
+        4,
+    )
+    expect("for i in []:\n  break\nelse:\n  42", 42)
+    expect("while False:\n  break\nelse:\n  42", 42)
+    expect("for i in 'Fe':\n  continue\nelse:\n  len(i)", 1)
+    expect("7\nwhile True:\n  break", 7)
+    fails("while True:\n  continue", ingot::FUEL)
+    fails(
+        "for i in range(0,0,0):\n  break\nelse:\n  42",
+        ingot::ZERO_STEP,
+    )
+}
+
+#[test]
+fn enumerate_loops() {
+    expect(
+        "s=0\nfor i,x in enumerate(range(8,0,-2),-1):\n  if i == 0:\n    continue\n  s += i*x\n  if i == 1:\n    break\nelse:\n  s = 100\ns",
+        -4,
+    )
+    expect(
+        "i=9\nx=2\nfor i,x in enumerate([]):\n  x=100\nelse:\n  x+=i\nx",
+        11,
+    )
+    // A body assignment cannot change the next index. On normal exit the
+    // target names remain bound to the values from the last iteration.
+    expect(
+        "for i,x in enumerate([3,5,7],1):\n  if x<7:\n    i=100\ni*10+x",
+        37,
+    )
+    expect(
+        "def start():\n  state.n+=1\n  return 3\ns=sum(i for i,x in enumerate('abc',start()))\ns*10+state.n",
+        121,
+    )
+}
+
+#[test]
+fn enumerate_comprehensions() {
+    displays(
+        "i=5\nx=[2,4]\npairs=[[i,x] for i,x in enumerate(x,i)]\n[pairs,i,x]",
+        "[[[5, 2], [6, 4]], 5, [2, 4]]",
+    )
+    displays("{c:i for i,c in enumerate('aba')}", "{'a': 2, 'b': 1}")
+    flag("any(10//x for i,x in enumerate([1,0]) if i>=0)", true)
+    fails("pairs=[x for i,x in enumerate([3])]\ni", ingot::NAME)
+    fails("[x for i,x in enumerate([], 'bad')]", ingot::TYPE_ERROR)
+    fails("for i,x in [1,2]:\n  x", ingot::TYPE_ERROR)
+    fails("[x for i,x in enumerate([3],0,1)]", ingot::SYNTAX)
+}
+
+#[test]
+fn enumerate_limits() {
+    // The maximum index works until the next item is actually requested.
+    flag(
+        "m=~(-1<<255)\nall(i==m for i,x in enumerate([7],m))",
+        true,
+    )
+    flag(
+        "m=~(-1<<255)\nany(i==m for i,x in enumerate(range(2),m))",
+        true,
+    )
+    fails(
+        "m=~(-1<<255)\n[i for i,x in enumerate([7,8],m)]",
+        ingot::OVERFLOW,
+    )
+}
+
+#[test]
+fn nested_loop_control() {
+    // An inner loop's else belongs to the enclosing loop for control flow.
+    expect(
+        "s=0\nfor i in [0,1,2,3]:\n  for j in range(i):\n    break\n  else:\n    continue\n  s+=i\n  if i==2:\n    break\ns",
+        3,
+    )
+    expect(
+        "for i in range(3):\n  while False:\n    continue\n  else:\n    break\nelse:\n  assert False\ni",
+        0,
+    )
+    expect(
+        "def first(xs):\n  for x in xs:\n    if x>0:\n      break\n  else:\n    return 0\n  return x\nfirst([-1,42,7])+first([])",
+        42,
+    )
+}
+
+#[test]
+fn loop_syntax() {
+    fails("break", ingot::SYNTAX)
+    fails("if False:\n  continue", ingot::SYNTAX)
+    fails("def f():\n  break", ingot::SYNTAX)
+    fails("for i in []:\n  break\nelse:\n  continue", ingot::SYNTAX)
+    fails("while False:\n  continue\nelse:\n  break", ingot::SYNTAX)
+    fails("while True:\n  break 1", ingot::SYNTAX)
+    fails("for i in []:\n  continue\nbreak", ingot::SYNTAX)
+}

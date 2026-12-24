@@ -1,0 +1,42 @@
+#![cfg(target = "evm")]
+use std::abi::Bytes
+use cobra_lang::compile
+use ingot::CobraError
+
+pub msg CompilerApi {
+    #[selector = sol("compile(bytes)")]
+    Compile { source: Bytes } -> Bytes,
+    #[selector = sol("assemble(bytes)")]
+    Assemble { source: Bytes } -> Bytes,
+}
+
+// Keep the bytecode and source map separate on the wire. Only source
+// evaluation needs a map, and the bytecode stays portable.
+pub contract CobraCompiler {
+    recv CompilerApi {
+        Compile { source } -> Bytes {
+            match compile(source.span()) {
+                Ok(program) => Bytes::from_payload(source: program.image.span()),
+                Err(e) => revert_error(CobraError { code: e.code, at: e.at as u256 }),
+            }
+        }
+        Assemble { source } -> Bytes {
+            let program = match compile(source.span()) {
+                Ok(p) => p,
+                Err(e) => revert_error(CobraError { code: e.code, at: e.at as u256 }),
+            }
+            let len = program.image.len()
+            var packet = MemBuffer::new(2 + len + 2 * program.offsets.len())
+            packet.write_be<u16>(offset: 0, value: len.downcast_unchecked())
+            packet.span().slice(offset: 2, len: len).copy_from(program.image.span())
+            for i in 0 .. program.offsets.len() {
+                packet
+                    .write_be<u16>(
+                        offset: 2 + len + i * 2,
+                        value: program.offsets[i].downcast_unchecked(),
+                    )
+            }
+            Bytes::from_payload(source: packet.span())
+        }
+    }
+}

@@ -1,0 +1,162 @@
+#![cfg(target = "evm")]
+use std::abi::Bytes
+use std::evm::{Address, Call, Ctx}
+use cobra_lang::{Context, Fault, Value, Prepared, DEFAULT_FUEL}
+use ingot::reads::read
+pub use compiler::{CompilerApi, CobraCompiler}
+
+// Both result formats share one instantiation of the interpreter.
+fn interpret(_ work: mut Prepared) -> Result<Fault, cobra_lang::Output>
+uses (ctx: Ctx, call: Call)
+{
+    cobra_lang::interpret(mut work, context(), DEFAULT_FUEL, read)
+}
+
+fn scalar(_ work: mut Prepared) -> Result<Fault, Value>
+uses (ctx: Ctx, call: Call)
+{
+    interpret(mut work)?.scalar()
+}
+
+fn run(_ image: MemSpan) -> Result<Fault, Value> uses (ctx: Ctx, call: Call) {
+    var work = cobra_lang::prepare(image)?
+    scalar(mut work)
+}
+
+fn display(_ image: MemSpan) -> Result<Fault, MemBuffer>
+uses (ctx: Ctx, call: Call)
+{
+    var work = cobra_lang::prepare(image)?
+    Ok(interpret(mut work)?.display())
+}
+
+#[error]
+pub struct CobraError { pub code: u8, pub at: u256 }
+
+pub msg Script {
+    #[selector = sol("compile(bytes)")]
+    Compile { source: Bytes } -> Bytes,
+    #[selector = sol("eval(bytes)")]
+    Eval { source: Bytes } -> (u8, i256),
+    #[selector = sol("execute(bytes)")]
+    Execute { image: Bytes } -> (u8, i256),
+    #[selector = sol("evalRepr(bytes)")]
+    EvalRepr { source: Bytes } -> Bytes,
+    #[selector = sol("executeRepr(bytes)")]
+    ExecuteRepr { image: Bytes } -> Bytes,
+    #[selector = sol("preview(bytes)")]
+    Preview { image: Bytes } -> (u8, i256),
+    #[selector = sol("commit(bytes)")]
+    Commit { image: Bytes } -> (u8, i256),
+}
+
+fn result(_ value: Result<Fault, Value>) -> (u8, i256) {
+    match value {
+        Ok(v) => (v.kind, v.number),
+        Err(e) => revert_error(CobraError { code: e.code, at: e.at as u256 }),
+    }
+}
+
+fn context() -> Context uses (ctx: Ctx) {
+    Context {
+        sender: ctx.caller().word().downcast_unchecked(),
+        address: ctx.address().word().downcast_unchecked(),
+    }
+}
+
+fn assembled(_ compiler: Address, _ source: own Bytes) -> Bytes
+uses (ctx: Ctx, call: Call)
+{
+    call.static(
+        addr: compiler,
+        gas: ctx.gas(),
+        message: CompilerApi::Assemble { source },
+    )
+}
+
+fn mapped(_ data: MemSpan, _ e: Fault) -> CobraError {
+    let index = 2 + (data.read_be<u16>(0) as usize) + 2 * e.at
+    let at = if index + 2 <= data.len() {
+        data.read_be<u16>(index) as u256
+    } else {
+        0
+    }
+    CobraError { code: e.code, at }
+}
+
+// Bind every key to the immediate EVM caller. Programs never supply an
+// owner address, a storage slot or a callback to execute during a write.
+fn staged(_ image: MemSpan) -> Prepared
+uses (ctx: Ctx, records: StorageMap<(Address, u256), i256>)
+{
+    var work = match cobra_lang::prepare(image) {
+        Ok(prepared) => prepared,
+        Err(e) => revert_error(CobraError { code: e.code, at: e.at as u256 }),
+    }
+    let owner = ctx.caller()
+    for i in 0 .. work.field_count() {
+        let current = records.get(key: (owner, work.field(i).key))
+        work.load_field(i, current)
+    }
+    work
+}
+
+pub contract Cobra uses (ctx: Ctx, call: Call) {
+    mut compiler: Address,
+    mut records: StorageMap<(Address, u256), i256>,
+
+    init(target: Address) uses (mut compiler) { compiler = target }
+
+    recv Script {
+        Compile { source } -> Bytes uses (compiler, ctx, call) {
+            call.static(
+                addr: compiler,
+                gas: ctx.gas(),
+                message: CompilerApi::Compile { source },
+            )
+        }
+        Eval { source } -> (u8, i256) uses (compiler, ctx, call) {
+            let packet = assembled(compiler, source)
+            match run(
+                packet.span().slice(offset: 2, len: packet.span().read_be<u16>(0) as usize),
+            ) {
+                Ok(v) => (v.kind, v.number),
+                Err(e) => revert_error(mapped(packet.span(), e)),
+            }
+        }
+        EvalRepr { source } -> Bytes uses (compiler, ctx, call) {
+            let packet = assembled(compiler, source)
+            match display(
+                packet.span().slice(offset: 2, len: packet.span().read_be<u16>(0) as usize),
+            ) {
+                Ok(text) => Bytes::from_payload(source: text.span()),
+                Err(e) => revert_error(mapped(packet.span(), e)),
+            }
+        }
+        ExecuteRepr { image } -> Bytes uses (ctx, call) {
+            match display(image.span()) {
+                Ok(text) => Bytes::from_payload(source: text.span()),
+                Err(e) => revert_error(CobraError { code: e.code, at: e.at as u256 }),
+            }
+        }
+        Preview { image } -> (u8, i256) uses (ctx, call, records) {
+            var work = staged(image.span())
+            result(scalar(mut work))
+        }
+        Commit { image } -> (u8, i256) uses (ctx, call, mut records) {
+            var work = staged(image.span())
+            let answer = result(scalar(mut work))
+            let owner = ctx.caller()
+            for i in 0 .. work.field_count() {
+                let field = work.field(i)
+                if field.value != field.original {
+                    records.set(key: (owner, field.key), value: field.value)
+                }
+            }
+            answer
+        }
+        Execute { image } -> (u8, i256) uses (ctx, call) {
+            result(run(image.span()))
+        }
+    }
+}

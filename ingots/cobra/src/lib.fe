@@ -1,0 +1,103 @@
+#![cfg(target = "native")]
+use std::io::{Stdout, Stderr, Stdin, Write}
+use std::env::Args
+use std::fs::{Fs, OpenOptions}
+use cobra_lang::{Context, compile, DEFAULT_FUEL}
+use ingot::diagnostics::{report, message}
+use ingot::shell::{shell, show}
+
+fn help() uses (out: mut Stdout) {
+    println!(
+        "Cobra 0.1  |  a Python-like scripting language for the EVM",
+    )
+    println!("  cobra                        interactive shell")
+    println!("  cobra -c 'bps(0.025 ether, 30)'")
+    println!("  cobra -c 'sum(range(100))'")
+    println!(
+        "  cobra script.cobra           run source (use - for stdin)",
+    )
+    println!("  cobra compile script.cobra script.cob")
+    println!("  cobra run script.cob")
+}
+
+pub fn main() -> i32
+uses (args: Args, fs: mut Fs, input: mut Stdin, out: mut Stdout, err: mut Stderr)
+{
+    let count = args.count()
+    if count == 1 {
+        return shell()
+    }
+    if args.get(1) == "--help" {
+        help()
+        return 0
+    }
+    let mode = args.get(1)
+    let building = mode == "compile"
+    let replay = mode == "run"
+    let literal = mode == "-c"
+    let required: usize = if building {
+        4
+    } else if literal || replay { 3 } else { 2 }
+    if count != required {
+        help()
+        return 2
+    }
+    let path = args.get(if required == 2 { 1 } else { 2 })
+    var src = MemBuffer::empty()
+    if literal {
+        src.extend_from(path.span())
+    } else if path == "-" {
+        std::io::read_to_end(mut src)
+    } else {
+        match fs.read(path) {
+            Ok(bytes) => src = bytes,
+            Err(e) => {
+                eprintln!(path, ": ", e)
+                return 1
+            },
+        }
+    }
+    if building {
+        let dest = args.get(3)
+        if path.span() == dest.span() {
+            eprintln!("Input and output paths must differ")
+            return 2
+        }
+        match compile(src.span()) {
+            Err(error) => {
+                return report(src.span(), error)
+            },
+            Ok(program) => {
+                // Exclusive creation also protects source files reached by aliases.
+                let options = OpenOptions::new().write(true).create_new(true)
+                var file = match fs.open_with(dest, options) {
+                    Ok(handle) => handle,
+                    Err(e) => {
+                        eprintln!(dest, ": ", e)
+                        return 1
+                    },
+                }
+                if let Err(e) = file.write_all(program.image.span()) {
+                    eprintln!(dest, ": ", e)
+                    return 1
+                }
+                return 0
+            },
+        }
+    }
+    let ctx = Context::empty()
+    if replay {
+        match cobra_lang::execute_repr(src.span(), ctx, DEFAULT_FUEL) {
+            Ok(value) => show(value),
+            Err(error) => {
+                eprintln!("instruction ", error.at, ": ", message(error.code))
+                1
+            },
+        }
+    } else {
+        match cobra_lang::eval_repr(src.span(), ctx, DEFAULT_FUEL) {
+            Ok(value) => show(value),
+            Err(error) => report(src.span(), error),
+        }
+    }
+}

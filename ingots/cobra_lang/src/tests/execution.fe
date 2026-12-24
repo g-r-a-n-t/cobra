@@ -1,0 +1,159 @@
+use super::{must, expect, fails, malformed, compile, eval, execute, Context, DEFAULT_FUEL}
+
+#[test]
+fn control() {
+    expect(
+        "total = 0\nfor i in range(10):\n    if i % 2 == 0:\n        total += i\ntotal",
+        20,
+    )
+    expect("False and 1 // 0 or 42", 42)
+}
+
+#[test]
+fn calls_and_recursion() {
+    expect(
+        "def fact(n):\n    if n <= 1:\n        return 1\n    return n * fact(n-1)\nfact(10)",
+        3628800,
+    )
+    expect(
+        "def delta(x, y):\n    return x-y\nx = 8\ndelta(13,delta(x,2)) + x",
+        15,
+    )
+    expect(
+        "def square(n):\n    return n * n\ndef twice(n):\n    return square(n) * 2\ntwice(3)",
+        18,
+    )
+    expect("def zero():\n    return 0\nzero()", 0)
+    fails("def bad():\n    return bad()\nbad()", ingot::LIMIT)
+    fails("def f(a):\n    return a\nf()", ingot::ARITY)
+    fails(
+        "def f(n):\n    if n:\n        x = 1\n    return x\nf(1)\nf(0)",
+        ingot::NAME,
+    )
+    fails("def f():\n    x = 1\nf()", ingot::NO_RETURN)
+}
+
+#[test]
+fn indentation_and_diagnostics() {
+    expect(
+        "# note\r\nx = 1 # comment\r\nif x:\r\n  # a blank line follows\r\n\r\n  x += 2\r\nx",
+        3,
+    )
+    fails("if True:\nprint", ingot::INDENT)
+    fails("if True:\n    4\n  5", ingot::INDENT)
+    fails("if True:\n\t42", ingot::INDENT)
+    fails("x = 1__0", ingot::SYNTAX)
+    fails("msg.address", ingot::NAME)
+    fails("assert 2 == 3", ingot::ASSERTION)
+    let src = format!("n = 1\n9 // (n - 1)")
+    let Err(e) = eval(src.span(), Context::empty(), 100) else {
+        core::panic_code(1)
+    }
+    assert!(e.code == ingot::ZERO_DIVISION && e.at == 8)
+}
+
+#[test]
+fn budget_and_context() {
+    let input = format!("while True:\n    1")
+    let Err(e) = eval(input.span(), Context::empty(), 19) else {
+        core::panic_code(1)
+    }
+    assert!(e.code == ingot::FUEL)
+    let query = format!("msg.sender - self.address")
+    let code = must(compile(query.span()))
+    let a = must(
+        execute(code.image.span(), Context { sender: 9, address: 2 }, 10),
+    )
+    let b = must(
+        execute(code.image.span(), Context { sender: 2, address: 9 }, 10),
+    )
+    assert!(a.number == 7 && b.number == -7)
+}
+
+#[test]
+fn reject_malformed_images() {
+    var raw = MemBuffer::new(7)
+    malformed(raw)
+    raw[0] = 67
+    raw[1] = 66
+    raw[2] = 1
+    raw[3] = 1
+    malformed(raw)
+    raw[3] = 0
+    raw[4] = 255
+    malformed(raw)
+    raw[4] = ingot::op::ADD
+    malformed(raw)
+    raw[4] = ingot::op::BIG
+    malformed(raw)
+    raw[4] = ingot::op::JUMP
+    raw[6] = 2
+    malformed(raw)
+    raw[4] = ingot::op::LOAD
+    raw[6] = 64
+    malformed(raw)
+    raw[4] = ingot::op::CALL
+    raw[6] = 0
+    malformed(raw)
+    raw[4] = ingot::op::RETURN
+    malformed(raw)
+    raw.truncate(6)
+    malformed(raw)
+}
+
+#[test]
+fn name_lookup() {
+    // Long names must stay distinct even when only the last byte differs.
+    expect(
+        "def abcdefghijklmnopqrstuvwxyz12345a():\n  return 3\ndef abcdefghijklmnopqrstuvwxyz12345b():\n  return 7\nabcdefghijklmnopqrstuvwxyz12345a() * 10 + abcdefghijklmnopqrstuvwxyz12345b()",
+        37,
+    )
+    // A user function takes precedence over a built-in with the same name.
+    expect("def sum(x):\n  return x + 1\nsum(41)", 42)
+    expect("State = 7\nstate.has_code = 2\nState + state.has_code", 9)
+    fails("erc721.decimals(1)", ingot::NAME)
+    fails("erc20.owner_of(1, 2)", ingot::NAME)
+    fails("erc20.balance_of_extra(1, 2)", ingot::NAME)
+    fails("1 Ether", ingot::SYNTAX)
+}
+
+#[test]
+fn state_fields() {
+    expect("state.missing", 0)
+    expect(
+        "state.n = -2\nstate.n *= 4\nstate.next += state.n\nstate.next",
+        -8,
+    )
+    expect(
+        "def bump(x):\n    state.n += x\n    return state.n\nbump(4) + bump(5)",
+        13,
+    )
+    expect("state.a = 3\nstate.aa = 7\nstate.a * 10 + state.aa", 37)
+    expect(
+        "state.abcdefghijklmnopqrstuvwxy123456 = 2\nstate.abcdefghijklmnopqrstuvwxy123456",
+        2,
+    )
+    fails("state.abcdefghijklmnopqrstuvwxy1234567", ingot::LIMIT)
+    fails("state.x = True", ingot::TYPE_ERROR)
+    fails("state.x = [1]", ingot::TYPE_ERROR)
+    fails("state.x = 'bad'", ingot::TYPE_ERROR)
+    fails(
+        "state.a + state.b + state.c + state.d + state.e + state.f + state.g + state.h + state.i + state.j + state.k + state.l + state.m + state.n + state.o + state.p + state.q",
+        ingot::LIMIT,
+    )
+    let source = format!("state.score += 1\nstate.score")
+    var program = must(compile(source.span()))
+    assert!(
+        program.image[4] == 5 && program.image[5] == 115 && program.image[10] == 0,
+    )
+    let a = must(
+        execute(program.image.span(), Context::empty(), DEFAULT_FUEL),
+    )
+    let b = must(
+        execute(program.image.span(), Context::empty(), DEFAULT_FUEL),
+    )
+    assert!(a.number == 1 && b.number == 1)
+    // The first instruction cannot access a field past the constant pool.
+    program.image[4 + 32 * 2 + 2] = 2
+    malformed(program.image)
+}

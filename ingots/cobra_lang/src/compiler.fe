@@ -1,0 +1,232 @@
+use ingot::{Fault, Context, Value, SYNTAX, INDENT, LIMIT, MAX_SLOTS, MAX_CODE, execute, op}
+use ingot::lexer as lex
+use ingot::lexer::Token
+
+/// Source locations stay with the compiler. Only the image is needed to replay.
+pub struct Program { pub image: MemBuffer, pub offsets: MemVec<usize> }
+
+impl Program {
+    pub(ingot) fn locate(self, _ e: Fault) -> Fault {
+        let at = if e.at < self.offsets.len() {
+            self.offsets[e.at]
+        } else {
+            0
+        }
+        Fault { code: e.code, at }
+    }
+}
+
+struct Function { name: Token, entry: usize, arity: usize }
+impl Copy for Function {}
+
+struct Iteration { base: usize, sequence: bool, position: Option<usize>, offset: Option<usize> }
+
+struct Targets { first: usize, width: usize }
+impl Copy for Targets {}
+
+// Each unpatched jump holds the previous jump of its kind in its operand.
+// Zero ends a chain because a loop's test always precedes its body.
+struct LoopJumps { breaks: usize, continues: usize }
+impl Copy for LoopJumps {}
+
+struct Compiler {
+    source: MemBuffer,
+    tokens: MemVec<Token>,
+    last_if: usize,
+    pos: usize,
+    names: MemVec<Token>,
+    functions: MemVec<Function>,
+    first: usize,
+    inside: bool,
+    loop_jumps: Option<LoopJumps>,
+    pool: MemBuffer,
+    code: MemBuffer,
+    offsets: MemVec<usize>,
+}
+
+pub fn compile(_ source: MemSpan) -> Result<Fault, Program> {
+    let (tokens, last_if) = lex::scan(source)?
+    var c = Compiler {
+        source: MemBuffer::from_span(source),
+        tokens,
+        last_if,
+        pos: 0,
+        names: MemVec::new(),
+        functions: MemVec::new(),
+        first: 0,
+        inside: false,
+        loop_jumps: None,
+        pool: MemBuffer::empty(),
+        code: MemBuffer::empty(),
+        offsets: MemVec::new(),
+    }
+    c.lines(0)?
+    if c.pc() == 0 {
+        return Err(Fault { code: SYNTAX, at: 0 })
+    }
+    if c.pc() > MAX_CODE {
+        return Err(Fault { code: LIMIT, at: source.len() })
+    }
+    let n = c.pool.len() / 32
+    var image = MemBuffer::with_capacity(4 + c.pool.len() + c.code.len())
+    image.push(67)
+    image.push(66)
+    image.push(1)
+    image.push(n.downcast_unchecked())
+    image.extend_from(c.pool.span())
+    image.extend_from(c.code.span())
+    Ok(Program { image, offsets: c.offsets })
+}
+
+pub fn eval(_ source: MemSpan, _ ctx: Context, _ fuel: usize) -> Result<Fault, Value> {
+    let program = compile(source)?
+    match execute(program.image.span(), ctx, fuel) {
+        Ok(value) => Ok(value),
+        Err(e) => Err(program.locate(e)),
+    }
+}
+
+pub fn eval_repr(_ source: MemSpan, _ ctx: Context, _ fuel: usize) -> Result<Fault, MemBuffer> {
+    let program = compile(source)?
+    match ingot::vm::execute_repr(program.image.span(), ctx, fuel) {
+        Ok(value) => Ok(value),
+        Err(e) => Err(program.locate(e)),
+    }
+}
+
+impl Compiler {
+    fn token(self) -> Token {
+        self.tokens[self.pos]
+    }
+    fn kind(self) -> u8 {
+        self.tokens[self.pos].kind
+    }
+    fn take(mut self, _ kind: u8) -> bool {
+        if self.kind() != kind {
+            return false
+        }
+        self.pos += 1
+        true
+    }
+    fn expect(mut self, _ kind: u8) -> Result<Fault, ()> {
+        if self.take(kind) {
+            return Ok(())
+        }
+        let code = if kind == lex::IN || self.kind() == lex::IN {
+            INDENT
+        } else {
+            SYNTAX
+        }
+        Err(Fault { code, at: self.token().at })
+    }
+    // An empty name reserves a private slot, inaccessible from source.
+    fn allocate(mut self, _ t: Token) -> Result<Fault, usize> {
+        let slot = self.names.len() - self.first
+        if slot >= MAX_SLOTS {
+            return Err(Fault { code: LIMIT, at: t.at })
+        }
+        self.names.push(t)
+        Ok(slot)
+    }
+    fn slot(mut self, _ t: Token) -> Result<Fault, usize> {
+        let name = self.source.slice(offset: t.at, len: t.end - t.at)
+        var i = self.names.len()
+        while i > self.first {
+            i -= 1
+            let other = self.names[i]
+            if name == self.source.slice(offset: other.at, len: other.end - other.at) {
+                return Ok(i - self.first)
+            }
+        }
+        // A read from an uninitialized slot fails only if it actually runs.
+        // False and undefined_name must short-circuit without a name error.
+        self.allocate(t)
+    }
+    fn pc(self) -> usize {
+        self.offsets.len()
+    }
+    fn emit(mut self, _ tag: u8, _ arg: usize, _ at: usize) {
+        self.code.push(tag)
+        self.code.push((arg / 256).downcast_unchecked())
+        self.code.push((arg % 256).downcast_unchecked())
+        self.offsets.push(at)
+    }
+    // Return the instruction index so its operand can be filled in later.
+    fn placeholder(mut self, _ tag: u8, _ at: usize) -> usize {
+        let pc = self.pc()
+        self.emit(tag, 0, at)
+        pc
+    }
+    fn patch(mut self, _ instruction: usize) {
+        self.set_operand(instruction, self.pc())
+    }
+    fn set_operand(mut self, _ instruction: usize, _ target: usize) {
+        self.code.write_be<u16>(
+                offset: instruction * 3 + 1,
+                value: target.downcast_unchecked(),
+            )
+    }
+    fn patch_chain(mut self, _ head: usize, _ target: usize) {
+        var jump = head
+        while jump != 0 {
+            let previous = self.code.span().read_be<u16>(jump * 3 + 1)
+            self.set_operand(jump, target)
+            jump = previous as usize
+        }
+    }
+    fn literal(mut self, _ t: Token) -> Result<Fault, ()> {
+        let n = t.number()
+        if n <= 65535 {
+            self.emit(op::SMALL, n.downcast_unchecked(), t.at)
+        } else {
+            let offset = self.pool.len()
+            if offset / 32 == 255 {
+                return Err(Fault { code: LIMIT, at: t.at })
+            }
+            self.pool.resize(offset + 32)
+            self.pool.write_be<i256>(offset: offset, value: n)
+            self.emit(op::BIG, offset / 32, t.at)
+        }
+        Ok(())
+    }
+
+    // Text uses length-prefixed, word-aligned entries in the constant pool.
+    fn text_literal(mut self, _ t: Token) -> Result<Fault, ()> {
+        let offset = self.pool.len()
+        self.pool.push(0)
+        var i = t.at + 1
+        while i + 1 < t.end {
+            var b = self.source[i]
+            if b == 92 {
+                i += 1
+                let c = self.source[i]
+                b = if c == 110 {
+                    10
+                } else if c == 114 {
+                    13
+                } else if c == 116 { 9 } else { c }
+            }
+            self.pool.push(b)
+            i += 1
+        }
+        let n = self.pool.len() - offset - 1
+        if n > 255 || self.pool.len() > 255 * 32 {
+            return Err(Fault { code: LIMIT, at: t.at })
+        }
+        self.pool.write_be<u8>(offset: offset, value: n.downcast_unchecked())
+        self.pool.resize((self.pool.len() + 31) / 32 * 32)
+        self.emit(op::TEXT, offset / 32, t.at)
+        Ok(())
+    }
+
+    fn find_function(self, _ t: Token) -> Option<Function> {
+        let name = self.source.slice(offset: t.at, len: t.end - t.at)
+        for i in 0 .. self.functions.len() {
+            let f = self.functions[i]
+            if name == self.source.slice(offset: f.name.at, len: f.name.end - f.name.at) {
+                return Some(f)
+            }
+        }
+        None
+    }
+}

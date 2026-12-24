@@ -1,0 +1,355 @@
+use super::Compiler
+use ingot::lexer as lex
+use ingot::{Fault, op, NAME, SYNTAX, LIMIT, ARITY}
+use ingot::lexer::Token
+use ingot::ethereum as eth
+use super::operators::{COMPARISON_PREC, UNARY_PREC, infix, is_comparison}
+
+impl Compiler {
+    fn extension(mut self, _ id: usize, _ at: usize, _ depth: usize) -> Result<Fault, ()> {
+        let n = eth::arity(id)
+        if n > 0 {
+            for i in 0 .. n {
+                if self.kind() == lex::CLOSE || (i > 0 && !self.take(lex::COMMA)) {
+                    return Err(Fault { code: ARITY, at })
+                }
+                self.expr(depth + 1)?
+            }
+            if self.kind() == lex::COMMA {
+                return Err(Fault { code: ARITY, at })
+            }
+            self.expect(lex::CLOSE)?
+        }
+        self.emit(op::BUILTIN, id, at)
+        Ok(())
+    }
+
+    fn builtin(mut self, _ name: lex::Name, _ at: usize, _ depth: usize) -> Result<Fault, ()> {
+        let tag = match name {
+            "sum" => op::ADD,
+            "any" => op::OR,
+            "all" => op::AND,
+            "len" => op::LEN,
+            "abs" => op::ABS,
+            "min" => op::MIN,
+            "max" => op::MAX,
+            _ => {
+                let Some(id) = helper(name) else {
+                    return Err(Fault { code: NAME, at })
+                }
+                return self.extension(id, at, depth)
+            },
+        }
+        if tag == op::ADD || tag == op::OR || tag == op::AND {
+            let clause = self.clause(lex::FOR)
+            self.reduce(tag, at, depth, clause)?
+        } else if tag == op::MIN || tag == op::MAX {
+            self.expr(depth + 1)?
+            self.expect(lex::COMMA)?
+            while true {
+                self.expr(depth + 1)?
+                self.emit(tag, 0, at)
+                if !self.take(lex::COMMA) {
+                    break
+                }
+            }
+        } else {
+            self.expr(depth + 1)?
+            self.emit(tag, 0, at)
+        }
+        self.expect(lex::CLOSE)
+    }
+
+    fn collection(mut self, _ t: Token, _ depth: usize) -> Result<Fault, ()> {
+        let dict = t.kind == lex::LBRACE
+        let close = if dict { lex::RBRACE } else { lex::RBRACKET }
+        self.emit(if dict { op::DICT } else { op::LIST }, 0, t.at)
+        let combine = if dict { op::PUT } else { op::APPEND }
+        let clause = self.clause(lex::FOR)
+        if clause.is_some() {
+            self.reduce(combine, t.at, depth, clause)?
+        } else {
+            while self.kind() != close {
+                self.expr(depth + 1)?
+                if dict {
+                    self.expect(lex::COLON)?
+                    self.expr(depth + 1)?
+                }
+                self.emit(combine, 0, t.at)
+                if !self.take(lex::COMMA) {
+                    break
+                }
+            }
+        }
+        self.expect(close)?
+        self.emit(op::FINISH, 0, t.at)
+        Ok(())
+    }
+
+    fn subscript(mut self, _ at: usize, _ depth: usize) -> Result<Fault, ()> {
+        // One bit per supplied slice component, in evaluation order.
+        var mask: usize = 0
+        if self.kind() != lex::COLON {
+            self.values(depth + 1, lex::RBRACKET, 0, at)?
+            if self.take(lex::RBRACKET) {
+                self.emit(op::INDEX, 0, at)
+                return Ok(())
+            }
+            mask = 1
+        }
+        self.expect(lex::COLON)?
+        if self.kind() != lex::COLON && self.kind() != lex::RBRACKET {
+            self.expr(depth + 1)?
+            mask += 2
+        }
+        if self.take(lex::COLON) && self.kind() != lex::RBRACKET {
+            self.expr(depth + 1)?
+            mask += 4
+        }
+        self.expect(lex::RBRACKET)?
+        self.emit(op::SLICE, mask, at)
+        Ok(())
+    }
+
+    fn reference(mut self, _ t: Token, _ depth: usize) -> Result<Fault, ()> {
+        // Account properties bind to arbitrary expressions, including locals.
+        // Leave these for the postfix loop, except when reading state fields.
+        let scope = t.word()
+        if self.kind() != lex::DOT
+            || (scope != "state" && property(self.tokens[self.pos + 1].word()).is_some()) {
+            let slot = self.slot(t)?
+            self.emit(op::LOAD, slot, t.at)
+            return Ok(())
+        }
+        self.pos += 1
+        let field = self.token()
+        self.expect(lex::WORD)?
+        let id = match (scope, field.word()) {
+            ("state", _) => {
+                let key = self.field_key(field)?
+                self.emit(op::STATE_LOAD, key, t.at)
+                return Ok(())
+            },
+            ("msg", "sender") => {
+                self.emit(op::SENDER, 0, t.at)
+                return Ok(())
+            },
+            ("self", "address") => {
+                self.emit(op::ADDRESS, 0, t.at)
+                return Ok(())
+            },
+            ("block", "number") => eth::BLOCK_NUMBER,
+            ("block", "timestamp") => eth::TIMESTAMP,
+            ("block", "basefee") => eth::BASE_FEE,
+            ("block", "gaslimit") => eth::GAS_LIMIT,
+            ("chain", "id") => eth::CHAIN_ID,
+            ("tx", "gasprice") => eth::GAS_PRICE,
+            ("erc20", "balance_of") | ("erc721", "balance_of") => eth::BALANCE_OF,
+            ("erc20", "allowance") => eth::ALLOWANCE,
+            ("erc20", "approved") => eth::APPROVED,
+            ("erc20", "decimals") => eth::DECIMALS,
+            ("erc20", "total_supply") => eth::TOTAL_SUPPLY,
+            ("erc721", "owner_of") => eth::OWNER_OF,
+            ("erc1155", "balance_of") => eth::MULTI_BALANCE,
+            _ => {
+                return Err(Fault { code: NAME, at: t.at })
+            },
+        }
+        if eth::arity(id) > 0 {
+            self.expect(lex::OPEN)?
+        }
+        self.extension(id, t.at, depth)
+    }
+
+    fn atom(mut self, _ level: u8, _ depth: usize) -> Result<Fault, ()> {
+        let t = self.token()
+        if self.take(lex::STRING) {
+            return self.text_literal(t)
+        }
+        if self.take(lex::LBRACKET) || self.take(lex::LBRACE) {
+            return self.collection(t, depth)
+        }
+        if self.take(lex::NUMBER) {
+            return self.literal(t)
+        }
+        if self.take(lex::TRUE) {
+            self.emit(op::TRUE, 0, t.at)
+        } else if self.take(lex::FALSE) {
+            self.emit(op::FALSE, 0, t.at)
+        } else if self.take(lex::OPEN) {
+            if self.take(lex::CLOSE) {
+                self.emit(op::TUPLE, 0, t.at)
+            } else {
+                self.values(depth + 1, lex::CLOSE, 0, t.at)?
+                self.expect(lex::CLOSE)?
+            }
+        } else if t.kind == lex::MINUS
+            || t.kind == lex::PLUS
+            || t.kind == lex::INVERT
+            || (level <= 3 && t.kind == lex::NOT) {
+            self.pos += 1
+            let tag = if t.kind == lex::MINUS {
+                op::NEG
+            } else if t.kind == lex::PLUS {
+                op::POS
+            } else if t.kind == lex::INVERT {
+                op::INVERT
+            } else {
+                op::NOT
+            }
+            self.binary(
+                if t.kind == lex::NOT { 3 } else { UNARY_PREC },
+                depth + 1,
+            )?
+            self.emit(tag, 0, t.at)
+        } else if self.take(lex::WORD) {
+            if self.take(lex::OPEN) {
+                if let Some(f) = self.find_function(t) {
+                    var count: usize = 0
+                    if self.kind() != lex::CLOSE {
+                        while true {
+                            self.expr(depth + 1)?
+                            count += 1
+                            if !self.take(lex::COMMA) {
+                                break
+                            }
+                        }
+                    }
+                    self.expect(lex::CLOSE)?
+                    if count != f.arity {
+                        return Err(Fault { code: ARITY, at: t.at })
+                    }
+                    self.emit(op::CALL, f.entry, t.at)
+                    return Ok(())
+                }
+                return self.builtin(t.word(), t.at, depth)
+            }
+            return self.reference(t, depth)
+        } else {
+            return Err(Fault { code: SYNTAX, at: t.at })
+        }
+        Ok(())
+    }
+
+    // Emit the condition first, then jump around the unchosen value.
+    // Only the fallback can contain another unparenthesized conditional.
+    pub(ingot) fn expr(mut self, _ depth: usize) -> Result<Fault, ()> {
+        let clause = if self.pos < self.last_if {
+            self.clause(lex::IF)
+        } else {
+            None
+        }
+        let Some(index) = clause else {
+            return self.binary(1, depth)
+        }
+        let at = self.tokens[index].at
+        let body = self.pos
+        self.pos = index + 1
+        self.binary(1, depth + 1)?
+        self.expect(lex::ELSE)?
+        let fallback = self.pos
+        let skip = self.placeholder(op::IF_FALSE, at)
+        self.pos = body
+        self.binary(1, depth + 1)?
+        if self.pos != index {
+            return Err(Fault { code: SYNTAX, at: self.token().at })
+        }
+        let done = self.placeholder(op::JUMP, at)
+        self.patch(skip)
+        self.pos = fallback
+        self.expr(depth + 1)?
+        self.patch(done)
+        Ok(())
+    }
+
+    // Precedence climbing. Exponentiation binds tighter than unary minus
+    // on its left and associates to the right.
+    pub(ingot) fn binary(mut self, _ level: u8, _ depth: usize) -> Result<Fault, ()> {
+        if depth > 16 {
+            return Err(Fault { code: LIMIT, at: self.token().at })
+        }
+        self.atom(level, depth)?
+        while self.kind() == lex::LBRACKET || self.kind() == lex::DOT {
+            let at = self.token().at
+            if self.take(lex::LBRACKET) {
+                self.subscript(at, depth)?
+            } else {
+                self.pos += 1
+                let field = self.token()
+                self.expect(lex::WORD)?
+                let Some(id) = property(field.word()) else {
+                    return Err(Fault { code: NAME, at: field.at })
+                }
+                self.emit(op::BUILTIN, id, field.at)
+            }
+        }
+        var pending: Option<usize> = None
+        var middle: Option<usize> = None
+        while true {
+            let t = self.token()
+            let (prec, tag) = infix(t.kind)
+            if prec < level { break }
+            self.pos += 1
+            let skip = self.pc()
+            if prec <= 2 {
+                self.emit(tag, 0, t.at)
+            }
+            let right = if tag == op::POW { prec } else { prec + 1 }
+            self.binary(right, depth + 1)?
+            if prec <= 2 {
+                self.patch(skip)
+            } else if prec == COMPARISON_PREC && is_comparison(self.kind()) {
+                // a < b < c evaluates b once and skips c when a < b is false.
+                let slot = match middle {
+                    Some(index) => index,
+                    None => self.allocate(Token::hidden(t.at))?,
+                }
+                middle = Some(slot)
+                self.emit(op::STORE, slot, t.at)
+                self.emit(op::LOAD, slot, t.at)
+                self.emit(tag, 0, t.at)
+                if t.kind == lex::NOT_WITHIN {
+                    self.emit(op::NOT, 0, t.at)
+                }
+                if let Some(previous) = pending {
+                    self.patch(previous)
+                }
+                pending = Some(self.placeholder(op::AND, t.at))
+                self.emit(op::LOAD, slot, t.at)
+            } else {
+                self.emit(tag, 0, t.at)
+                if t.kind == lex::NOT_WITHIN {
+                    self.emit(op::NOT, 0, t.at)
+                }
+                if let Some(previous) = pending {
+                    self.patch(previous)
+                }
+                pending = None
+            }
+        }
+        Ok(())
+    }
+}
+
+fn helper(_ name: lex::Name) -> Option<usize> {
+    match name {
+        "address" => Some(eth::ADDRESS),
+        "hex_address" => Some(eth::HEX_ADDRESS),
+        "format_units" => Some(eth::FORMAT_UNITS),
+        "units" => Some(eth::UNITS),
+        "ceildiv" => Some(eth::CEILDIV),
+        "muldiv" => Some(eth::MULDIV),
+        "muldiv_up" => Some(eth::MULDIV_UP),
+        "bps" => Some(eth::BPS),
+        "percent" => Some(eth::PERCENT),
+        _ => None,
+    }
+}
+
+fn property(_ name: lex::Name) -> Option<usize> {
+    match name {
+        "balance" => Some(eth::BALANCE),
+        "has_code" => Some(eth::HAS_CODE),
+        _ => None,
+    }
+}

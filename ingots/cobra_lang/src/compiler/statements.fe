@@ -1,0 +1,328 @@
+use super::{Compiler, Function, LoopJumps, Targets}
+use ingot::lexer as lex
+use ingot::{Fault, op, SYNTAX, INDENT, LIMIT}
+use ingot::lexer::Token
+
+impl Compiler {
+    // A jump skips the function body at module level. Each call receives
+    // new local slots for its parameters and assignments, including recursion.
+    fn function(mut self) -> Result<Fault, ()> {
+        let name = self.token()
+        self.expect(lex::WORD)?
+        if self.find_function(name).is_some() {
+            return Err(Fault { code: SYNTAX, at: name.at })
+        }
+        self.inside = true
+        self.first = self.names.len()
+        self.expect(lex::OPEN)?
+        if self.kind() != lex::CLOSE {
+            while true {
+                let param = self.token()
+                self.expect(lex::WORD)?
+                let count = self.names.len() - self.first
+                if self.slot(param)? != count {
+                    return Err(Fault { code: SYNTAX, at: param.at })
+                }
+                if !self.take(lex::COMMA) {
+                    break
+                }
+            }
+        }
+        self.expect(lex::CLOSE)?
+        let arity = self.names.len() - self.first
+        self.emit(op::JUMP, 0, name.at)
+        let entry = self.pc()
+        self.functions.push(Function { name, entry, arity })
+        self.emit(op::ENTRY, 0, name.at)
+        self.suite(0)?
+        self.emit(op::MISSING, 0, name.at)
+        let layout = arity * 256 + self.names.len() - self.first
+        self.set_operand(entry, layout)
+        self.patch(entry - 1)
+        self.names.truncate(self.first)
+        self.first = 0
+        self.inside = false
+        Ok(())
+    }
+
+    pub(ingot) fn lines(mut self, _ depth: usize) -> Result<Fault, ()> {
+        if depth > 8 {
+            return Err(Fault { code: LIMIT, at: self.token().at })
+        }
+        while self.kind() != lex::END && self.kind() != lex::OUT {
+            let t = self.token()
+            if self.take(lex::DEF) {
+                if depth > 0 || self.inside {
+                    return Err(Fault { code: SYNTAX, at: t.at })
+                }
+                self.function()?
+            } else if self.take(lex::IF) {
+                self.branch(t.at, depth)?
+            } else if self.take(lex::WHILE) {
+                let start = self.pc()
+                self.expr(0)?
+                let skip = self.placeholder(op::IF_FALSE, t.at)
+                let jumps = self.loop_body(depth)?
+                self.patch_chain(jumps.continues, start)
+                self.emit(op::JUMP, start, t.at)
+                self.patch(skip)
+                self.loop_else(jumps, depth)?
+            } else if self.take(lex::FOR) {
+                let targets = self.targets(false, 0)?
+                let plan = self.for_source(0, false)?
+                let base = plan.base
+                let start = self.pc()
+                self.emit(op::MORE, base, t.at)
+                self.emit(op::IF_FALSE, 0, t.at)
+                self.bind_item(plan, targets, false, t.at)?
+                let jumps = self.loop_body(depth)?
+                // A counted loop must advance even when the body ends early.
+                self.patch_chain(jumps.continues, self.pc())
+                self.next_iteration(base, start, t.at)
+                self.loop_else(jumps, depth)?
+            } else {
+                if t.kind == lex::IN {
+                    return Err(Fault { code: INDENT, at: t.at })
+                }
+                self.simple(t)?
+                self.expect(lex::NEWLINE)?
+            }
+        }
+        Ok(())
+    }
+
+    // Named fields have a stable one-word encoding across compilations.
+    pub(ingot) fn field_key(mut self, _ field: Token) -> Result<Fault, usize> {
+        let n = field.end - field.at
+        let offset = self.pool.len()
+        if n > 31 || offset == 255 * 32 {
+            return Err(Fault { code: LIMIT, at: field.at })
+        }
+        self.pool.push(n.downcast_unchecked())
+        self.pool.extend_from(self.source.slice(offset: field.at, len: n))
+        self.pool.resize(offset + 32)
+        Ok(offset / 32)
+    }
+
+    fn simple(mut self, _ t: Token) -> Result<Fault, ()> {
+        if self.take(lex::BREAK) || self.take(lex::CONTINUE) {
+            let Some(jumps) = self.loop_jumps else {
+                return Err(Fault { code: SYNTAX, at: t.at })
+            }
+            let pc = self.pc()
+            if t.kind == lex::BREAK {
+                self.emit(op::JUMP, jumps.breaks, t.at)
+                self.loop_jumps = Some(LoopJumps { breaks: pc, continues: jumps.continues })
+            } else {
+                self.emit(op::JUMP, jumps.continues, t.at)
+                self.loop_jumps = Some(LoopJumps { breaks: jumps.breaks, continues: pc })
+            }
+            return Ok(())
+        }
+        if self.take(lex::RETURN) {
+            if !self.inside {
+                return Err(Fault { code: SYNTAX, at: t.at })
+            }
+            self.values(0, lex::NEWLINE, 0, t.at)?
+            self.emit(op::RETURN, 0, t.at)
+            return Ok(())
+        }
+        if self.take(lex::ASSERT) {
+            self.expr(0)?
+            self.emit(op::ASSERT, 0, t.at)
+            return Ok(())
+        }
+        if (t.kind == lex::OPEN || t.kind == lex::LBRACKET) && self.clause(lex::ASSIGN).is_some() {
+            return self.unpack_assignment()
+        }
+        if t.kind == lex::WORD {
+            let field = t.word() == "state"
+                && self.tokens[self.pos + 1].kind == lex::DOT
+                && self.pos + 3 < self.tokens.len()
+                && self.tokens[self.pos + 2].kind == lex::WORD
+            let end = self.pos + (if field { 3 } else { 1 })
+            let assign = self.tokens[end]
+            if assign.kind == lex::COMMA && self.clause(lex::ASSIGN).is_some() {
+                return self.unpack_assignment()
+            }
+            let update = match assign.kind {
+                lex::PLUS_EQ => Some(op::ADD),
+                lex::MINUS_EQ => Some(op::SUB),
+                lex::TIMES_EQ => Some(op::MUL),
+                lex::FLOOR_EQ => Some(op::FLOOR),
+                lex::PERCENT_EQ => Some(op::MOD),
+                lex::POWER_EQ => Some(op::POW),
+                lex::BIT_AND_EQ => Some(op::BIT_AND),
+                lex::BIT_OR_EQ => Some(op::BIT_OR),
+                lex::BIT_XOR_EQ => Some(op::BIT_XOR),
+                lex::LSHIFT_EQ => Some(op::LSHIFT),
+                lex::RSHIFT_EQ => Some(op::RSHIFT),
+                _ => None,
+            }
+            if assign.kind == lex::ASSIGN || update.is_some() {
+                let slot = if field {
+                    let name = self.tokens[self.pos + 2]
+                    self.field_key(name)?
+                } else {
+                    self.slot(t)?
+                }
+                self.pos = end + 1
+                if update.is_some() {
+                    self.emit(if field { op::STATE_LOAD } else { op::LOAD }, slot, t.at)
+                }
+                self.values(0, lex::NEWLINE, 0, assign.at)?
+                if let Some(op_code) = update {
+                    self.emit(op_code, 0, assign.at)
+                }
+                self.emit(
+                    if field { op::STATE_STORE } else { op::STORE },
+                    slot,
+                    t.at,
+                )
+                return Ok(())
+            }
+        }
+        self.values(0, lex::NEWLINE, 0, t.at)?
+        self.emit(if self.inside { op::DISCARD } else { op::OUT }, 0, t.at)
+        Ok(())
+    }
+
+    // Validate the binding pattern before compiling the value. Defer
+    // binding its names until the right-hand side is fully evaluated.
+    pub(ingot) fn targets(mut self, _ fields: bool, _ depth: usize) -> Result<Fault, Targets> {
+        let first = self.pos
+        if depth > 8 {
+            return Err(Fault { code: LIMIT, at: self.token().at })
+        }
+        var count: usize = 0
+        while true {
+            let t = self.token()
+            if self.take(lex::OPEN) || self.take(lex::LBRACKET) {
+                let nested = self.targets(fields, depth + 1)?
+                if nested.width < 2 {
+                    return Err(Fault { code: SYNTAX, at: t.at })
+                }
+                self.expect(
+                    if t.kind == lex::OPEN {
+                        lex::CLOSE
+                    } else {
+                        lex::RBRACKET
+                    },
+                )?
+                // Outer brackets do not change the shape of a binding.
+                // Keep (a, b) on the same stack-only path as a, b.
+                if depth == 0 && count == 0 && self.kind() != lex::COMMA {
+                    return Ok(nested)
+                }
+            } else {
+                self.expect(lex::WORD)?
+                if fields && t.word() == "state" && self.take(lex::DOT) {
+                    self.expect(lex::WORD)?
+                }
+            }
+            count += 1
+            if count > ingot::MAX_STACK {
+                return Err(Fault { code: LIMIT, at: t.at })
+            }
+            if !self.take(lex::COMMA) {
+                break
+            }
+        }
+        Ok(Targets { first, width: count })
+    }
+
+    fn unpack_assignment(mut self) -> Result<Fault, ()> {
+        let targets = self.targets(true, 0)?
+        let at = self.token().at
+        self.expect(lex::ASSIGN)?
+        self.values(0, lex::NEWLINE, targets.width, at)?
+        self.store_targets(targets, false, at)
+    }
+
+    // A comma makes a tuple. When the number of expressions matches a
+    // flat assignment, use the stack directly so swaps allocate no objects.
+    pub(ingot) fn values(
+        mut self,
+        _ depth: usize,
+        _ stop: u8,
+        _ width: usize,
+        _ at: usize,
+    ) -> Result<Fault, ()> {
+        self.expr(depth)?
+        if self.take(lex::COMMA) {
+            var count: usize = 1
+            while self.kind() != stop {
+                if count == ingot::MAX_STACK {
+                    return Err(Fault { code: LIMIT, at: self.token().at })
+                }
+                self.expr(depth)?
+                count += 1
+                if !self.take(lex::COMMA) {
+                    break
+                }
+            }
+            if width == count {
+                self.emit(op::REVERSE, count, at)
+                return Ok(())
+            }
+            self.emit(op::TUPLE, count, at)
+        }
+        if width != 0 {
+            self.emit(op::UNPACK, width, at)
+        }
+        Ok(())
+    }
+
+    fn suite(mut self, _ depth: usize) -> Result<Fault, ()> {
+        self.expect(lex::COLON)?
+        self.expect(lex::NEWLINE)?
+        self.expect(lex::IN)?
+        self.lines(depth + 1)?
+        self.expect(lex::OUT)
+    }
+
+    fn loop_body(mut self, _ depth: usize) -> Result<Fault, LoopJumps> {
+        let outer = self.loop_jumps
+        self.loop_jumps = Some(LoopJumps { breaks: 0, continues: 0 })
+        self.suite(depth)?
+        let jumps = self.loop_jumps.unwrap()
+        self.loop_jumps = outer
+        Ok(jumps)
+    }
+
+    // Normal exhaustion enters the else suite. A break skips it. Inside
+    // that suite, break and continue belong to the enclosing loop, if any.
+    fn loop_else(mut self, _ jumps: LoopJumps, _ depth: usize) -> Result<Fault, ()> {
+        if self.take(lex::ELSE) {
+            self.suite(depth)?
+        }
+        self.patch_chain(jumps.breaks, self.pc())
+        Ok(())
+    }
+
+    fn branch(mut self, _ at: usize, _ depth: usize) -> Result<Fault, ()> {
+        if depth > 8 {
+            return Err(Fault { code: LIMIT, at })
+        }
+        self.expr(0)?
+        let skip = self.placeholder(op::IF_FALSE, at)
+        self.suite(depth)?
+        let next = self.token()
+        if next.kind == lex::ELIF || next.kind == lex::ELSE {
+            self.pos += 1
+            let done = self.placeholder(op::JUMP, next.at)
+            self.patch(skip)
+            if next.kind == lex::ELIF {
+                self.branch(next.at, depth + 1)?
+            } else {
+                self.suite(depth)?
+            }
+            self.patch(done)
+        } else {
+            self.patch(skip)
+        }
+        Ok(())
+    }
+
+    // An iteration stores its index, stop, step and optional sequence.
+}

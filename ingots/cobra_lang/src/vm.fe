@@ -7,262 +7,68 @@ use ingot::{
     Value,
     op,
     MAX_SLOTS,
-    MAX_CODE,
     MAX_STACK,
     BYTECODE,
     FUEL,
     ASSERTION,
-    ZERO_DIVISION,
-    NEGATIVE_POWER,
-    OVERFLOW,
     ZERO_STEP,
     NAME,
     NONE,
 }
-use core::ops::{CheckedAdd, CheckedSub, CheckedMul, CheckedDiv}
+use core::ops::{CheckedAdd, CheckedSub}
+use ingot::vm::arithmetic::{number, binary}
 
-fn number(_ n: Option<i256>, _ at: usize) -> Result<Fault, Value> {
-    match n {
-        Some(v) => Ok(Value::int(v)),
-        None => Err(Fault { code: OVERFLOW, at }),
-    }
-}
-
-fn binary(_ tag: u8, _ left: Value, _ right: Value, _ at: usize) -> Result<Fault, Value> {
-    let a = left.number
-    let b = right.number
-    if tag == op::ADD {
-        return number(a.checked_add(b), at)
-    }
-    if tag == op::SUB {
-        return number(a.checked_sub(b), at)
-    }
-    if tag == op::MUL {
-        return number(a.checked_mul(b), at)
-    }
-    if tag == op::FLOOR || tag == op::MOD {
-        if b == 0 {
-            return Err(Fault { code: ZERO_DIVISION, at })
-        }
-        if b == -1 && tag == op::MOD {
-            return Ok(Value::int(0))
-        }
-        let Some(q) = a.checked_div(b) else {
-            return Err(Fault { code: OVERFLOW, at })
-        }
-        let r = a % b
-        // Python rounds down, and the remainder has the divisor's sign.
-        let adjust = r != 0 && (a < 0) != (b < 0)
-        if tag == op::MOD {
-            return Ok(Value::int(if adjust { r + b } else { r }))
-        }
-        return Ok(Value::int(if adjust { q - 1 } else { q }))
-    }
-    if tag == op::POW {
-        if b < 0 {
-            return Err(Fault { code: NEGATIVE_POWER, at })
-        }
-        var n = b
-        var base = a
-        var acc: i256 = 1
-        while n > 0 {
-            if n % 2 == 1 {
-                acc = number(acc.checked_mul(base), at)?.number
-            }
-            n = n / 2
-            if n > 0 {
-                base = number(base.checked_mul(base), at)?.number
-            }
-        }
-        return Ok(Value::int(acc))
-    }
-    if tag == op::LSHIFT || tag == op::RSHIFT {
-        if b < 0 {
-            return Err(Fault { code: ingot::NEGATIVE_SHIFT, at })
-        }
-        // Check the count before shifting on either host. Python right
-        // shifts preserve the sign, even for counts wider than a word.
-        if tag == op::RSHIFT {
-            return Ok(Value::int(a >> (if b > 255 { 255 } else { b })))
-        }
-        if a == 0 {
-            return Ok(Value::int(0))
-        }
-        if b >= 256 {
-            return Err(Fault { code: OVERFLOW, at })
-        }
-        let shifted = a << b
-        if (shifted >> b) != a {
-            return Err(Fault { code: OVERFLOW, at })
-        }
-        return Ok(Value::int(shifted))
-    }
-    if tag == op::BIT_AND || tag == op::BIT_OR || tag == op::BIT_XOR {
-        let bits = if tag == op::BIT_AND {
-            a & b
-        } else if tag == op::BIT_OR { a | b } else { a ^ b }
-        if left.kind == ingot::BOOLEAN && right.kind == ingot::BOOLEAN {
-            return Ok(Value::boolean(bits != 0))
-        }
-        return Ok(Value::int(bits))
-    }
-    if tag == op::MIN {
-        return Ok(if a <= b { left } else { right })
-    }
-    if tag == op::MAX {
-        return Ok(if a >= b { left } else { right })
-    }
-    if tag == op::EQ {
-        return Ok(Value::boolean(a == b))
-    }
-    if tag == op::NE {
-        return Ok(Value::boolean(a != b))
-    }
-    if tag == op::LT {
-        return Ok(Value::boolean(a < b))
-    }
-    if tag == op::LE {
-        return Ok(Value::boolean(a <= b))
-    }
-    if tag == op::GT {
-        return Ok(Value::boolean(a > b))
-    }
-    Ok(Value::boolean(a >= b))
-}
-
-pub(ingot) struct Field { pub(ingot) key: u256, pub(ingot) original: i256, pub(ingot) value: i256 }
-impl Copy for Field {}
-
-// Keep the validated image together with its working set. Only the host
-// can populate the starting values or persist a successful execution.
-pub(ingot) struct Prepared { image: MemBuffer, start: usize, pub(ingot) fields: MemVec<Field> }
-
-fn lookup(_ fields: MemVec<Field>, _ key: u256) -> Option<usize> {
-    for i in 0 .. fields.len() {
-        if fields[i].key == key {
-            return Some(i)
-        }
-    }
-    None
-}
-
-// Check all operands, including unreachable instructions, before execution.
-// All jumps are instruction indices, so none can land inside an operand.
-pub(ingot) fn prepare(_ image: MemSpan) -> Result<Fault, Prepared> {
-    let malformed = Fault { code: BYTECODE, at: 0 }
-    if image.len() < 4 || image[0] != 67 || image[1] != 66 || image[2] != 1 {
-        return Err(malformed)
-    }
-    let constants = image[3] as usize
-    let start = 4 + 32 * constants
-    if start > image.len() {
-        return Err(malformed)
-    }
-    let code = image.tail(start)
-    var fields: MemVec<Field> = MemVec::new()
-    let count = code.len() / 3
-    if count == 0 || count > MAX_CODE || code.len() % 3 != 0 {
-        return Err(Fault { code: BYTECODE, at: 0 })
-    }
-    for at in 0 .. count {
-        let tag = code[at * 3]
-        let arg = code.read_be<u16>(at * 3 + 1) as usize
-        let valid = if tag == op::SMALL {
-            true
-        } else if tag == op::STATE_LOAD || tag == op::STATE_STORE {
-            if arg >= constants {
-                return Err(Fault { code: BYTECODE, at })
-            }
-            let key = image.read_be<u256>(4 + arg * 32)
-            if lookup(fields, key).is_none() {
-                if fields.len() >= 16 {
-                    return Err(Fault { code: ingot::LIMIT, at })
-                }
-                fields.push(Field { key, original: 0, value: 0 })
-            }
-            true
-        } else if tag == op::TEXT {
-            let pos = 4 + arg * 32
-            arg < constants && pos + 1 + (image[pos] as usize) <= start
-        } else if tag == op::BIG {
-            arg < constants
-        } else if tag <= op::STORE {
-            arg < MAX_SLOTS
-        } else if tag <= op::ADVANCE {
-            arg + 2 < MAX_SLOTS
-        } else if tag <= op::OR {
-            arg <= count
-        } else if tag == op::BUILTIN {
-            arg <= ethereum::LAST_BUILTIN
-        } else if tag == op::ENTRY {
-            arg % 256 <= MAX_SLOTS && arg / 256 <= arg % 256
-        } else if tag == op::CALL {
-            arg < count && code[arg * 3] == op::ENTRY
-        } else if tag <= op::INVERT {
-            arg == 0 || (tag == op::SLICE && arg <= 7)
-        } else if tag == op::TUPLE {
-            arg <= MAX_STACK
-        } else {
-            (tag == op::UNPACK || tag == op::REVERSE) && arg >= 2 && arg <= MAX_STACK
-        }
-        if !valid {
-            return Err(Fault { code: BYTECODE, at })
-        }
-    }
-    Ok(
-        Prepared { image: MemBuffer::from_span(image), start, fields },
-    )
-}
+pub use image::{Prepared, Field, prepare}
+use image::lookup
 
 struct Frame { resume: usize, base: usize, floor: usize, builders: usize }
 
 /// Execute an untrusted v1 image. No program has access to caller memory.
 pub fn execute(_ image: MemSpan, _ ctx: Context, _ fuel: usize) -> Result<Fault, Value> {
     var prepared = prepare(image)?
-    var vars = slots()
-    var heap = Heap::new()
-    let v = run_image(
-        mut prepared,
-        ctx,
-        fuel,
-        0,
-        mut vars,
-        mut heap,
-        ethereum::offline,
-    )?
-    scalar(v)
+    interpret(mut prepared, ctx, fuel, ethereum::offline)?.scalar()
 }
 
-pub(ingot) fn scalar(_ v: Value) -> Result<Fault, Value> {
-    if v.kind >= TEXT {
-        return Err(Fault { code: TYPE_ERROR, at: 0 })
-    }
-    Ok(v)
-}
-
-/// Produce a portable representation while all referenced objects are alive.
 pub fn execute_repr(_ image: MemSpan, _ ctx: Context, _ fuel: usize) -> Result<Fault, MemBuffer> {
     var prepared = prepare(image)?
-    var vars = slots()
-    var heap = Heap::new()
-    let v = run_image(
-        mut prepared,
-        ctx,
-        fuel,
-        0,
-        mut vars,
-        mut heap,
-        ethereum::offline,
-    )?
-    Ok(render(heap, v))
+    Ok(
+        interpret(mut prepared, ctx, fuel, ethereum::offline)?.display(),
+    )
 }
 
-pub(ingot) fn render(_ heap: Heap, _ v: Value) -> MemBuffer {
-    var out = MemBuffer::empty()
-    if v.kind != NONE {
-        heap.render(v, mut out)
+/// A collection value is only meaningful with the heap that owns it.
+/// Hosts can read a scalar or format the whole result while the heap is live.
+pub struct Output { value: Value, heap: Heap }
+
+impl Output {
+    pub fn scalar(self) -> Result<Fault, Value> {
+        if self.value.kind >= TEXT {
+            return Err(Fault { code: TYPE_ERROR, at: 0 })
+        }
+        Ok(self.value)
     }
-    out
+
+    pub fn display(self) -> MemBuffer {
+        var out = MemBuffer::empty()
+        if self.value.kind != NONE {
+            self.heap.render(self.value, mut out)
+        }
+        out
+    }
+}
+
+pub fn interpret<F: Fn(Query) -> Result<Fault, u256>>(
+    _ prepared: mut Prepared,
+    _ ctx: Context,
+    _ fuel: usize,
+    _ read: F,
+) -> Result<Fault, Output>
+uses F::E
+{
+    var vars = slots()
+    var heap = Heap::new()
+    let value = run_image(mut prepared, ctx, fuel, 0, mut vars, mut heap, read)?
+    Ok(Output { value, heap })
 }
 
 pub(ingot) fn slots() -> MemVec<Value> {

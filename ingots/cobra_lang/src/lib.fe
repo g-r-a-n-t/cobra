@@ -72,15 +72,8 @@ impl Value {
 }
 pub use compiler::{compile, eval, eval_repr, Program}
 
+pub use ethereum
+pub use vm::{prepare, Field, Prepared, interpret, Output}
+
 #[cfg(target = "native")]
-pub fn main() -> i32
-uses (
-    args: std::env::Args,
-    fs: mut std::fs::Fs,
-    input: mut std::io::Stdin,
-    out: mut std::io::Stdout,
-    err: mut std::io::Stderr,
-)
-{
-    cli::run()
-}
+pub use session::{Session, starts_suite}

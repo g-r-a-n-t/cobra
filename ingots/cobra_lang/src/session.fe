@@ -1,0 +1,105 @@
+#![cfg(target = "native")]
+use ingot::{Value, Fault, Context, compile, DEFAULT_FUEL}
+use ingot::collections::Heap
+
+// Recompile the bounded history so functions and names remain in scope, but
+// execute only the appended statements. A failing turn commits no changes.
+pub struct Session {
+    fields: MemVec<ingot::vm::Field>,
+    heap: Heap,
+    history: MemBuffer,
+    entry: usize,
+    globals: MemVec<Value>,
+}
+
+impl Session {
+    pub fn new() -> Self {
+        Session {
+            fields: MemVec::new(),
+            heap: Heap::new(),
+            history: MemBuffer::empty(),
+            entry: 0,
+            globals: ingot::vm::slots(),
+        }
+    }
+
+    pub fn submit(mut self, _ fragment: MemSpan) -> Result<Fault, MemBuffer> {
+        let (tokens, _) = ingot::lexer::scan(fragment)?
+        let first = tokens[0]
+        if first.kind == ingot::lexer::END {
+            return Ok(MemBuffer::empty())
+        }
+        // A new submission cannot extend a completed compound statement.
+        if first.kind == ingot::lexer::ELIF || first.kind == ingot::lexer::ELSE {
+            return Err(Fault { code: ingot::SYNTAX, at: first.at })
+        }
+        let old = self.history.len()
+        var source = MemBuffer::from_span(self.history.span())
+        source.extend_from(fragment)
+        let program = match compile(source.span()) {
+            Ok(p) => p,
+            Err(e) => {
+                return Err(relative(e, old))
+            },
+        }
+        var globals: MemVec<Value> = MemVec::with_capacity(ingot::MAX_SLOTS)
+        for i in 0 .. self.globals.len() {
+            globals.push(self.globals[i])
+        }
+        var prepared = match ingot::vm::prepare(program.image.span()) {
+            Ok(p) => p,
+            Err(e) => {
+                return Err(relative(program.locate(e), old))
+            },
+        }
+        for i in 0 .. prepared.fields.len() {
+            for j in 0 .. self.fields.len() {
+                if self.fields[j].key == prepared.fields[i].key {
+                    prepared.fields[i].value = self.fields[j].value
+                    break
+                }
+            }
+        }
+        let mark = self.heap.checkpoint()
+        let result = ingot::vm::run_image(
+            mut prepared,
+            Context::empty(),
+            DEFAULT_FUEL,
+            self.entry,
+            mut globals,
+            mut self.heap,
+            ingot::ethereum::offline,
+        )
+        match result {
+            Err(e) => {
+                self.heap.rollback(mark)
+                Err(relative(program.locate(e), old))
+            },
+            Ok(value) => {
+                self.entry = program.offsets.len()
+                self.history = source
+                self.globals = globals
+                self.fields = prepared.fields
+                var out = MemBuffer::empty()
+                if value.kind != ingot::NONE {
+                    self.heap.render(value, mut out)
+                }
+                Ok(out)
+            },
+        }
+    }
+}
+
+fn relative(_ e: Fault, _ old: usize) -> Fault {
+    Fault { code: e.code, at: if e.at < old { 0 } else { e.at - old } }
+}
+
+// Use the language lexer so a '#' inside a string cannot hide the colon.
+pub fn starts_suite(_ line: MemSpan) -> bool {
+    let Ok((tokens, _)) = ingot::lexer::scan(line) else {
+        return false
+    }
+    let n = tokens.len()
+    // A top-level line ends with NEWLINE, END.
+    n >= 3 && tokens[n - 3].kind == ingot::lexer::COLON
+}

@@ -1,3 +1,8 @@
-[ingot]
-name = "cobra"
+[workspace]
+name = "Cobra"
 version = "0.1.0"
+members = [
+    { path = "ingots/cobra_lang", name = "cobra_lang" },
+    { path = "ingots/cobra", name = "cobra" },
+    { path = "ingots/cobra_evm", name = "cobra_evm" },
+]

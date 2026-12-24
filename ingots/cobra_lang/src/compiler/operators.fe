@@ -1,0 +1,96 @@
+use ingot::lexer as lex
+use ingot::op
+
+pub(ingot) const COMPARISON_PREC: u8 = 4
+pub(ingot) const UNARY_PREC: u8 = 11
+
+fn infix_rule(_ token: u8) -> (u8, u8) {
+    match token {
+        lex::OR => (1, op::OR),
+        lex::AND => (2, op::AND),
+        lex::WITHIN => (COMPARISON_PREC, op::IN),
+        lex::NOT_WITHIN => (COMPARISON_PREC, op::IN),
+        lex::EQ => (COMPARISON_PREC, op::EQ),
+        lex::NE => (COMPARISON_PREC, op::NE),
+        lex::LESS => (COMPARISON_PREC, op::LT),
+        lex::LE => (COMPARISON_PREC, op::LE),
+        lex::GREATER => (COMPARISON_PREC, op::GT),
+        lex::GE => (COMPARISON_PREC, op::GE),
+        lex::BIT_OR => (5, op::BIT_OR),
+        lex::BIT_XOR => (6, op::BIT_XOR),
+        lex::BIT_AND => (7, op::BIT_AND),
+        lex::LSHIFT => (8, op::LSHIFT),
+        lex::RSHIFT => (8, op::RSHIFT),
+        lex::PLUS => (9, op::ADD),
+        lex::MINUS => (9, op::SUB),
+        lex::STAR => (10, op::MUL),
+        lex::FLOOR => (10, op::FLOOR),
+        lex::PERCENT => (10, op::MOD),
+        lex::POWER => (12, op::POW),
+        _ => (0, 0),
+    }
+}
+
+// Lookahead for a chained comparison only needs one bit per token.
+const COMPARISON_MASK: u256 = {
+    var mask: u256 = 0
+    for i in 0 .. 256 {
+        if infix_rule(i.downcast_unchecked()).0 == COMPARISON_PREC {
+            mask |= 1 << (i as u256)
+        }
+    }
+    mask
+}
+
+pub(ingot) fn is_comparison(_ token: u8) -> bool {
+    (COMPARISON_MASK >> (token as u256)) & 1 != 0
+}
+
+// At build time, Fe packs each group of sixteen (precedence, opcode)
+// pairs into a single word. A zero pair ends the expression.
+fn infix_page(_ page: u8) -> u256 {
+    var word: u256 = 0
+    for i in 0 .. 16 {
+        let (prec, tag) = infix_rule((page << 4) | i.downcast_unchecked())
+        let pair = ((prec as u256) << 8) | (tag as u256)
+        word |= pair << ((i as u256) << 4)
+    }
+    word
+}
+
+// Punctuation uses its ASCII byte. Compound tokens and keywords start at 0x80.
+const PUNCTUATION: u256 = infix_page(2)
+const ANGLE_BRACKETS: u256 = infix_page(3)
+const CARET: u256 = infix_page(5)
+const PIPE: u256 = infix_page(7)
+const COMPOUND: u256 = infix_page(8)
+const KEYWORDS: u256 = infix_page(9)
+const SHIFTS: u256 = infix_page(10)
+
+pub(ingot) fn infix(_ token: u8) -> (u8, u8) {
+    let word = match token >> 4 {
+        9 => KEYWORDS,
+        8 => COMPOUND,
+        2 => PUNCTUATION,
+        3 => ANGLE_BRACKETS,
+        5 => CARET,
+        7 => PIPE,
+        10 => SHIFTS,
+        _ => 0,
+    }
+    let pair = word >> (((token & 15) as u256) << 4)
+    ((pair >> 8).downcast_truncate(), pair.downcast_truncate())
+}
+
+#[test]
+fn infix_lookup() {
+    // Include empty groups so moving an operator into one can't silently
+    // turn it into an expression terminator.
+    for i in 0 .. 256 {
+        let token: u8 = i.downcast_unchecked()
+        let (prec, tag) = infix_rule(token)
+        let (actual_prec, actual_tag) = infix(token)
+        assert!(prec == actual_prec && tag == actual_tag)
+        assert!(is_comparison(token) == (prec == COMPARISON_PREC))
+    }
+}

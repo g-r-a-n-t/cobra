@@ -1,0 +1,6 @@
+[ingot]
+name = "cobra_evm"
+version = "0.1.0"
+
+[dependencies]
+cobra_lang = true

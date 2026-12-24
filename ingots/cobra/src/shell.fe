@@ -1,0 +1,59 @@
+#![cfg(target = "native")]
+use std::io::{Stdout, Stderr, Stdin, StdinReader}
+use cobra_lang::{Session, starts_suite}
+use ingot::diagnostics::report
+
+pub(ingot) fn show(_ repr: MemBuffer) -> i32 uses (out: mut Stdout) {
+    if !repr.is_empty() {
+        println!(repr)
+    }
+    0
+}
+
+pub(ingot) fn shell() -> i32 uses (input: mut Stdin, out: mut Stdout, err: mut Stderr) {
+    println!("Cobra 0.1   .reset clears the session   .quit exits")
+    var session = Session::new()
+    var reader = StdinReader::new()
+    var line = MemBuffer::empty()
+    var fragment = MemBuffer::empty()
+    while true {
+        if fragment.is_empty() {
+            print!(">>> ")
+        } else {
+            print!("... ")
+        }
+        line.clear()
+        if !reader.read_line(mut line) {
+            break
+        }
+        if line.span() == ".quit" {
+            break
+        }
+        if line.span() == ".reset" {
+            session = Session::new()
+            fragment.clear()
+            continue
+        }
+        let fresh = fragment.is_empty()
+        if !line.is_empty() {
+            fragment.extend_from(line.span())
+            fragment.push(10)
+            if !fresh || starts_suite(line.span()) {
+                continue
+            }
+        }
+        if fragment.is_empty() {
+            continue
+        }
+        match session.submit(fragment.span()) {
+            Ok(v) => {
+                let _ = show(v)
+            },
+            Err(e) => {
+                let _ = report(fragment.span(), e)
+            },
+        }
+        fragment.clear()
+    }
+    0
+}
