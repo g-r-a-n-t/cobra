@@ -2,9 +2,11 @@ use ingot::{Fault, Value, INTEGER, OVERFLOW, TYPE_ERROR, BAD_ADDRESS, DOMAIN}
 use ingot::collections::Heap
 use core::message::MsgVariant
 use core::reflect::{Reflect, describe, field_type, type_eq}
-use amounts::{units, format_units, ratio}
+use amounts::{units, format_units}
 use std::abi::Sol
 use std::evm::Address
+pub use markets::reply_size
+pub use finance::v2_quote
 
 // Stable v1 bytecode operands. Append new IDs without renumbering existing calls.
 pub const BLOCK_NUMBER: usize = 0
@@ -36,10 +38,45 @@ pub const MULTI_BALANCE: usize = 22
 
 pub const APPROVED: usize = 23
 
-pub const LAST_BUILTIN: usize = APPROVED
+pub const ASSET: usize = 24
+pub const TOTAL_ASSETS: usize = 25
+pub const MAX_DEPOSIT: usize = 26
+pub const MAX_MINT: usize = 27
+pub const MAX_WITHDRAW: usize = 28
+pub const MAX_REDEEM: usize = 29
+pub const PREVIEW_DEPOSIT: usize = 30
+pub const PREVIEW_MINT: usize = 31
+pub const PREVIEW_WITHDRAW: usize = 32
+pub const PREVIEW_REDEEM: usize = 33
+pub const TO_ASSETS: usize = 34
+pub const TO_SHARES: usize = 35
+pub const LATEST: usize = 36
+pub const RESERVES: usize = 37
+pub const TOKEN0: usize = 38
+pub const TOKEN1: usize = 39
+pub const SLOT0: usize = 40
+pub const LIQUIDITY: usize = 41
+pub const POOL_FEE: usize = 42
+pub const AAVE_ACCOUNT: usize = 43
+pub const SNAPSHOT: usize = 44
 
-// These are the only selectors the interpreter can request. Keep the call
-// static even for a script submitted through commit.
+pub const SCALE: usize = 45
+pub const SCALE_UP: usize = 46
+pub const MIN_OUT: usize = 47
+pub const MAX_IN: usize = 48
+pub const WAD_MUL: usize = 49
+pub const WAD_DIV: usize = 50
+pub const RAY_MUL: usize = 51
+pub const RAY_DIV: usize = 52
+pub const PRICE_IMPACT: usize = 53
+pub const CLAMP: usize = 54
+pub const SQRT: usize = 55
+pub const V2_QUOTE: usize = 56
+
+pub const LAST_BUILTIN: usize = V2_QUOTE
+
+// Token, market and adapter messages use fixed selectors. The host
+// keeps each call static even for a script submitted through commit.
 pub msg TokenRead {
     #[selector = sol("balanceOf(address)")]
     Balance { owner: Address } -> u256,
@@ -55,6 +92,58 @@ pub msg TokenRead {
     MultiBalance { owner: Address, id: u256 } -> u256,
 }
 
+// The ABI encodes each input and output in one word. Narrow fields are
+// checked explicitly before the VM exposes them to a script.
+pub msg MarketRead {
+    #[selector = sol("asset()")]
+    Asset -> Address,
+    #[selector = sol("totalAssets()")]
+    TotalAssets -> u256,
+    #[selector = sol("maxDeposit(address)")]
+    MaxDeposit { account: Address } -> u256,
+    #[selector = sol("maxMint(address)")]
+    MaxMint { account: Address } -> u256,
+    #[selector = sol("maxWithdraw(address)")]
+    MaxWithdraw { account: Address } -> u256,
+    #[selector = sol("maxRedeem(address)")]
+    MaxRedeem { account: Address } -> u256,
+    #[selector = sol("previewDeposit(uint256)")]
+    PreviewDeposit { amount: u256 } -> u256,
+    #[selector = sol("previewMint(uint256)")]
+    PreviewMint { amount: u256 } -> u256,
+    #[selector = sol("previewWithdraw(uint256)")]
+    PreviewWithdraw { amount: u256 } -> u256,
+    #[selector = sol("previewRedeem(uint256)")]
+    PreviewRedeem { amount: u256 } -> u256,
+    #[selector = sol("convertToAssets(uint256)")]
+    ToAssets { amount: u256 } -> u256,
+    #[selector = sol("convertToShares(uint256)")]
+    ToShares { amount: u256 } -> u256,
+    #[selector = sol("latestRoundData()")]
+    Latest -> (u256, i256, u256, u256, u256),
+    #[selector = sol("getReserves()")]
+    Reserves -> (u256, u256, u256),
+    #[selector = sol("token0()")]
+    Token0 -> Address,
+    #[selector = sol("token1()")]
+    Token1 -> Address,
+    #[selector = sol("slot0()")]
+    Slot0 -> (u256, i256, u256, u256, u256, u256, bool),
+    #[selector = sol("liquidity()")]
+    Liquidity -> u256,
+    #[selector = sol("fee()")]
+    Fee -> u256,
+    #[selector = sol("getUserAccountData(address)")]
+    Account { account: Address } -> (u256, u256, u256, u256, u256, u256),
+}
+
+// Optional external adapters expose a single, read-only ABI. The two
+// arguments name a market and an account. The adapter defines the units.
+pub msg AdapterRead {
+    #[selector = sol("cobraSnapshot(address,address)")]
+    Snapshot { market: Address, owner: Address } -> (u256, u256, u256, u256),
+}
+
 // The compiler and the VM both need the arity. The VM also needs to tell
 // full-width token IDs from addresses and reject malformed narrow results.
 // Store one byte per v1 operand so neither contract needs descriptor arrays.
@@ -63,22 +152,22 @@ const FIRST_UINT: u256 = 0x08
 const SECOND_UINT: u256 = 0x10
 const RETURNS_BYTE: u256 = 0x20
 const RETURNS_ADDRESS: u256 = 0x40
-const TOKEN_READ: u256 = 0x80
+const PROTOCOL_READ: u256 = 0x80
 
-fn token_signature<M: MsgVariant<Sol>>() -> u256 uses (Reflect) {
+fn read_signature<M: MsgVariant<Sol>>() -> u256 uses (Reflect) {
     let n = describe(M).field_count
     assert!(
         n <= 2,
-        "Cobra token reads support at most two ABI arguments",
+        "Cobra protocol reads support at most two ABI arguments",
     )
-    // The token contract address is always the first Cobra argument.
-    var spec = TOKEN_READ | ((1 + n) as u256)
+    // The target contract address is always the first Cobra argument.
+    var spec = PROTOCOL_READ | ((1 + n) as u256)
     for i in 0 .. n {
         let ty = field_type(M, i)
         if type_eq(ty, u256) {
             spec |= if i == 0 { FIRST_UINT } else { SECOND_UINT }
         } else {
-            assert!(type_eq(ty, Address), "unsupported token argument type")
+            assert!(type_eq(ty, Address), "unsupported protocol argument type")
         }
     }
     if type_eq(M::Return, u8) {
@@ -87,16 +176,19 @@ fn token_signature<M: MsgVariant<Sol>>() -> u256 uses (Reflect) {
     if type_eq(M::Return, Address) {
         return spec | RETURNS_ADDRESS
     }
-    assert!(type_eq(M::Return, u256), "unsupported token return type")
+    assert!(
+        type_eq(M::Return, u256),
+        "unsupported protocol return type",
+    )
     spec
 }
 
-const SIGNATURES: u256 uses (Reflect) = {
-    let allowance = token_signature<TokenRead::Allowance>()
+const SIGNATURES: (u256, u256) uses (Reflect) = {
+    let allowance = read_signature<TokenRead::Allowance>()
     // The fourth argument to approved is compared locally with the full u256
     // allowance. Only the owner and spender go to the token contract.
     assert!(
-        allowance == (TOKEN_READ | 3),
+        allowance == (PROTOCOL_READ | 3),
         "approved requires two address arguments and a u256 result",
     )
     let entries: [(usize, u256); LAST_BUILTIN + 1] = [
@@ -109,11 +201,11 @@ const SIGNATURES: u256 uses (Reflect) = {
         (ADDRESS, 1),
         (BALANCE, 1),
         (HAS_CODE, 1),
-        (DECIMALS, token_signature<TokenRead::Decimals>()),
-        (TOTAL_SUPPLY, token_signature<TokenRead::TotalSupply>()),
+        (DECIMALS, read_signature<TokenRead::Decimals>()),
+        (TOTAL_SUPPLY, read_signature<TokenRead::TotalSupply>()),
         (HEX_ADDRESS, 1),
-        (BALANCE_OF, token_signature<TokenRead::Balance>()),
-        (OWNER_OF, token_signature<TokenRead::Owner>()),
+        (BALANCE_OF, read_signature<TokenRead::Balance>()),
+        (OWNER_OF, read_signature<TokenRead::Owner>()),
         (UNITS, 2),
         (FORMAT_UNITS, 2),
         (CEILDIV, 2),
@@ -122,11 +214,46 @@ const SIGNATURES: u256 uses (Reflect) = {
         (MULDIV, 3),
         (MULDIV_UP, 3),
         (ALLOWANCE, allowance),
-        (MULTI_BALANCE, token_signature<TokenRead::MultiBalance>()),
+        (MULTI_BALANCE, read_signature<TokenRead::MultiBalance>()),
         (APPROVED, allowance + 1),
+        (ASSET, read_signature<MarketRead::Asset>()),
+        (TOTAL_ASSETS, read_signature<MarketRead::TotalAssets>()),
+        (MAX_DEPOSIT, read_signature<MarketRead::MaxDeposit>()),
+        (MAX_MINT, read_signature<MarketRead::MaxMint>()),
+        (MAX_WITHDRAW, read_signature<MarketRead::MaxWithdraw>()),
+        (MAX_REDEEM, read_signature<MarketRead::MaxRedeem>()),
+        (PREVIEW_DEPOSIT, read_signature<MarketRead::PreviewDeposit>()),
+        (PREVIEW_MINT, read_signature<MarketRead::PreviewMint>()),
+        (PREVIEW_WITHDRAW, read_signature<MarketRead::PreviewWithdraw>()),
+        (PREVIEW_REDEEM, read_signature<MarketRead::PreviewRedeem>()),
+        (TO_ASSETS, read_signature<MarketRead::ToAssets>()),
+        (TO_SHARES, read_signature<MarketRead::ToShares>()),
+        // Multi-word replies use the decoders in markets.fe.
+        (LATEST, PROTOCOL_READ | 1),
+        (RESERVES, PROTOCOL_READ | 1),
+        (TOKEN0, read_signature<MarketRead::Token0>()),
+        (TOKEN1, read_signature<MarketRead::Token1>()),
+        (SLOT0, PROTOCOL_READ | 1),
+        (LIQUIDITY, read_signature<MarketRead::Liquidity>()),
+        (POOL_FEE, read_signature<MarketRead::Fee>()),
+        (AAVE_ACCOUNT, PROTOCOL_READ | 2),
+        (SNAPSHOT, PROTOCOL_READ | 3),
+        (SCALE, 3),
+        (SCALE_UP, 3),
+        (MIN_OUT, 2),
+        (MAX_IN, 2),
+        (WAD_MUL, 2),
+        (WAD_DIV, 2),
+        (RAY_MUL, 2),
+        (RAY_DIV, 2),
+        (PRICE_IMPACT, 2),
+        (CLAMP, 3),
+        (SQRT, 1),
+        (V2_QUOTE, 3),
     ]
-    assert!(LAST_BUILTIN < 32, "builtin table exceeds one word")
-    var table: u256 = 0
+    assert!(LAST_BUILTIN < 64, "builtin table exceeds two words")
+    var low: u256 = 0
+    var high: u256 = 0
     for i in 0 .. LAST_BUILTIN + 1 {
         let (id, spec) = entries[i]
         assert!(id == i, "missing or reordered builtin")
@@ -134,22 +261,27 @@ const SIGNATURES: u256 uses (Reflect) = {
             spec <= 0xff && (spec & ARITY_MASK) <= 4,
             "invalid builtin signature",
         )
-        table |= spec << ((8 * id) as u256)
+        if id < 32 {
+            low |= spec << ((8 * id) as u256)
+        } else {
+            high |= spec << ((8 * (id - 32)) as u256)
+        }
     }
-    table
+    (low, high)
 }
 
 fn signature(_ id: usize) -> u256 {
-    (SIGNATURES >> ((id as u256) << 3)) & 0xff
+    let page = if id < 32 { SIGNATURES.0 } else { SIGNATURES.1 }
+    (page >> (((id & 31) as u256) << 3)) & 0xff
 }
 
 pub fn arity(_ id: usize) -> usize {
     (signature(id) & ARITY_MASK).downcast_unchecked()
 }
 
-// TRY_READ accepts exactly the builtins derived from token messages.
-pub(ingot) fn token_read(_ id: usize) -> bool {
-    id <= LAST_BUILTIN && signature(id) & TOKEN_READ != 0
+// TRY_READ accepts exactly the builtins with a fixed protocol selector.
+pub fn protocol_read(_ id: usize) -> bool {
+    id <= LAST_BUILTIN && signature(id) & PROTOCOL_READ != 0
 }
 
 // Only errors in the reply become a failed read. Invalid arguments,
@@ -186,7 +318,7 @@ pub struct Query {
     pub at: usize,
 }
 
-pub(ingot) fn offline(_ query: Query) -> Result<Fault, u256> {
+pub(ingot) fn offline(_ query: Query) -> Result<Fault, MemBuffer> {
     Err(Fault { code: ingot::NO_CHAIN, at: query.at })
 }
 
@@ -217,8 +349,7 @@ fn signed(_ n: u256, _ at: usize) -> Result<Fault, Value> {
     Ok(Value::int(n.downcast_unchecked()))
 }
 
-// Parse the human amount digit by digit. Never round a nonzero digit away.
-pub(ingot) fn apply<F: Fn(Query) -> Result<Fault, u256>>(
+pub(ingot) fn apply<F: Fn(Query) -> Result<Fault, MemBuffer>>(
     _ id: usize,
     _ stack: mut MemVec<Value>,
     _ floor: usize,
@@ -266,18 +397,12 @@ uses F::E
     if id == UNITS {
         return units(heap, a, unsigned(b, at)?, at)
     }
-    if id >= CEILDIV && id <= MULDIV_UP {
+    if (id >= CEILDIV && id <= MULDIV_UP) || id >= SCALE {
         let x = unsigned(a, at)?
-        let y = unsigned(b, at)?
-        if id == CEILDIV {
-            return ratio(id, x, 1, y, at)
-        }
-        let d = if id == BPS {
-            10000
-        } else if id == PERCENT { 100 } else { unsigned(c, at)? }
-        return ratio(id, x, y, d, at)
+        let y = if count >= 2 { unsigned(b, at)? } else { 0 }
+        let z = if count >= 3 { unsigned(c, at)? } else { 0 }
+        return finance::calculate(id, x, y, z, at)
     }
-
     let target = if count > 0 { account(a, at)? } else { 0 }
     let spec = signature(id)
     let first = if spec & FIRST_UINT != 0 {
@@ -286,7 +411,18 @@ uses F::E
     let second = if spec & SECOND_UINT != 0 {
         unsigned(c, at)?
     } else if count > 2 { account(c, at)? } else { 0 }
-    let word = read(Query { id, target, first, second, at })?
+    let reply = read(Query { id, target, first, second, at })?
+    if reply.len() != reply_size(id) {
+        return Err(Fault { code: ingot::READ_FAILED, at })
+    }
+    if reply.len() != 32 {
+        return markets::unpack(id, reply.span(), mut heap, at)
+    }
+    let word = reply.read_word(0)
+    // ERC-4626 uses the full unsigned maximum for an unlimited input.
+    if (id == MAX_DEPOSIT || id == MAX_MINT) && word == u256::max() {
+        return Ok(Value::int(-1))
+    }
     if id == APPROVED {
         return Ok(Value::boolean(word >= amount))
     }
@@ -294,7 +430,9 @@ uses F::E
         return Ok(Value::boolean(word != 0))
     }
     if (spec & RETURNS_BYTE != 0 && word > 255)
-        || (spec & RETURNS_ADDRESS != 0 && word >> 160 != 0) {
+        || (spec & RETURNS_ADDRESS != 0 && word >> 160 != 0)
+        || (id == LIQUIDITY && word >> 128 != 0)
+        || (id == POOL_FEE && word >> 24 != 0) {
         return Err(Fault { code: ingot::READ_FAILED, at })
     }
     signed(word, at)

@@ -135,8 +135,8 @@ impl Compiler {
         self.expect(lex::WORD)?
         let unknown = Fault { code: NAME, at: t.at }
         let method = field.word()
-        // Only token reads accept a try_ prefix.
-        let token_method = field.without_try_prefix()
+        // Only protocol reads accept a try_ prefix.
+        let protocol_method = field.without_try_prefix()
         let id = match scope {
             "state" => {
                 let key = self.field_key(field)?
@@ -182,7 +182,7 @@ impl Compiler {
                 }
                 eth::GAS_PRICE
             },
-            "erc20" => match token_method {
+            "erc20" => match protocol_method {
                 "balance_of" => eth::BALANCE_OF,
                 "allowance" => eth::ALLOWANCE,
                 "approved" => eth::APPROVED,
@@ -192,7 +192,7 @@ impl Compiler {
                     return Err(unknown)
                 },
             },
-            "erc721" => match token_method {
+            "erc721" => match protocol_method {
                 "balance_of" => eth::BALANCE_OF,
                 "owner_of" => eth::OWNER_OF,
                 _ => {
@@ -200,10 +200,65 @@ impl Compiler {
                 },
             },
             "erc1155" => {
-                if token_method != "balance_of" {
+                if protocol_method != "balance_of" {
                     return Err(unknown)
                 }
                 eth::MULTI_BALANCE
+            },
+            "erc4626" => match protocol_method {
+                "asset" => eth::ASSET,
+                "total_assets" => eth::TOTAL_ASSETS,
+                "max_deposit" => eth::MAX_DEPOSIT,
+                "max_mint" => eth::MAX_MINT,
+                "max_withdraw" => eth::MAX_WITHDRAW,
+                "max_redeem" => eth::MAX_REDEEM,
+                "preview_deposit" => eth::PREVIEW_DEPOSIT,
+                "preview_mint" => eth::PREVIEW_MINT,
+                "preview_withdraw" => eth::PREVIEW_WITHDRAW,
+                "preview_redeem" => eth::PREVIEW_REDEEM,
+                "convert_to_assets" => eth::TO_ASSETS,
+                "convert_to_shares" => eth::TO_SHARES,
+                _ => {
+                    return Err(unknown)
+                },
+            },
+            "chainlink" => match protocol_method {
+                "latest" => eth::LATEST,
+                "decimals" => eth::DECIMALS,
+                _ => {
+                    return Err(unknown)
+                },
+            },
+            "uniswap_v2" => match protocol_method {
+                "reserves" => eth::RESERVES,
+                "quote" => eth::V2_QUOTE,
+                "token0" => eth::TOKEN0,
+                "token1" => eth::TOKEN1,
+                _ => {
+                    return Err(unknown)
+                },
+            },
+            "uniswap_v3" => match protocol_method {
+                "slot0" => eth::SLOT0,
+                "liquidity" => eth::LIQUIDITY,
+                "fee" => eth::POOL_FEE,
+                "token0" => eth::TOKEN0,
+                "token1" => eth::TOKEN1,
+                _ => {
+                    return Err(unknown)
+                },
+            },
+            "adapter" => match protocol_method {
+                "snapshot" => eth::SNAPSHOT,
+                _ => {
+                    return Err(unknown)
+                },
+            },
+            "aave" => match protocol_method {
+                "account" => eth::AAVE_ACCOUNT,
+                _ => {
+                    return Err(unknown)
+                },
             },
             _ => {
                 return Err(unknown)
@@ -212,7 +267,10 @@ impl Compiler {
         if eth::arity(id) > 0 {
             self.expect(lex::OPEN)?
         }
-        let tag = if method == token_method {
+        if id == eth::V2_QUOTE && method != protocol_method {
+            return Err(unknown)
+        }
+        let tag = if method == protocol_method {
             op::BUILTIN
         } else {
             op::TRY_READ
@@ -390,6 +448,17 @@ fn helper(_ name: lex::Name) -> Option<usize> {
         "muldiv_up" => Some(eth::MULDIV_UP),
         "bps" => Some(eth::BPS),
         "percent" => Some(eth::PERCENT),
+        "scale" => Some(eth::SCALE),
+        "scale_up" => Some(eth::SCALE_UP),
+        "min_out" => Some(eth::MIN_OUT),
+        "max_in" => Some(eth::MAX_IN),
+        "wad_mul" => Some(eth::WAD_MUL),
+        "wad_div" => Some(eth::WAD_DIV),
+        "ray_mul" => Some(eth::RAY_MUL),
+        "ray_div" => Some(eth::RAY_DIV),
+        "price_impact" => Some(eth::PRICE_IMPACT),
+        "clamp" => Some(eth::CLAMP),
+        "sqrt" => Some(eth::SQRT),
         _ => None,
     }
 }

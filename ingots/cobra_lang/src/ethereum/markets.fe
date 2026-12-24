@@ -1,0 +1,69 @@
+use super::{LATEST, RESERVES, SLOT0, AAVE_ACCOUNT, SNAPSHOT, signed}
+use ingot::{Fault, Value, READ_FAILED, TUPLE}
+use ingot::collections::{Heap, Builder}
+
+// Exact static ABI lengths, including words omitted from the script result.
+pub fn reply_size(_ id: usize) -> usize {
+    match id {
+        LATEST => 160,
+        RESERVES => 96,
+        SLOT0 => 224,
+        AAVE_ACCOUNT => 192,
+        SNAPSHOT => 128,
+        _ => 32,
+    }
+}
+
+// Called only after checking the complete, fixed-size response.
+pub(ingot) fn unpack(_ id: usize, _ data: MemSpan, _ heap: mut Heap, _ at: usize) -> Result<
+    Fault,
+    Value,
+> {
+    let failed = Fault { code: READ_FAILED, at }
+    let a = data.read_word(0)
+    let b = data.read_word(32)
+    if id == LATEST {
+        // latestRoundData returns uint80 round IDs and a signed answer.
+        if a >> 80 != 0 || data.read_word(128) >> 80 != 0 {
+            return Err(failed)
+        }
+        return heap.pair(
+            Value::int(data.read_be<i256>(32)),
+            signed(data.read_word(96), at)?,
+            at,
+        )
+    }
+    if id == SLOT0 {
+        let tick = data.read_be<i256>(32)
+        if a >> 160 != 0
+            || tick < -8388608
+            || tick > 8388607
+            || data.read_word(64) >> 16 != 0
+            || data.read_word(96) >> 16 != 0
+            || data.read_word(128) >> 16 != 0
+            || data.read_word(160) >> 8 != 0
+            || data.read_word(192) > 1 {
+            return Err(failed)
+        }
+        return heap.pair(signed(a, at)?, Value::int(tick), at)
+    }
+    if id == RESERVES {
+        if a >> 112 != 0 || b >> 112 != 0 || data.read_word(64) >> 32 != 0 {
+            return Err(failed)
+        }
+    } else if id != AAVE_ACCOUNT && id != SNAPSHOT {
+        return Err(failed)
+    }
+    var row = Builder::new(TUPLE)
+    for i in 0 .. data.len() / 32 {
+        let word = data.read_word(i * 32)
+        // Aave encodes an unbounded health factor as uint256.max for
+        // accounts with zero debt. Finite health factors are nonnegative.
+        if i == 5 && b == 0 && word == u256::max() {
+            row.items.push(Value::int(-1))
+        } else {
+            row.items.push(signed(word, at)?)
+        }
+    }
+    heap.save(row, at)
+}

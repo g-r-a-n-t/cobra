@@ -85,7 +85,7 @@ pub fn prepare(_ image: MemSpan) -> Result<Fault, Prepared> {
         } else if tag == op::CALL {
             arg < count && code[arg * 3] == op::ENTRY
         } else if tag == op::TRY_READ {
-            ethereum::token_read(arg)
+            ethereum::protocol_read(arg)
         } else if tag == op::UNPACK || tag == op::REVERSE {
             arg >= 2 && arg <= MAX_STACK
         } else if tag == op::TUPLE {

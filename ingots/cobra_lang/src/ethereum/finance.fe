@@ -1,0 +1,101 @@
+use super::{
+    BPS,
+    PERCENT,
+    CEILDIV,
+    SCALE,
+    SCALE_UP,
+    MIN_OUT,
+    MAX_IN,
+    WAD_MUL,
+    WAD_DIV,
+    RAY_MUL,
+    RAY_DIV,
+    PRICE_IMPACT,
+    CLAMP,
+    SQRT,
+    MULDIV,
+    MULDIV_UP,
+    signed,
+}
+use super::amounts::ratio
+use core::ops::WrappingPow
+use ingot::{Fault, Value, DOMAIN}
+
+// All inputs have already been checked as nonnegative Cobra integers.
+// Products passed to ratio retain their full width through division.
+pub(ingot) fn calculate(_ id: usize, _ x: u256, _ y: u256, _ z: u256, _ at: usize) -> Result<
+    Fault,
+    Value,
+> {
+    let invalid = Fault { code: DOMAIN, at }
+    if id <= MULDIV_UP {
+        if id == CEILDIV {
+            return ratio(id, x, 1, y, at)
+        }
+        let d = if id == BPS {
+            10000
+        } else if id == PERCENT { 100 } else { z }
+        return ratio(id, x, y, d, at)
+    }
+    if id == SCALE || id == SCALE_UP {
+        if y > 76 || z > 76 {
+            return Err(invalid)
+        }
+        // The exponent is at most 76, so the power fits in a u256.
+        // The conversion itself still uses checked full-width division.
+        let ten: u256 = 10
+        if y < z {
+            return ratio(MULDIV, x, ten.wrapping_pow(z - y), 1, at)
+        }
+        let rounding = if id == SCALE { MULDIV } else { MULDIV_UP }
+        return ratio(rounding, x, 1, ten.wrapping_pow(y - z), at)
+    }
+    // Round inward so the realized tolerance never exceeds the request.
+    if id == MIN_OUT || id == MAX_IN {
+        if y > 10000 {
+            return Err(invalid)
+        }
+        if id == MIN_OUT {
+            return ratio(MULDIV_UP, x, 10000 - y, 10000, at)
+        }
+        return ratio(MULDIV, x, 10000 + y, 10000, at)
+    }
+    if id >= WAD_MUL && id <= RAY_DIV {
+        let unit: u256 = if id <= WAD_DIV { 10 ** 18 } else { 10 ** 27 }
+        if id == WAD_MUL || id == RAY_MUL {
+            return ratio(MULDIV, x, y, unit, at)
+        }
+        return ratio(MULDIV, x, unit, y, at)
+    }
+    if id == PRICE_IMPACT {
+        // Loss in basis points, rounded up. A price improvement has no loss.
+        return ratio(MULDIV_UP, if x > y { x - y } else { 0 }, 10000, x, at)
+    }
+    if id == CLAMP {
+        if y > z {
+            return Err(invalid)
+        }
+        return signed(if x < y { y } else if x > z { z } else { x }, at)
+    }
+    if id == SQRT {
+        return signed(core::num::isqrt(x), at)
+    }
+    let Some(out) = v2_quote(x, y, z) else {
+        return Err(invalid)
+    }
+    signed(out, at)
+}
+
+// Standard 30 bps exact-input quote, shared with the optional trader.
+// A pair must be able to store the new reserve. All products fit in 234 bits.
+pub fn v2_quote(_ amount: u256, _ reserve_in: u256, _ reserve_out: u256) -> Option<u256> {
+    if amount == 0
+        || reserve_in == 0
+        || reserve_out == 0
+        || (amount | reserve_in | reserve_out) >> 112 != 0
+        || (amount + reserve_in) >> 112 != 0 {
+        return None
+    }
+    let adjusted = amount * 997
+    Some(adjusted * reserve_out / (reserve_in * 1000 + adjusted))
+}

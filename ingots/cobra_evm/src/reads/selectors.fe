@@ -1,0 +1,70 @@
+use core::message::MsgVariant
+use std::abi::Sol
+use cobra_lang::ethereum::{self as eth, TokenRead, MarketRead, AdapterRead}
+
+// Pack eight selectors per word at compile time. No script supplies
+// a selector, argument layout or return layout.
+fn selector(_ id: usize) -> u32 {
+    match id {
+        eth::DECIMALS => <TokenRead::Decimals as MsgVariant<Sol>>::SELECTOR,
+        eth::TOTAL_SUPPLY => <TokenRead::TotalSupply as MsgVariant<Sol>>::SELECTOR,
+        eth::OWNER_OF => <TokenRead::Owner as MsgVariant<Sol>>::SELECTOR,
+        eth::BALANCE_OF => <TokenRead::Balance as MsgVariant<Sol>>::SELECTOR,
+        eth::MULTI_BALANCE => <TokenRead::MultiBalance as MsgVariant<Sol>>::SELECTOR,
+        eth::ALLOWANCE | eth::APPROVED => <TokenRead::Allowance as MsgVariant<Sol>>::SELECTOR,
+        eth::ASSET => <MarketRead::Asset as MsgVariant<Sol>>::SELECTOR,
+        eth::TOTAL_ASSETS => <MarketRead::TotalAssets as MsgVariant<Sol>>::SELECTOR,
+        eth::MAX_DEPOSIT => <MarketRead::MaxDeposit as MsgVariant<Sol>>::SELECTOR,
+        eth::MAX_MINT => <MarketRead::MaxMint as MsgVariant<Sol>>::SELECTOR,
+        eth::MAX_WITHDRAW => <MarketRead::MaxWithdraw as MsgVariant<Sol>>::SELECTOR,
+        eth::MAX_REDEEM => <MarketRead::MaxRedeem as MsgVariant<Sol>>::SELECTOR,
+        eth::PREVIEW_DEPOSIT => <MarketRead::PreviewDeposit as MsgVariant<Sol>>::SELECTOR,
+        eth::PREVIEW_MINT => <MarketRead::PreviewMint as MsgVariant<Sol>>::SELECTOR,
+        eth::PREVIEW_WITHDRAW => <MarketRead::PreviewWithdraw as MsgVariant<Sol>>::SELECTOR,
+        eth::PREVIEW_REDEEM => <MarketRead::PreviewRedeem as MsgVariant<Sol>>::SELECTOR,
+        eth::TO_ASSETS => <MarketRead::ToAssets as MsgVariant<Sol>>::SELECTOR,
+        eth::TO_SHARES => <MarketRead::ToShares as MsgVariant<Sol>>::SELECTOR,
+        eth::LATEST => <MarketRead::Latest as MsgVariant<Sol>>::SELECTOR,
+        eth::RESERVES => <MarketRead::Reserves as MsgVariant<Sol>>::SELECTOR,
+        eth::TOKEN0 => <MarketRead::Token0 as MsgVariant<Sol>>::SELECTOR,
+        eth::TOKEN1 => <MarketRead::Token1 as MsgVariant<Sol>>::SELECTOR,
+        eth::SLOT0 => <MarketRead::Slot0 as MsgVariant<Sol>>::SELECTOR,
+        eth::LIQUIDITY => <MarketRead::Liquidity as MsgVariant<Sol>>::SELECTOR,
+        eth::POOL_FEE => <MarketRead::Fee as MsgVariant<Sol>>::SELECTOR,
+        eth::AAVE_ACCOUNT => <MarketRead::Account as MsgVariant<Sol>>::SELECTOR,
+        eth::SNAPSHOT => <AdapterRead::Snapshot as MsgVariant<Sol>>::SELECTOR,
+        _ => 0,
+    }
+}
+
+fn page(_ first: usize) -> u256 {
+    var word: u256 = 0
+    for i in 0 .. 8 {
+        let id = first + i
+        let code = selector(id)
+        assert!(
+            (code != 0) == eth::protocol_read(id),
+            "unexpected protocol selector",
+        )
+        word |= (code as u256) << ((i as u256) << 5)
+    }
+    word
+}
+
+const TOKENS: u256 = page(8)
+const ALLOWANCES: u256 = page(16)
+const VAULTS: u256 = page(24)
+const MARKETS: u256 = page(32)
+const POOLS: u256 = page(40)
+
+pub(ingot) fn get(_ id: usize) -> u32 {
+    let table = match id >> 3 {
+        1 => TOKENS,
+        2 => ALLOWANCES,
+        3 => VAULTS,
+        4 => MARKETS,
+        5 => POOLS,
+        _ => 0,
+    }
+    (table >> (((id & 7) as u256) << 5)).downcast_truncate()
+}

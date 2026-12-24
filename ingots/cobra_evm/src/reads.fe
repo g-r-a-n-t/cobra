@@ -1,80 +1,70 @@
 #![cfg(target = "evm")]
 use std::evm::{Address, Ctx, Call}
 use cobra_lang::Fault
-use cobra_lang::ethereum::{self as eth, TokenRead}
+use cobra_lang::ethereum as eth
 
-pub(ingot) fn read(_ q: eth::Query) -> Result<Fault, u256> uses (ctx: Ctx, call: Call) {
+fn scalar(_ value: u256) -> Result<Fault, MemBuffer> {
+    var out = MemBuffer::new(32)
+    out.write_word(offset: 0, value)
+    Ok(out)
+}
+
+pub(ingot) fn read(_ q: eth::Query) -> Result<Fault, MemBuffer>
+uses (ctx: Ctx, call: Call)
+{
     let id = q.id
     if id == eth::BLOCK_NUMBER {
-        return Ok(ctx.block_number())
+        return scalar(ctx.block_number())
     }
     if id == eth::TIMESTAMP {
-        return Ok(ctx.timestamp().as_seconds())
+        return scalar(ctx.timestamp().as_seconds())
     }
     if id == eth::BASE_FEE {
-        return Ok(ctx.basefee())
+        return scalar(ctx.basefee())
     }
     if id == eth::GAS_LIMIT {
-        return Ok(ctx.gaslimit())
+        return scalar(ctx.gaslimit())
     }
     if id == eth::CHAIN_ID {
-        return Ok(ctx.chainid())
+        return scalar(ctx.chainid())
     }
     if id == eth::GAS_PRICE {
-        return Ok(ctx.gasprice())
+        return scalar(ctx.gasprice())
     }
 
     let addr = Address::new(q.target)
     if id == eth::BALANCE {
-        return Ok(ctx.balance(addr).as_wei())
+        return scalar(ctx.balance(addr).as_wei())
     }
     if id == eth::HAS_CODE {
-        return Ok(ctx.extcodesize(addr))
+        return scalar(ctx.extcodesize(addr))
     }
 
     let failed = Fault { code: cobra_lang::READ_FAILED, at: q.at }
     if ctx.extcodesize(addr) == 0 {
         return Err(failed)
     }
-    let gas: u256 = 100_000
-    var ret = MemBuffer::with_capacity(32)
-    let outcome = if id == eth::DECIMALS {
-        call.try_static_into(addr, gas, message: TokenRead::Decimals {}, ret: mut ret)
-    } else if id == eth::TOTAL_SUPPLY {
-        call.try_static_into(
-            addr,
-            gas,
-            message: TokenRead::TotalSupply {},
-            ret: mut ret,
-        )
-    } else if id == eth::OWNER_OF {
-        call.try_static_into(
-            addr,
-            gas,
-            message: TokenRead::Owner { id: q.first },
-            ret: mut ret,
-        )
-    } else {
-        let owner = Address::new(q.first)
-        if id == eth::BALANCE_OF {
-            call.try_static_into(
-                addr,
-                gas,
-                message: TokenRead::Balance { owner },
-                ret: mut ret,
-            )
-        } else if id == eth::MULTI_BALANCE {
-            let message = TokenRead::MultiBalance { owner, id: q.second }
-            call.try_static_into(addr, gas, message, ret: mut ret)
-        } else if id == eth::ALLOWANCE || id == eth::APPROVED {
-            let message = TokenRead::Allowance { owner, spender: Address::new(q.second) }
-            call.try_static_into(addr, gas, message, ret: mut ret)
-        } else {
-            return Err(failed)
-        }
-    }
-    if !outcome.success() || outcome.returndata_len() != 32 {
+    let selector = selectors::get(id)
+    if selector == 0 {
         return Err(failed)
     }
-    Ok(ret.span().word_at(0))
+    // The target and the fourth argument of approved are local. The
+    // remaining arguments are validated ABI words, including addresses.
+    var args = MemBuffer::with_capacity(68)
+    args.write_be<u32>(offset: 0, value: selector)
+    let count = eth::arity(id)
+    if count >= 2 {
+        args.write_word(offset: 4, value: q.first)
+    }
+    if count >= 3 {
+        args.write_word(offset: 36, value: q.second)
+    }
+    let size = eth::reply_size(id)
+    var ret = MemBuffer::with_capacity(size)
+    let gas: u256 = if id >= eth::ASSET { 1_000_000 } else { 100_000 }
+    let outcome = call.raw_staticcall(addr, gas, args: args.span(), ret: mut ret)
+    if !outcome.success() || outcome.returndata_len() != size as u256 {
+        return Err(failed)
+    }
+    Ok(ret)
 }

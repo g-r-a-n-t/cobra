@@ -73,5 +73,5 @@ pub const VALUES: u8 = 64
 pub const ITEMS: u8 = 65
 // The host supplies one immutable argument tuple for each invocation.
 pub const ARGS: u8 = 66
-// Same signature as BUILTIN, restricted to token reads.
+// Same signature as BUILTIN, restricted to fixed protocol reads.
 pub const TRY_READ: u8 = 67

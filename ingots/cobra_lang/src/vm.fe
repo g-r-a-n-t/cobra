@@ -74,7 +74,7 @@ impl Output {
     }
 }
 
-pub fn interpret<F: Fn(Query) -> Result<Fault, u256>>(
+pub fn interpret<F: Fn(Query) -> Result<Fault, MemBuffer>>(
     _ prepared: mut Prepared,
     _ ctx: Context,
     _ fuel: usize,
@@ -115,7 +115,7 @@ fn pop(_ stack: mut MemVec<Value>, _ floor: usize, _ at: usize) -> Result<Fault,
 
 // The native shell reuses a private copy of the previous globals. Contract
 // entry points always start at instruction zero with fresh slots.
-pub(ingot) fn run_image<F: Fn(Query) -> Result<Fault, u256>>(
+pub(ingot) fn run_image<F: Fn(Query) -> Result<Fault, MemBuffer>>(
     _ prepared: mut Prepared,
     _ ctx: Context,
     _ fuel: usize,

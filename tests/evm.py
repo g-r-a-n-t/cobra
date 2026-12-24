@@ -146,8 +146,8 @@ def main():
         fault("execute", prefix + bytes([59, 0, 2, 36, 0, 0]), 9, 4)
         for tag in range(62, 67):
             fault("execute", b"CB\x01\x00\x06\x00\x02" + bytes([tag, 0, 1]), 9, 1)
-        for operand in range(25):
-            if operand not in {9, 10, 12, 13, 21, 22, 23}:
+        for operand in range(64):
+            if operand not in {9, 10, 12, 13, 21, 22, 23} and not 24 <= operand <= 44:
                 fault("execute", b"CB\x01\x00\x06\x00\x02" + bytes([67, 0, operand]), 9, 1)
         # Neither a dictionary method nor a fallible call can consume the caller's operand.
         for tag, operand in ((62, 0), (63, 0), (64, 0), (65, 0), (67, 9)):
