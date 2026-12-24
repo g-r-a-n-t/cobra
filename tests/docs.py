@@ -44,7 +44,7 @@ def main():
     examples = sorted((ROOT / "examples").glob("*.cobra"))
     index = (ROOT / "docs/examples.md").read_text()
     readme = (ROOT / "README.md").read_text()
-    for name in ("vault_to_weth", "eth_drawdown"):
+    for name in ("trade_policy", "eth_drawdown"):
         sample = ROOT / "examples" / (name + ".cobra")
         assert sample.read_text() in readme, f"Update README and {sample} together"
 

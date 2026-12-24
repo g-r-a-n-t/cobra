@@ -5,31 +5,40 @@
   </picture>
 </h1>
 
-**Cobra is a Python-like language for DeFi on the EVM.** Send a script as text and get the result in one Ethereum call. Both the compiler and interpreter are smart contracts written in [Fe](https://github.com/argotorg/fe). Once deployed, anyone can [run a script over RPC](docs/rpc.md) without installing a compiler.
+**Cobra is a Python-like language for DeFi on the EVM.** Send a script as text and get the result in one Ethereum call. Both the compiler and interpreter are smart contracts written in [Fe](https://github.com/argotorg/fe). Once deployed, anyone can [run a script over RPC](docs/rpc.md) without installing a compiler. Scripts can inspect markets, calculate, and save caller-specific values. An optional [trader contract](docs/defi.md#trade-policies) executes Uniswap V2 swaps after a Cobra policy approves the order.
 
 **[Playground](docs/playground.md)** · [Start here](docs/quickstart.md) · [Language](docs/language.md) · [DeFi](docs/defi.md) · [Examples](docs/examples.md) · [All docs](docs/README.md)
 
-## How much WETH could these vault shares buy?
+## Trade WETH for DAI with a Cobra policy
 
-Read the owner's redemption limit, preview the DAI proceeds and quote a swap against the pool's reserves.
+The owner sends a swap transaction to `CobraTrader`. It quotes the V2 pair, runs this precompiled Cobra policy, then transfers WETH into the pair and sends DAI back to the owner. The policy checks the deadline, balance, approval and minimum output before funds move.
 
 ```python
-# Ethereum mainnet, sDAI shares to DAI to WETH.
-owner = 0x4c612e3b15b96ff9a6faed838f8d07d479a8dd4c
-vault = 0x83f20f44975d03b1b09e64809b757c47f942beea
-pair = 0xa478c2975ab1ea89e8196811f51a7b7ade33eb11
-
-assert chain.id == 1 and erc4626.asset(vault) == uniswap_v2.token0(pair)
-shares = erc4626.max_redeem(vault, owner)
-dai = erc4626.preview_redeem(vault, shares) if shares else 0
-x, y, _ = uniswap_v2.reserves(pair)
-weth = uniswap_v2.quote(dai, x, y) if dai else 0
-format_units(weth, 18)
+# The trader supplies these values. The caller sets the hard minimum.
+owner, token_in, via, token_out, amount, quote, minimum, deadline = msg.args
+assert block.timestamp <= deadline <= block.timestamp + 10 minutes
+assert erc20.balance_of(token_in, owner) >= amount
+assert erc20.approved(token_in, owner, msg.sender, amount)
+assert quote >= minimum
+minimum
 ```
 
-At Ethereum block **26,697,252** the [script](examples/vault_to_weth.cobra) returned **32.496511905696160367 WETH**. This is a quote before gas. [Reproduce it on a local fork](docs/quickstart.md#read-a-real-vault) or [compare two routes](docs/examples.md#compare-live-pools).
+The [fork test](tests/mainnet.py) wraps and approves WETH, then executes this transaction in an Ethereum fork simulation. Here `basic` is the compiled [policy](examples/trade_policy.cobra); `swap` encodes the trader's ABI call.
 
-## How far has ETH fallen from my recorded high?
+```py
+basic = compile_example("trade_policy")
+amount = 10**17  # 0.1 WETH
+calls = [
+    tx(WETH, selector("deposit()"), 2*amount),
+    tx(WETH, selector("approve(address,uint256)") + words(trader, 2*amount)),
+    swap(0, DAI, 140*10**18, timestamp+300, amount, basic),
+]
+rows = run(calls)
+```
+
+At Ethereum block **26,697,252**, the simulated swap received **152.609131040587207659 DAI**, above the owner's 140 DAI minimum. The test also checks a two-hop swap and a price-feed policy that rejects a large trade. [Run the fork simulation](docs/defi.md#fork-measurements) or [read the oracle policy](examples/oracle_policy.cobra). No mainnet transaction is sent.
+
+## Record an ETH price high
 
 ```python
 # ETH/USD on Ethereum, in basis points below my saved high.
@@ -42,7 +51,7 @@ state.eth_high = max(state.eth_high, price)
 price_impact(state.eth_high, price)
 ```
 
-[Preview the drawdown](docs/contracts.md#track-a-personal-high) in basis points or commit a new high for your account. The [script](examples/eth_drawdown.cobra) rejects prices more than an hour old. It only samples prices when you call it.
+[Preview the drawdown](docs/contracts.md#track-a-personal-high) in basis points or commit a new high for your account. A commit writes `state.eth_high` for that caller; a preview discards the write. The [script](examples/eth_drawdown.cobra) rejects prices more than an hour old. It only samples prices when you call it.
 
 **Status** · Experimental and unaudited. No public deployment yet. [Run locally](docs/development.md) or see [how to call a deployed interpreter](docs/rpc.md).
 
