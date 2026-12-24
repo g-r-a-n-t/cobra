@@ -540,3 +540,28 @@ fn loop_syntax() {
     fails("while True:\n  break 1", ingot::SYNTAX)
     fails("for i in []:\n  continue\nbreak", ingot::SYNTAX)
 }
+
+#[test]
+fn augmented_assignment() {
+    expect("x=-7\nx//=3\nx", -3)
+    expect("x=7\nx%=-3\nx", -2)
+    expect("x=-2\nx **= 1+2\nx", -8)
+    expect("x=2\nx **= 2**3\nx", 256)
+    expect(
+        "state.a=17\nstate.a%=5\nstate.a**=4\nstate.a//=3\nstate.a",
+        5,
+    )
+    // Read the target once, before the right side runs.
+    expect(
+        "def divisor():\n  state.n=100\n  return 3\nstate.n=15\nstate.n//=divisor()\nstate.n",
+        5,
+    )
+    fails("x=2\nx**=255", ingot::OVERFLOW)
+    fails("x=2\nx**=-1", ingot::NEGATIVE_POWER)
+    fails("x=2\nx%=0", ingot::ZERO_DIVISION)
+    fails("x//=0", ingot::NAME)
+    fails("x=1\nx/=2", ingot::TRUE_DIVISION)
+    fails("x=1\nx // = 2", ingot::SYNTAX)
+    fails("x=1\nx ** = 2", ingot::SYNTAX)
+    fails("x=1\nx %= ", ingot::SYNTAX)
+}

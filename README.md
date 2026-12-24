@@ -140,22 +140,22 @@ The table shows **gas used by one simulated transaction per complete script**, i
 
 | Program | Send source | Send precompiled bytecode |
 | --- | ---: | ---: |
-| `bps(0.025 ether, 30)` | 86,702 | 43,278 |
-| [Check an allowance](examples/check_allowance.cobra) | 261,735 | 74,278 |
-| [Check a swap and calculate minimum output](examples/swap_check.cobra) | 444,127 | 107,256 |
-| [Find the first funded token](examples/first_funded.cobra) | 475,869 | 182,187 |
-| [Compare routes at three gas prices](examples/compare_routes.cobra) | 526,441 | 252,242 |
-| [Read and format two token balances](examples/portfolio.cobra) | 646,617 | 331,169 |
-| [Split a payment and format three amounts](examples/split.cobra) | 719,900 | 346,625 |
-| `sum(range(100))` | 1,029,937 | 974,546 |
+| `bps(0.025 ether, 30)` | 86,761 | 43,278 |
+| [Check an allowance](examples/check_allowance.cobra) | 262,214 | 74,278 |
+| [Check a swap and calculate minimum output](examples/swap_check.cobra) | 444,894 | 107,256 |
+| [Find the first funded token](examples/first_funded.cobra) | 476,216 | 182,187 |
+| [Compare routes at three gas prices](examples/compare_routes.cobra) | 526,765 | 252,242 |
+| [Read and format two token balances](examples/portfolio.cobra) | 646,897 | 331,169 |
+| [Split a payment and format three amounts](examples/split.cobra) | 720,707 | 346,625 |
+| `sum(range(100))` | 1,029,996 | 974,546 |
 
 **Source** runs the compiler and interpreter in one call. **Bytecode** skips the on-chain compiler. Compile locally once and send the image with each call. The route, portfolio and split examples include the cost of formatting the result with the `Repr` methods. No trade takes place in either swap example.
 
-Precompiling the swap check saves about 75% of its gas. For `sum(range(100))` the saving is only 5% because the interpreter still has to run all 100 iterations.
+Precompiling the swap check saves about 76% of its gas. For `sum(range(100))` the saving is only 5% because the interpreter still has to run all 100 iterations.
 
 **The first check-in** used 110,379 gas to write two new fields. The next successful check-in 24 hours later used 76,179 gas because both fields already held nonzero values. At an [effective gas price](https://ethereum.org/developers/docs/gas/) of 1 gwei, the first check-in would cost 0.000110379 ETH.
 
-**Deploying the shared contracts** used **9,223,016 gas** in total. That covers `CobraCompiler` (5,015,340) and `Cobra` (4,207,676). All scripts and callers can reuse that pair.
+**Deploying the shared contracts** used **9,272,556 gas** in total. That covers `CobraCompiler` (5,064,880) and `Cobra` (4,207,676). All scripts and callers can reuse that pair.
 
 Reproduce the measurements with `make compare`. These runs used Fe 26.7.0 at `38e20cfba` with `-O 2` and Anvil 1.7.1 on Osaka. [The harness](tests/evm.py) uses local token fixtures with fixed replies. Actual costs vary with the token contracts, input, state and execution path.
 
@@ -230,7 +230,7 @@ Each field belongs to the **immediate EVM caller**. All scripts run by that call
 | Arithmetic | `+ - * // % **`, unary signs, parentheses, right-associative powers. Division floors and remainders take the divisor's sign. |
 | Conditions | `if`, `elif`, `else`, `assert`, six comparisons and chains like `low <= price <= high`. |
 | Boolean expressions | `and` and `or` return the selected operand. They and chained comparisons short-circuit. `not` returns a boolean. |
-| Bindings | Assignment and `+=`, `-=`, `*=`. Blocks use consistent spaces. Comments start with `#`. |
+| Bindings | Locals and state fields support assignment and `+=`, `-=`, `*=`, `//=`, `%=`, `**=`. Blocks use consistent spaces. Comments start with `#`. |
 | Loops | `while` and `for i in range(start, stop, step)`. Start and step default to 0 and 1. The stop is exclusive. You can also iterate over strings, lists and dictionaries. |
 | Loop control | `continue` skips to the next iteration. `break` exits the innermost loop. An optional `else` runs when a `for` or `while` loop finishes normally, even after zero iterations. |
 | Functions | Top-level `def`, positional parameters, explicit `return`, early returns, bounded recursion and fresh local variables per call. |
@@ -246,6 +246,8 @@ odd_squares(10)
 ```
 
 This returns `165`. The generator walks the range once without allocating a list.
+
+The words `break` and `continue` are reserved. In nested loops they act on the innermost active loop. Once its `else` block starts, that loop has finished.
 
 The last expression statement executed at module level supplies the result. A program without one yields no value. Functions take their inputs explicitly. Each sees its own parameters and local variables, the context, built-ins and functions defined so far. A function that finishes without returning a value reports an error.
 

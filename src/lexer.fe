@@ -52,6 +52,9 @@ pub const STRING: u8 = 155
 pub const NOT_WITHIN: u8 = 156
 pub const BREAK: u8 = 157
 pub const CONTINUE: u8 = 158
+pub const PERCENT_EQ: u8 = 159
+pub const FLOOR_EQ: u8 = 160
+pub const POWER_EQ: u8 = 161
 
 pub struct Token { pub kind: u8, pub at: usize, pub end: usize, pub n: i256 }
 impl Copy for Token {}
@@ -267,6 +270,9 @@ fn pair(_ a: u8, _ b: u8) -> u8 {
         if a == 43 { return PLUS_EQ }
         if a == 45 { return MINUS_EQ }
         if a == 42 { return TIMES_EQ }
+        if a == PERCENT {
+            return PERCENT_EQ
+        }
     }
     if a == 47 && b == 47 {
         return FLOOR
@@ -368,8 +374,16 @@ pub fn scan(_ src: MemSpan) -> Result<Fault, MemVec<Token>> {
             i += 1
             let both = if i < src.len() { pair(b, src[i]) } else { 0 }
             if both != 0 {
-                tokens.push(simple(both, at))
                 i += 1
+                // Consume the '=' only when it immediately follows // or **.
+                if (both == FLOOR || both == POWER) && i < src.len() && src[i] == ASSIGN {
+                    i += 1
+                    tokens.push(
+                            simple(if both == FLOOR { FLOOR_EQ } else { POWER_EQ }, at),
+                        )
+                } else {
+                    tokens.push(simple(both, at))
+                }
             } else {
                 if b == 47 {
                     return Err(Fault { code: TRUE_DIVISION, at })

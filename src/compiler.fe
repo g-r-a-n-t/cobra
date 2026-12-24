@@ -375,11 +375,16 @@ impl Compiler {
                 && self.tokens[self.pos + 2].kind == lex::WORD
             let end = self.pos + (if field { 3 } else { 1 })
             let assign = self.tokens[end]
-            let tag = assign.kind
-            if tag == lex::ASSIGN
-                || tag == lex::PLUS_EQ
-                || tag == lex::MINUS_EQ
-                || tag == lex::TIMES_EQ {
+            let update = match assign.kind {
+                lex::PLUS_EQ => Some(op::ADD),
+                lex::MINUS_EQ => Some(op::SUB),
+                lex::TIMES_EQ => Some(op::MUL),
+                lex::FLOOR_EQ => Some(op::FLOOR),
+                lex::PERCENT_EQ => Some(op::MOD),
+                lex::POWER_EQ => Some(op::POW),
+                _ => None,
+            }
+            if assign.kind == lex::ASSIGN || update.is_some() {
                 let slot = if field {
                     let name = self.tokens[self.pos + 2]
                     self.field_key(name)?
@@ -387,18 +392,11 @@ impl Compiler {
                     self.slot(t)?
                 }
                 self.pos = end + 1
-                if tag != lex::ASSIGN {
+                if update.is_some() {
                     self.emit(if field { op::STATE_LOAD } else { op::LOAD }, slot, t.at)
                 }
                 self.expr(1, 0)?
-                if tag != lex::ASSIGN {
-                    let op_code = if tag == lex::PLUS_EQ {
-                        op::ADD
-                    } else if tag == lex::MINUS_EQ {
-                        op::SUB
-                    } else {
-                        op::MUL
-                    }
+                if let Some(op_code) = update {
                     self.emit(op_code, 0, assign.at)
                 }
                 self.emit(

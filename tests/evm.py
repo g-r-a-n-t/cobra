@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import time
 
-from differential import ROOT, amounts, expressions, invoke, loop_cases
+from differential import ROOT, amounts, assignment_cases, expressions, invoke, loop_cases
 
 
 ACCOUNT = "0x" + "12" * 20
@@ -139,7 +139,10 @@ def main():
         print(f"{index} exact amount and rounding cases agree on the EVM")
         for index, (text, expected) in enumerate(loop_cases(), start=1):
             check(text, expected)
-        print(f"{index} loop searches agree with Python on the EVM")
+        print(f"{index} loop cases agree on the EVM")
+        for index, (text, expected) in enumerate(assignment_cases(), start=1):
+            check(text, expected)
+        print(f"{index} arithmetic assignments agree with Python on the EVM")
         check("msg.sender", int(SENDER, 16))
         check("self.address", int(ACCOUNT, 16))
         print("EVM caller and contract identity agree")
@@ -163,6 +166,9 @@ def main():
         for keyword in (b"break", b"continue"):
             invalid = b"if False:\n    " + keyword
             fault("compile", invalid, 1, invalid.index(keyword))
+        for op, rhs, code in ((b"//=", b"0", 6), (b"%=", b"0", 6), (b"**=", b"-1", 7)):
+            text = b"state.n=2\nstate.n " + op + b" " + rhs
+            fault("eval", text, code, text.index(op))
         fault("eval", b"7 // 0", 6, 2)
         fault("eval", b"[1]", 15, 0)
         fault("evalRepr", b"[1][1]", 16, 3)

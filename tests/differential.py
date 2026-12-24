@@ -82,6 +82,13 @@ def loop_cases():
                    "else:\n"
                    "    n = -1\n"
                    "n"), result
+    # Link multiple pending jumps of each kind past instruction 255.
+    padding = "    count += 1\n" * 65
+    yield ("count = 0\nfor i in range(4):\n" + padding +
+           "    if i == 0:\n        continue\n"
+           "    if i == 1:\n        break\n"
+           "    if i == 2:\n        continue\n"
+           "    break\nelse:\n    assert False\ncount"), 130
     for stop in (0, 1, 4, 7, 8, 12):
         result = next((n for n in range(1, stop + 1) if n % 2 and n >= 7), -1)
         yield (f"n = 0\nwhile n < {stop}:\n"
@@ -93,6 +100,17 @@ def loop_cases():
                "else:\n"
                "    n = -1\n"
                "n"), result
+
+
+def assignment_cases():
+    for target in ("n", "state.n"):
+        for value in (-17, -1, 0, 1, 17):
+            for divisor in (-5, 3):
+                q, r = divmod(value, divisor)
+                for op, answer in (("//=", q), ("%=", r)):
+                    yield f"{target} = {value}\n{target} {op} {divisor}\n{target}", answer
+            for exponent in (0, 3, 4):
+                yield f"{target} = {value}\n{target} **= {exponent}\n{target}", value ** exponent
 
 
 def amounts():
@@ -129,19 +147,13 @@ def main():
             assert replay == expected, (expression, replay, expected)
         print(f"{index} expressions agree with CPython through both execution paths")
 
-        for index, (expression, expected) in enumerate(amounts(), start=1):
-            assert invoke("-c", expression).stdout == repr(expected) + "\n", expression
-            image = directory / f"amount-{index}.cob"
-            invoke("compile", "-", image, stdin=expression)
-            assert invoke("run", image).stdout == repr(expected) + "\n", expression
-        print(f"{index} exact amount and rounding cases agree with Python integers")
-
-        for index, (text, expected) in enumerate(loop_cases(), start=1):
-            assert invoke("-c", text).stdout == f"{expected}\n", text
-            image = directory / f"loop-{index}.cob"
-            invoke("compile", "-", image, stdin=text)
-            assert invoke("run", image).stdout == f"{expected}\n", text
-        print(f"{index} loop searches agree with Python through both execution paths")
+        for name, cases in (("amount", amounts), ("loop", loop_cases), ("assignment", assignment_cases)):
+            for index, (text, expected) in enumerate(cases(), start=1):
+                assert invoke("-c", text).stdout == repr(expected) + "\n", text
+                image = directory / f"{name}-{index}.cob"
+                invoke("compile", "-", image, stdin=text)
+                assert invoke("run", image).stdout == repr(expected) + "\n", text
+            print(f"{index} {name} cases agree with Python through both execution paths")
 
         # EVM reads can be compiled offline, but executing them must never
         # silently substitute zero for an unavailable balance or token.
@@ -171,6 +183,8 @@ def main():
     assert "LimitError" in invoke("-c", "while True:\n    1", ok=False).stderr
     p = invoke(stdin="x = 0\nfor i in range(3):\n    x += 1\n    break\nelse:\n    x = 99\n\nx\ncontinue\nx\n.quit\n")
     assert p.stdout.count(">>> 1\n") == 2 and "SyntaxError" in p.stderr, p
+    p = invoke(stdin="state.n = 25\nstate.n //= 0\nstate.n %= 6\nstate.n **= 3\nstate.n\n.quit\n")
+    assert "ZeroDivisionError" in p.stderr and ">>> 1\n" in p.stdout, p
     assert invoke("examples/factorial.cobra").stdout == "3628800\n"
     assert invoke("examples/squares.cobra").stdout == "165\n"
     assert invoke("examples/rebalance.cobra").stdout == "1\n"
