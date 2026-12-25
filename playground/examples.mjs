@@ -50,6 +50,8 @@ export const examples = [
   sample('minimum', 'Arguments', 'ListOrdered', '2000, 50', 'Quote in base units, then tolerance in basis points.'),
   sample('live_usdc', 'USDC supply now', 'Radio', '',
     'The block and USDC supply update when you run on latest.', 'live'),
+  sample('live_usdc_v3_pools', 'USDC in V3 pools', 'Layers3', '',
+    'WETH, DAI, USDT and WBTC pools across four fee tiers; a selected-pool total.', 'live'),
   sample('live_pool_tick_spacing', 'V3 pool raw read', 'ListFilter', '',
     'Calls tickSpacing() with ABI calldata on a mainnet V3 pool.', 'live'),
   sample('ef_tracked_holdings', 'EF tracked holdings', 'Wallet', '',

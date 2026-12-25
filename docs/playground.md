@@ -10,6 +10,8 @@ Choose **USDC supply now** in the Live Ethereum group. The playground runs the s
 
 Choose **V3 pool raw read** to see `abi.selector`, `raw_staticcall` and `abi.int` read a method outside Cobra's built-in protocol helpers. Live mode uses the public read-only `CobraReader`; `raw_call` remains available only through an owner-controlled executor.
 
+Choose **USDC in V3 pools** to sum USDC held by 16 selected V3 pools at one block. The output lists each pair and fee tier; it does not enumerate every pool on Ethereum.
+
 The playground sends your source and arguments to the selected RPC in an `eth_call`. It inserts the bundled Cobra reader and compiler runtimes as temporary code for that call; no Cobra deployment, gas payment, signature or transaction is needed. A custom caller address changes `msg.sender` for the simulation; it does not give the script that account's signing authority. Enter a decimal block number to pin a read, or leave it blank for the latest block. The call uses the selected block's hash so its displayed hash identifies the state used, even if a reorganization occurs between the block lookup and the call.
 
 **Copy share link** puts the script, arguments, mode, caller and optional block number in the URL fragment. The RPC URL and wallet are excluded. A recipient opening a live link uses PublicNode by default and can select another endpoint. **Create tiny link** opens is.gd with that URL ready to shorten. Anyone with a shared link can read its source and arguments. Use a trusted RPC for private scripts; the selected RPC receives their contents when you run them.

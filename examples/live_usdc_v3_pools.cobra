@@ -1,0 +1,33 @@
+# Ethereum mainnet: USDC held by the selected canonical V3 pools.
+# This is the ERC-20 balance at each pool, not active liquidity or all V3 pools.
+assert chain.id == 1
+usdc = 0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48
+factory = 0x1f98431c8ad98523631ae4a59f267346ea31f984
+pairs = [
+    ('WETH', 0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2),
+    ('DAI', 0x6b175474e89094c44da98b954eedeac495271d0f),
+    ('USDT', 0xdac17f958d2ee523a2206206994597c13d831ec7),
+    ('WBTC', 0x2260fac5e5542a773aa44fbcfedf7c193bc2c599),
+]
+head = abi.selector('getPool(address,address,uint24)') + abi.word(usdc)
+fees = [(100, abi.word(100)), (500, abi.word(500)),
+        (3000, abi.word(3000)), (10000, abi.word(10000))]
+
+def find_pool(token_word, fee_word):
+    ok, answer = raw_staticcall(factory, head + token_word + fee_word)
+    assert ok
+    return address(abi.uint(answer, 0))
+
+rows = []
+total = 0
+for symbol, token in pairs:
+    token_word = abi.word(token)
+    for fee, fee_word in fees:
+        pool = find_pool(token_word, fee_word)
+        if pool:
+            amount = erc20.balance_of(usdc, pool)
+            total += amount
+            rows = rows + [(symbol, fee, format_units(amount, 6))]
+
+{'block': block.number, 'pool_count': len(rows),
+ 'selected_usdc_total': format_units(total, 6), 'pools': rows}

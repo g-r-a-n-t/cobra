@@ -26,6 +26,7 @@ Choose a program and open the source. Each file stands alone. Run local examples
 | Script | Inputs |
 | --- | --- |
 | [USDC supply now](../examples/live_usdc.cobra) | None. The browser playground reads real mainnet supply and block number |
+| [USDC in selected V3 pools](../examples/live_usdc_v3_pools.cobra) | None. Looks up USDC pools for WETH, DAI, USDT and WBTC across four fee tiers, then sums their USDC balances |
 | [V3 pool raw read](../examples/live_pool_tick_spacing.cobra) | None. Uses `abi.selector` and `raw_staticcall` to read a pool method outside the built-in helpers |
 | [EF tracked holdings](../examples/ef_tracked_holdings.cobra) | Optional tracked validator balance in wei; see the [valuation guide](ef-holdings.md) |
 | [Vault to WETH](../examples/vault_to_weth.cobra) | Mainnet addresses are in the file. Change the holder to explore |
@@ -39,6 +40,12 @@ Choose a program and open the source. Each file stands alone. Run local examples
 | [Swap check](../examples/swap_check.cobra) | Caller, example token, router, input amount and supplied quote |
 | [First funded token](../examples/first_funded.cobra) | Caller and an ordered list in source |
 | [Token mask](../examples/token_mask.cobra) | Caller and a watchlist in source |
+
+### USDC held by selected V3 pools
+
+[live_usdc_v3_pools.cobra](../examples/live_usdc_v3_pools.cobra) asks the [Ethereum V3 factory](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-ethereum-deployments) for the USDC pools paired with WETH, DAI, USDT and WBTC at fee values 100, 500, 3,000 and 10,000. Those values mean 0.01%, 0.05%, 0.3% and 1%. For each pool found, it reads USDC's `balanceOf(pool)`, returns the balance in six-decimal USDC units, and sums the selected pools at one block.
+
+The result covers ERC-20 balances at these selected pools. It excludes other V3 pools and does not measure active liquidity. V3's factory provides `getPool(tokenA, tokenB, fee)` for known pairs; discovering every USDC pool requires a separate pool index built from factory creation events. Add counterpart addresses to `pairs` to inspect more named pairs. Run the script in the playground's **Live Ethereum** mode to get a current block and result.
 
 ## Use a stateful host
 
