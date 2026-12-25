@@ -16,8 +16,11 @@ pub(ingot) fn message(_ code: u8) -> MemBuffer {
     }
     if code == cobra_lang::NO_CHAIN {
         return format!(
-            "ContextError: this read needs the EVM, compile the script and run it there",
+            "ContextError: this operation needs the EVM; raw calls require CobraExecutor",
         )
+    }
+    if code == cobra_lang::CALL_FORBIDDEN {
+        return format!("ContextError: raw calls require CobraExecutor")
     }
     if code == cobra_lang::TYPE_ERROR {
         return format!("TypeError: unsupported operand types")

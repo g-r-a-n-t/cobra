@@ -1,0 +1,119 @@
+use ingot::{
+    Fault,
+    Value,
+    TEXT,
+    BYTES,
+    INTEGER,
+    TYPE_ERROR,
+    DOMAIN,
+    BAD_ADDRESS,
+    OVERFLOW,
+    LIMIT,
+    READ_FAILED,
+}
+use ingot::collections::Heap
+use ingot::ethereum::{
+    Query,
+    RAW_STATICCALL,
+    RAW_CALL,
+    FROM_HEX,
+    ABI_SELECTOR,
+    ABI_WORD,
+    ABI_UINT,
+    ABI_INT,
+    MAX_RAW_DATA,
+}
+
+#[cfg(target = "evm")]
+fn selector_hash(_ text: MemSpan) -> u256 {
+    std::evm::crypto::keccak256(text)
+}
+
+#[cfg(target = "native")]
+fn selector_hash(_ text: MemSpan) -> u256 {
+    core::hash::keccak256_word(text)
+}
+
+pub(ingot) fn apply<F: Fn(Query) -> Result<Fault, MemBuffer>>(
+    _ id: usize,
+    _ stack: mut MemVec<Value>,
+    _ pos: usize,
+    _ heap: mut Heap,
+    _ at: usize,
+    _ read: F,
+) -> Result<Fault, Value>
+uses F::E
+{
+    let first = stack[pos]
+    let second = if stack.len() > pos + 1 {
+        stack[pos + 1]
+    } else {
+        Value::none()
+    }
+    stack.truncate(pos)
+    let bad = Fault { code: TYPE_ERROR, at }
+    if id == FROM_HEX {
+        let text = heap.buffer(first, TEXT, at)?
+        let Some(decoded) = core::text::decode_hex(text.span()) else {
+            return Err(Fault { code: DOMAIN, at })
+        }
+        return heap.bytes(decoded.span(), at)
+    }
+    if id == ABI_SELECTOR {
+        let text = heap.buffer(first, TEXT, at)?
+        let hash = selector_hash(text.span())
+        var bytes = MemBuffer::with_capacity(4)
+        bytes.write_be<u32>(offset: 0, value: (hash >> 224).downcast_unchecked())
+        return heap.bytes(bytes.span(), at)
+    }
+    if id == ABI_WORD {
+        if first.kind != INTEGER {
+            return Err(bad)
+        }
+        var bytes = MemBuffer::with_capacity(32)
+        bytes.write_word(offset: 0, value: first.number.downcast_unchecked())
+        return heap.bytes(bytes.span(), at)
+    }
+    if id == ABI_UINT || id == ABI_INT {
+        let bytes = heap.buffer(first, BYTES, at)?
+        if second.kind != INTEGER || second.number < 0 {
+            return Err(bad)
+        }
+        if second.number > bytes.len().downcast_unchecked() {
+            return Err(Fault { code: DOMAIN, at })
+        }
+        let offset: usize = second.number.downcast_unchecked()
+        if offset > bytes.len() || bytes.len() - offset < 32 {
+            return Err(Fault { code: DOMAIN, at })
+        }
+        let value = bytes.read_be<u256>(offset)
+        if id == ABI_INT {
+            return Ok(Value::int(value.downcast_unchecked()))
+        }
+        if value >> 255 != 0 {
+            return Err(Fault { code: OVERFLOW, at })
+        }
+        return Ok(Value::int(value.downcast_unchecked()))
+    }
+    if id != RAW_STATICCALL && id != RAW_CALL {
+        return Err(Fault { code: ingot::BYTECODE, at })
+    }
+    if first.kind != INTEGER
+        || first.number < 0
+        || first.number > 0xffffffffffffffffffffffffffffffffffffffff {
+        return Err(Fault { code: BAD_ADDRESS, at })
+    }
+    let payload = heap.buffer(second, BYTES, at)?
+    if payload.len() > MAX_RAW_DATA {
+        return Err(Fault { code: LIMIT, at })
+    }
+    let response = read(
+        Query { id, target: first.number.downcast_unchecked(), first: 0, second: 0, at, payload },
+    )?
+    if response.len() == 0 || response.len() > MAX_RAW_DATA + 1 || response[0] > 1 {
+        return Err(Fault { code: READ_FAILED, at })
+    }
+    let success = Value::boolean(response[0] == 1)
+    let data = heap.bytes(response.span().tail(1), at)?
+    heap.pair(success, data, at)
+}

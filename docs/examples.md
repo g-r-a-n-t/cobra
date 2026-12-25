@@ -48,6 +48,7 @@ Choose a program and open the source. Each file stands alone. Run local examples
 | [Daily check-in](../examples/check_in.cobra) | Check the timestamp before recording a visit |
 | [Basic trade policy](../examples/trade_policy.cobra) | The [optional trader](defi.md#trade-policies) supplies eight arguments and enforces the returned floor |
 | [Oracle trade policy](../examples/oracle_policy.cobra) | Require a floor based on two independent price feeds for the example routes |
+| [Raw token transfer](../examples/raw_transfer.cobra) | An [owner-controlled executor](raw-calls.md) checks its balance and sends a standard ERC-20 through arbitrary calldata |
 
 ## Compare live pools
 

@@ -6,6 +6,7 @@ use ingot::{
     LIST,
     DICT,
     TUPLE,
+    BYTES,
     INTEGER,
     BOOLEAN,
     LIMIT,
@@ -117,6 +118,25 @@ impl Heap {
         self.save(builder, at)
     }
 
+    pub(ingot) fn bytes(mut self, _ src: MemSpan, _ at: usize) -> Result<Fault, Value> {
+        var builder = Builder::new(BYTES)
+        for i in 0 .. src.len() {
+            builder.items.push(Value::int(src[i].downcast_unchecked()))
+        }
+        self.save(builder, at)
+    }
+
+    pub(ingot) fn buffer(self, _ v: Value, _ kind: u8, _ at: usize) -> Result<Fault, MemBuffer> {
+        if v.kind != kind {
+            return Err(Fault { code: TYPE_ERROR, at })
+        }
+        var out = MemBuffer::with_capacity(self.size(v))
+        for i in 0 .. self.size(v) {
+            out.push(self.element(v, i).number.downcast_unchecked())
+        }
+        Ok(out)
+    }
+
     pub(ingot) fn size(self, _ v: own Value) -> usize {
         let n = self.objects[id(v)].items.len()
         if v.kind == DICT { n / 2 } else { n }
@@ -144,7 +164,7 @@ impl Heap {
             }
             return true
         }
-        key.kind < LIST
+        key.kind < LIST || key.kind == BYTES
     }
 
     fn find(self, _ container: own Value, _ key: own Value) -> Option<usize> {
@@ -190,10 +210,10 @@ impl Heap {
         if v.kind < TEXT || (v.kind == DICT && !self.valid_key(key)) {
             return Err(bad)
         }
-        if v.kind != TEXT {
+        if v.kind != TEXT && v.kind != BYTES {
             return Ok(self.find(v, key).is_some())
         }
-        if key.kind != TEXT {
+        if key.kind != v.kind {
             return Err(bad)
         }
         let len = self.size(key)
@@ -236,7 +256,7 @@ impl Heap {
         }
         if tag == op::ADD
             && a.kind == b.kind
-            && (a.kind == LIST || a.kind == TUPLE || a.kind == TEXT) {
+            && (a.kind == LIST || a.kind == TUPLE || a.kind == TEXT || a.kind == BYTES) {
             var builder = Builder::new(a.kind)
             builder.items.extend_from_slice(self.objects[id(a)].items.as_slice())
             builder.items.extend_from_slice(self.objects[id(b)].items.as_slice())
@@ -312,7 +332,7 @@ impl Heap {
         if v.kind == LIST || v.kind == TUPLE {
             return Ok(item)
         }
-        var builder = Builder::new(TEXT)
+        var builder = Builder::new(v.kind)
         builder.items.push(item)
         self.save(builder, at)
     }
@@ -325,7 +345,7 @@ impl Heap {
         _ step: Value,
         _ at: usize,
     ) -> Result<Fault, Value> {
-        if (value.kind != TEXT && value.kind != LIST && value.kind != TUPLE)
+        if (value.kind != TEXT && value.kind != BYTES && value.kind != LIST && value.kind != TUPLE)
             || start.kind >= TEXT
             || stop.kind >= TEXT
             || step.kind >= TEXT {
@@ -385,6 +405,18 @@ impl Heap {
                 }
             }
             out.push(quote)
+        } else if v.kind == BYTES {
+            write!(mut out, "b'")
+            for i in 0 .. self.size(v) {
+                let byte: u8 = self.element(v, i).number.downcast_unchecked()
+                let high = byte >> 4
+                let low = byte & 15
+                out.push(92)
+                out.push(120)
+                out.push(if high < 10 { 48 + high } else { 87 + high })
+                out.push(if low < 10 { 48 + low } else { 87 + low })
+            }
+            out.push(39)
         } else if v.kind == LIST || v.kind == DICT || v.kind == TUPLE {
             let dict = v.kind == DICT
             let tuple = v.kind == TUPLE

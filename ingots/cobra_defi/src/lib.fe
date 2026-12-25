@@ -1,3 +1,4 @@
 #![cfg(target = "evm")]
 pub use vault::CobraVaultAdapter
 pub use trader::{CobraTrader, Trade}
+pub use raw_executor::{CobraExecutor, RawScript}

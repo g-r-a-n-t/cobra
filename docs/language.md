@@ -41,6 +41,7 @@ Names are case-sensitive. Use letters, digits and underscores, starting with a l
 | Integer | `42`, `-7`, `0xFF`, `0b1010`, `0o17`, `1_000` | Checked, signed 256-bit |
 | Boolean | `True`, `False` | Also behaves as 1 or 0 in ordinary arithmetic |
 | String | `'DAI'`, `"pool"` | Single-line ASCII literals with escapes |
+| Bytes | `bytes.from_hex('0xa9059cbb')` | Binary data for [raw calls](raw-calls.md); up to 1,024 bytes per call |
 | List | `[10, 20]`, `[]` | Ordered, indexed from zero |
 | Tuple | `(10, 20)`, `(10,)`, `()` | The comma makes a tuple |
 | Dictionary | `{'DAI': 18, 'USDC': 6}`, `{}` | Keys keep insertion order |

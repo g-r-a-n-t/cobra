@@ -1,0 +1,15 @@
+# Run through an owner-controlled CobraExecutor holding a standard ERC-20.
+token, recipient, amount = msg.args
+balance = abi.selector('balanceOf(address)') + abi.word(self.address)
+ok, before_data = raw_staticcall(token, balance)
+assert ok
+before = abi.uint(before_data, 0)
+assert 0 < amount <= before
+
+transfer = abi.selector('transfer(address,uint256)') + abi.word(recipient) + abi.word(amount)
+ok, result = raw_call(token, transfer)
+assert ok and abi.uint(result, 0) == 1
+
+ok, after_data = raw_staticcall(token, balance)
+assert ok and abi.uint(after_data, 0) + amount == before
+amount

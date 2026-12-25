@@ -40,6 +40,7 @@ pub const READ_FAILED: u8 = 22
 pub const NEGATIVE_SHIFT: u8 = 23
 pub const TOO_FEW_VALUES: u8 = 24
 pub const TOO_MANY_VALUES: u8 = 25
+pub const CALL_FORBIDDEN: u8 = 26
 pub const MAX_CALLS: usize = 16
 
 /// Only the host supplies these values. No account mutation capabilities.
@@ -59,6 +60,7 @@ pub const TEXT: u8 = 3
 pub const LIST: u8 = 4
 pub const DICT: u8 = 5
 pub const TUPLE: u8 = 6
+pub const BYTES: u8 = 7
 
 pub struct Value { pub kind: u8, pub number: i256 }
 impl Copy for Value {}
@@ -76,7 +78,7 @@ impl Value {
 pub use compiler::{compile, eval, eval_repr, eval_repr_with_args, Program}
 
 pub use ethereum
-pub use vm::{prepare, Field, Prepared, interpret, Output}
+pub use vm::{prepare, Field, Prepared, interpret, interpret_raw, Output}
 
 #[cfg(target = "native")]
 pub use session::{Session, input_status}

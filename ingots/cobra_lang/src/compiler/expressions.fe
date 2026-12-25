@@ -171,7 +171,7 @@ impl Compiler {
         if eth::arity(id) > 0 {
             self.expect(lex::OPEN)?
         }
-        if id == eth::V2_QUOTE && method != protocol_method {
+        if (id == eth::V2_QUOTE || id >= eth::RAW_STATICCALL) && method != protocol_method {
             return Err(unknown)
         }
         let tag = if method == protocol_method {
@@ -363,6 +363,8 @@ fn helper(_ name: lex::Name) -> Option<usize> {
         "price_impact" => Some(eth::PRICE_IMPACT),
         "clamp" => Some(eth::CLAMP),
         "sqrt" => Some(eth::SQRT),
+        "raw_staticcall" => Some(eth::RAW_STATICCALL),
+        "raw_call" => Some(eth::RAW_CALL),
         _ => None,
     }
 }
@@ -469,6 +471,20 @@ fn qualified_builtin(
         },
         "aave" => match protocol_method {
             "account" => Some(eth::AAVE_ACCOUNT),
+            _ => None,
+        },
+        "bytes" => {
+            if method == "from_hex" {
+                Some(eth::FROM_HEX)
+            } else {
+                None
+            }
+        },
+        "abi" => match method {
+            "selector" => Some(eth::ABI_SELECTOR),
+            "word" => Some(eth::ABI_WORD),
+            "uint" => Some(eth::ABI_UINT),
+            "int" => Some(eth::ABI_INT),
             _ => None,
         },
         _ => None,

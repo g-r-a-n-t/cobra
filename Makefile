@@ -17,6 +17,7 @@ evm:
 defi:
 	$(FE) build -O s --contract CobraVaultAdapter --emit bytecode,runtime-bytecode,abi,sizes --out-dir out/evm cobra_defi
 	$(FE) build -O s --contract CobraTrader --emit bytecode,runtime-bytecode,abi,sizes --out-dir out/evm cobra_defi
+	$(FE) build -O s --contract CobraExecutor --emit bytecode,runtime-bytecode,abi,sizes --out-dir out/evm cobra_defi
 
 check:
 	$(FE) fmt --check ingots

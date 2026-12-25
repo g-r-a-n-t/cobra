@@ -1,9 +1,9 @@
 #![cfg(target = "evm")]
-use std::abi::Bytes
+use std::abi::{Bytes, DynArray, dyn_array_from}
 use std::evm::{Address, Call, Ctx, Wei, erc20}
-use ingot::{CobraTrader, Trade}
+use ingot::{CobraTrader, Trade, CobraExecutor, RawScript}
 use ingot::pair::{Factory, Exchange}
-use cobra_evm::{Cobra, CobraCompiler}
+use cobra_evm::{Cobra, CobraCompiler, Script}
 use cobra_lang::ethereum::TokenRead
 
 // Test balances and allowances are real storage. Check that an
@@ -226,4 +226,219 @@ fn atomic_trade() uses (evm: mut std::evm::Evm) {
     assert!(result == 96 && balance(c, owner) == 90096)
     assert!(balance(a, x) == 100 && balance(a, owner) == 99900)
     assert!(balance(b, y) == 98 && balance(b, x) == 9902)
+}
+
+msg RawTargetMessage {
+    #[selector = sol("set(uint256)")]
+    Set { value: u256 } -> u256,
+    #[selector = sol("get()")]
+    Get -> u256,
+    #[selector = sol("fail()")]
+    Fail -> u256,
+    #[selector = sol("large()")]
+    Large -> Bytes,
+}
+
+contract RawTarget {
+    mut number: u256,
+
+    init() {}
+
+    recv RawTargetMessage {
+        Set { value } -> u256 uses (mut number) {
+            number = value
+            value
+        }
+        Get -> u256 uses (number) {
+            number
+        }
+        Fail -> u256 {
+            assert!(false, "raw failure")
+            0
+        }
+        Large -> Bytes {
+            var data = MemBuffer::with_capacity(1025)
+            for i in 0 .. 1025 {
+                data.push(42)
+            }
+            Bytes::from_payload(source: data.span())
+        }
+    }
+}
+
+msg RawForwardMessage {
+    #[selector = sol("run(address,bytes)")]
+    Run { target: Address, image: Bytes } -> Bytes,
+}
+
+contract RawForward uses (call: mut Call) {
+    init() {}
+
+    recv RawForwardMessage {
+        Run { target, image } -> Bytes uses (mut call) {
+            call.call(
+                addr: target,
+                gas: 8000000,
+                value: Wei::zero(),
+                message: RawScript::Execute { image, args: DynArray<i256>::empty() },
+            )
+        }
+    }
+}
+
+fn raw_image<T: std::io::Display>(_ text: T) -> Bytes {
+    let src = format!(text)
+    let Ok(program) = cobra_lang::compile(src.span()) else {
+        core::panic_code(1)
+    }
+    Bytes::from_payload(source: program.image.span())
+}
+
+#[test]
+fn raw_calls() uses (evm: mut std::evm::Evm) {
+    let target = evm.create2<RawTarget>(value: Wei::zero(), args: (), salt: 31)
+    let executor = evm.create2<CobraExecutor>(value: Wei::zero(), args: (), salt: 32)
+    let other = evm.create2<RawForward>(value: Wei::zero(), args: (), salt: 33)
+    let blocked = evm
+        .try_call(
+            addr: other,
+            gas: 12000000,
+            value: Wei::zero(),
+            message: RawForwardMessage::Run { target: executor, image: raw_image("1") },
+        )
+    assert!(!blocked.success())
+
+    let compiler = evm.create2<CobraCompiler>(value: Wei::zero(), args: (), salt: 34)
+    let shared = evm.create2<Cobra>(value: Wei::zero(), args: (compiler,), salt: 35)
+    let denied = evm
+        .try_call(
+            addr: shared,
+            gas: 12000000,
+            value: Wei::zero(),
+            message: Script::Execute { image: raw_image("raw_call(1, bytes.from_hex(''))") },
+        )
+    assert!(!denied.success())
+    assert!(denied.returndata_len() == 68)
+    assert!(
+        denied.returndata().read_be<u256>(4) == cobra_lang::CALL_FORBIDDEN as u256,
+    )
+
+    let who: i256 = target.word().downcast_unchecked()
+    let set = raw_image(
+        "data = abi.selector('set(uint256)') + abi.word(7)\nok, ret = raw_call(msg.args[0], data)\nassert ok\nabi.uint(ret, 0)",
+    )
+    let result: Bytes = evm
+        .call(
+            addr: executor,
+            gas: 12000000,
+            value: Wei::zero(),
+            message: RawScript::Execute { image: set, args: dyn_array_from([who]) },
+        )
+    let seven = format!("7")
+    assert!(result.span() == seven.span())
+    let current: u256 = evm
+        .call(
+            addr: target,
+            gas: 100000,
+            value: Wei::zero(),
+            message: RawTargetMessage::Get {},
+        )
+    assert!(current == 7)
+
+    let get = raw_image(
+        "ok, data = raw_staticcall(msg.args[0], abi.selector('get()'))\nassert ok\nabi.uint(data, 0)",
+    )
+    let read: Bytes = evm
+        .call(
+            addr: executor,
+            gas: 12000000,
+            value: Wei::zero(),
+            message: RawScript::Execute { image: get, args: dyn_array_from([who]) },
+        )
+    assert!(read.span() == seven.span())
+
+    let failed = raw_image(
+        "ok, data = raw_call(msg.args[0], abi.selector('fail()'))\nassert not ok and len(data) > 0\n1",
+    )
+    let observed: Bytes = evm
+        .call(
+            addr: executor,
+            gas: 12000000,
+            value: Wei::zero(),
+            message: RawScript::Execute { image: failed, args: dyn_array_from([who]) },
+        )
+    let one = format!("1")
+    assert!(observed.span() == one.span())
+
+    let rollback = raw_image(
+        "ok, data = raw_call(msg.args[0], abi.selector('set(uint256)') + abi.word(8))\nassert ok\nassert False\n0",
+    )
+    let reverted = evm
+        .try_call(
+            addr: executor,
+            gas: 12000000,
+            value: Wei::zero(),
+            message: RawScript::Execute { image: rollback, args: dyn_array_from([who]) },
+        )
+    assert!(!reverted.success())
+    let after: u256 = evm
+        .call(
+            addr: target,
+            gas: 100000,
+            value: Wei::zero(),
+            message: RawTargetMessage::Get {},
+        )
+    assert!(after == 7)
+
+    let coin = evm.create2<TestCoin>(value: Wei::zero(), args: (), salt: 36)
+    let owner = evm.address()
+    assert!(
+        evm.call(
+            addr: coin,
+            gas: 100000,
+            value: Wei::zero(),
+            message: Coin::Send { dest: executor, amount: 1000 },
+        ),
+    )
+    let transfer = raw_image(
+        "token, recipient, amount = msg.args\nbalance = abi.selector('balanceOf(address)') + abi.word(self.address)\nok, before_data = raw_staticcall(token, balance)\nassert ok\nbefore = abi.uint(before_data, 0)\nassert 0 < amount <= before\ntransfer = abi.selector('transfer(address,uint256)') + abi.word(recipient) + abi.word(amount)\nok, result = raw_call(token, transfer)\nassert ok and abi.uint(result, 0) == 1\nok, after_data = raw_staticcall(token, balance)\nassert ok and abi.uint(after_data, 0) + amount == before\namount",
+    )
+    let sent: Bytes = evm
+        .call(
+            addr: executor,
+            gas: 12000000,
+            value: Wei::zero(),
+            message: RawScript::Execute {
+                image: transfer,
+                args: dyn_array_from(
+                    [coin.word().downcast_unchecked(), owner.word().downcast_unchecked(), 123],
+                ),
+            },
+        )
+    let expected = format!("123")
+    assert!(sent.span() == expected.span())
+    assert!(
+        balance(coin, executor) == 877 && balance(coin, owner) == 99123,
+    )
+}
+
+#[test]
+fn raw_return_limit() uses (evm: mut std::evm::Evm) {
+    let target = evm.create2<RawTarget>(value: Wei::zero(), args: (), salt: 41)
+    let executor = evm.create2<CobraExecutor>(value: Wei::zero(), args: (), salt: 42)
+    let script = raw_image("raw_staticcall(msg.args[0], abi.selector('large()'))")
+    let outcome = evm
+        .try_call(
+            addr: executor,
+            gas: 12000000,
+            value: Wei::zero(),
+            message: RawScript::Execute {
+                image: script,
+                args: dyn_array_from([target.word().downcast_unchecked()]),
+            },
+        )
+    assert!(!outcome.success() && outcome.returndata_len() == 68)
+    assert!(
+        outcome.returndata().read_be<u256>(4) == cobra_lang::LIMIT as u256,
+    )
 }

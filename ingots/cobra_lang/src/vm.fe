@@ -76,7 +76,45 @@ impl Output {
 
 /// A successful run updates prepared field values. On failure they retain
 /// their pre-run values, including changes from earlier successful runs.
+#[cfg(target = "evm")]
 pub fn interpret<F: Fn(Query) -> Result<Fault, MemBuffer>>(
+    _ prepared: mut Prepared,
+    _ ctx: Context,
+    _ fuel: usize,
+    _ inputs: MemSpan,
+    _ read: F,
+) -> Result<Fault, Output>
+uses F::E
+{
+    interpret_mode<false, F>(mut prepared, ctx, fuel, inputs, read)
+}
+
+#[cfg(target = "native")]
+pub fn interpret<F: Fn(Query) -> Result<Fault, MemBuffer>>(
+    _ prepared: mut Prepared,
+    _ ctx: Context,
+    _ fuel: usize,
+    _ inputs: MemSpan,
+    _ read: F,
+) -> Result<Fault, Output>
+uses F::E
+{
+    interpret_mode<true, F>(mut prepared, ctx, fuel, inputs, read)
+}
+
+pub fn interpret_raw<F: Fn(Query) -> Result<Fault, MemBuffer>>(
+    _ prepared: mut Prepared,
+    _ ctx: Context,
+    _ fuel: usize,
+    _ inputs: MemSpan,
+    _ read: F,
+) -> Result<Fault, Output>
+uses F::E
+{
+    interpret_mode<true, F>(mut prepared, ctx, fuel, inputs, read)
+}
+
+fn interpret_mode<const RAW: bool, F: Fn(Query) -> Result<Fault, MemBuffer>>(
     _ prepared: mut Prepared,
     _ ctx: Context,
     _ fuel: usize,
@@ -87,7 +125,7 @@ uses F::E
 {
     var vars = slots()
     var heap = Heap::new()
-    let value = run_image(
+    let value = run_image<RAW, F>(
         mut prepared,
         ctx,
         fuel,
@@ -117,7 +155,7 @@ fn pop(_ stack: mut MemVec<Value>, _ floor: usize, _ at: usize) -> Result<Fault,
 
 // The native shell reuses a private copy of the previous globals. Contract
 // entry points always start at instruction zero with fresh slots.
-pub(ingot) fn run_image<F: Fn(Query) -> Result<Fault, MemBuffer>>(
+pub(ingot) fn run_image<const RAW: bool, F: Fn(Query) -> Result<Fault, MemBuffer>>(
     _ prepared: mut Prepared,
     _ ctx: Context,
     _ fuel: usize,
@@ -350,7 +388,7 @@ uses F::E
             let collection = pop(mut stack, floor, at)?
             stack.push(heap.slice(collection, first, stop, step, at)?)
         } else if tag == op::BUILTIN || tag == op::TRY_READ {
-            let result = ethereum::apply(arg, mut stack, floor, mut heap, at, read)
+            let result = ethereum::apply<RAW, F>(arg, mut stack, floor, mut heap, at, read)
             let value = if tag == op::TRY_READ {
                 ethereum::try_result(result, arg, mut heap, at)?
             } else {

@@ -4,7 +4,7 @@
 
 Start with [a portfolio](../examples/defi_portfolio.cobra), [a pool quote](../examples/pool_quote.cobra) or [a trade policy](../examples/oracle_policy.cobra). Each script fits in one file. The same bytecode runs against different accounts or amounts through `msg.args`.
 
-The interpreter can read external contracts through fixed `STATICCALL` interfaces. Only the separate, optional [trader](#trade-policies) can spend an allowance. **All contracts are experimental and unaudited. Use a local fork for experiments.**
+The shared interpreter reads external contracts through fixed `STATICCALL` interfaces. The optional [trader](#trade-policies) executes V2 swaps, and an [owner-controlled executor](raw-calls.md) can send arbitrary zero-value calldata from its own address. **All contracts are experimental and unaudited. Use a local fork for experiments.**
 
 ## Quote a trade on a local fork
 

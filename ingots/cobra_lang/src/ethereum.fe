@@ -72,8 +72,16 @@ pub const PRICE_IMPACT: usize = 53
 pub const CLAMP: usize = 54
 pub const SQRT: usize = 55
 pub const V2_QUOTE: usize = 56
+pub const RAW_STATICCALL: usize = 57
+pub const RAW_CALL: usize = 58
+pub const FROM_HEX: usize = 59
+pub const ABI_SELECTOR: usize = 60
+pub const ABI_WORD: usize = 61
+pub const ABI_UINT: usize = 62
+pub const ABI_INT: usize = 63
 
-pub const LAST_BUILTIN: usize = V2_QUOTE
+pub const LAST_BUILTIN: usize = ABI_INT
+pub const MAX_RAW_DATA: usize = 1024
 
 // Token, market and adapter messages use fixed selectors. The host
 // keeps each call static even for a script submitted through commit.
@@ -255,6 +263,13 @@ const SIGNATURES: (u256, u256) uses (Reflect) = {
         (CLAMP, MATH | 3),
         (SQRT, MATH | 1),
         (V2_QUOTE, MATH | 3),
+        (RAW_STATICCALL, 2),
+        (RAW_CALL, 2),
+        (FROM_HEX, 1),
+        (ABI_SELECTOR, 1),
+        (ABI_WORD, 1),
+        (ABI_UINT, 2),
+        (ABI_INT, 2),
     ]
     assert!(LAST_BUILTIN < 64, "builtin table exceeds two words")
     var low: u256 = 0
@@ -321,6 +336,7 @@ pub struct Query {
     pub first: u256,
     pub second: u256,
     pub at: usize,
+    pub payload: MemBuffer,
 }
 
 pub(ingot) fn offline(_ query: Query) -> Result<Fault, MemBuffer> {
@@ -349,7 +365,7 @@ fn signed(_ n: u256, _ at: usize) -> Result<Fault, Value> {
     Ok(Value::int(n.downcast_unchecked()))
 }
 
-pub(ingot) fn apply<F: Fn(Query) -> Result<Fault, MemBuffer>>(
+pub(ingot) fn apply<const RAW: bool, F: Fn(Query) -> Result<Fault, MemBuffer>>(
     _ id: usize,
     _ stack: mut MemVec<Value>,
     _ floor: usize,
@@ -365,6 +381,12 @@ uses F::E
         return Err(Fault { code: ingot::BYTECODE, at })
     }
     let pos = stack.len() - count
+    if id >= RAW_STATICCALL {
+        if RAW {
+            return raw::apply(id, mut stack, pos, mut heap, at, read)
+        }
+        return Err(Fault { code: ingot::CALL_FORBIDDEN, at })
+    }
     // units is the only helper that takes text. Check decimals first.
     if id == UNITS {
         let result = units(heap, stack[pos], argument(stack[pos + 1], true, at)?, at)
@@ -410,7 +432,9 @@ uses F::E
     if arithmetic {
         return finance::calculate(id, target, first, second, at)
     }
-    let reply = read(Query { id, target, first, second, at })?
+    let reply = read(
+        Query { id, target, first, second, at, payload: MemBuffer::empty() },
+    )?
     if reply.len() != reply_size(id) {
         return Err(Fault { code: ingot::READ_FAILED, at })
     }

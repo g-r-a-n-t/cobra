@@ -1,0 +1,94 @@
+#![cfg(target = "evm")]
+use std::abi::{Bytes, DynArray}
+use std::evm::{Address, Call, Ctx, Wei}
+use cobra_lang::{Context, Fault, Prepared, DEFAULT_FUEL, MAX_ARGS}
+use cobra_lang::ethereum::{Query, RAW_STATICCALL, RAW_CALL, MAX_RAW_DATA}
+
+#[error]
+pub struct CobraRawError { pub code: u8, pub at: u256 }
+
+pub msg RawScript {
+    #[selector = sol("execute(bytes,int256[])")]
+    Execute { image: Bytes, args: DynArray<i256> } -> Bytes,
+}
+
+fn query(_ q: Query) -> Result<Fault, MemBuffer>
+uses (ctx: Ctx, call: mut Call)
+{
+    if q.id < RAW_STATICCALL {
+        return cobra_evm::read(q)
+    }
+    let target = Address::new(q.target)
+    var ret = MemBuffer::with_capacity(MAX_RAW_DATA)
+    let outcome = if q.id == RAW_CALL {
+        call.raw_call(
+            addr: target,
+            gas: 2_000_000,
+            value: Wei::zero(),
+            args: q.payload.span(),
+            ret: mut ret,
+        )
+    } else {
+        call.raw_staticcall(
+            addr: target,
+            gas: 2_000_000,
+            args: q.payload.span(),
+            ret: mut ret,
+        )
+    }
+    if outcome.returndata_len() > MAX_RAW_DATA as u256 {
+        return Err(Fault { code: cobra_lang::LIMIT, at: q.at })
+    }
+    var answer = MemBuffer::with_capacity(ret.len() + 1)
+    answer.push(if outcome.success() { 1 } else { 0 })
+    answer.extend_from(ret.span())
+    Ok(answer)
+}
+
+fn run(_ image: MemSpan, _ args: MemSpan, _ sender: Address, _ address: Address) -> Bytes
+uses (ctx: Ctx, call: mut Call)
+{
+    var work: Prepared = match cobra_lang::prepare(image) {
+        Ok(prepared) => prepared,
+        Err(e) => revert_error(CobraRawError { code: e.code, at: e.at as u256 }),
+    }
+    let context = Context {
+        sender: sender.word().downcast_unchecked(),
+        address: address.word().downcast_unchecked(),
+    }
+    match cobra_lang::interpret_raw(mut work, context, DEFAULT_FUEL, args, query) {
+        Ok(output) => {
+            let text = output.display()
+            Bytes::from_payload(source: text.span())
+        },
+        Err(e) => revert_error(CobraRawError { code: e.code, at: e.at as u256 }),
+    }
+}
+
+// The deployer owns this executor. Raw calls are zero-value EVM calls made
+// from its address; tokens must be transferred to the executor explicitly.
+pub contract CobraExecutor uses (ctx: Ctx, call: mut Call) {
+    mut owner: Address,
+    mut busy: bool,
+
+    init() uses (ctx, mut owner) { owner = ctx.caller() }
+
+    recv RawScript {
+        Execute { image, args } -> Bytes uses (ctx, mut call, owner, mut busy) {
+            assert!(
+                ctx.caller().word() == owner.word() && !busy,
+                "unauthorized",
+            )
+            assert!(args.len() <= MAX_ARGS, "too many args")
+            busy = true
+            let answer = run(
+                image.span(),
+                args.encoded_span().tail(32),
+                owner,
+                ctx.address(),
+            )
+            busy = false
+            answer
+        }
+    }
+}

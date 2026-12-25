@@ -2,7 +2,7 @@
 use std::abi::{Bytes, DynArray}
 use std::evm::{Address, Call, Ctx}
 use cobra_lang::{Context, Fault, Value, Prepared, DEFAULT_FUEL}
-use ingot::reads::read
+pub use reads::read
 pub use compiler::{CompilerApi, CobraCompiler}
 
 // Both result formats share one instantiation of the interpreter.

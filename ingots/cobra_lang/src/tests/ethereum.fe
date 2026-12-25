@@ -12,6 +12,69 @@ use super::{
     DEFAULT_FUEL,
 }
 
+fn raw_run<T: std::io::Display>(_ text: T) -> Result<ingot::Fault, ingot::Output> {
+    let source = format!(text)
+    let program = ingot::compile(source.span())?
+    var prepared = ingot::prepare(program.image.span())?
+    ingot::interpret_raw(
+        mut prepared,
+        Context::empty(),
+        DEFAULT_FUEL,
+        MemSpan::empty(),
+        ingot::ethereum::offline,
+    )
+}
+
+fn raw_displays<T: std::io::Display, U: std::io::Display>(_ text: T, _ expected: U) {
+    let output = must(raw_run(text)).display()
+    assert!(output.span() == format!(expected).span())
+}
+
+fn raw_expect<T: std::io::Display>(_ text: T, _ expected: i256) {
+    let result = must(must(raw_run(text)).scalar())
+    assert!(result.kind == ingot::INTEGER && result.number == expected)
+}
+
+fn raw_fails<T: std::io::Display>(_ text: T, _ code: u8) {
+    let Err(error) = raw_run(text) else {
+        core::panic_code(1)
+    }
+    assert!(error.code == code)
+}
+
+#[test]
+fn raw_bytes() {
+    raw_displays("bytes.from_hex('0x00ffab')", "b'\\x00\\xff\\xab'")
+    raw_displays(
+        "b = bytes.from_hex('00ffab')\n(b[1], b[1:], bytes.from_hex('ff') in b, len(b))",
+        "(b'\\xff', b'\\xff\\xab', True, 3)",
+    )
+    raw_displays("bytes.from_hex('0x') == bytes.from_hex('')", "True")
+}
+
+#[test]
+fn raw_abi() {
+    raw_displays(
+        "abi.selector('transfer(address,uint256)')",
+        "b'\\xa9\\x05\\x9c\\xbb'",
+    )
+    raw_expect("abi.uint(abi.word(42), 0)", 42)
+    raw_expect("abi.int(abi.word(-1), 0)", -1)
+    raw_expect("abi.uint(abi.selector('get()') + abi.word(7), 4)", 7)
+}
+
+#[test]
+fn raw_errors() {
+    raw_fails("bytes.from_hex('0')", ingot::DOMAIN)
+    raw_fails("bytes.from_hex('zz')", ingot::DOMAIN)
+    raw_fails("abi.uint(bytes.from_hex('abcd'), 0)", ingot::DOMAIN)
+    raw_fails("abi.uint(abi.word(-1), 0)", ingot::OVERFLOW)
+    raw_fails("raw_call(1, 'not bytes')", ingot::TYPE_ERROR)
+    raw_fails("raw_call(-1, bytes.from_hex(''))", ingot::BAD_ADDRESS)
+    raw_fails("raw_staticcall(1, bytes.from_hex(''))", ingot::NO_CHAIN)
+    raw_fails("raw_call(1, bytes.from_hex(''))", ingot::NO_CHAIN)
+}
+
 #[test]
 fn address_literals_and_limits() {
     let src = format!("msg.sender == 0x1234567890abCDEF1234567890abcdef12345678")

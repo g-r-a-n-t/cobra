@@ -34,7 +34,7 @@ The scalar methods report a type error for a string, list, tuple or dictionary r
 
 The EVM supplies the immediate caller as `msg.sender` and the interpreter address as `self.address`. Every call starts with fresh variables and collections. The `eval`, `execute` and display methods use temporary, zero-initialized fields. Only `preview`, `commit` and their `WithArgs` variants load saved fields. The interpreter stages changes in memory and writes changed values only after successful execution and scalar result checking. An assertion, malformed image, invalid return type or other failure leaves storage unchanged.
 
-The shared interpreter can query tokens, protocols and adapters and update its own caller-scoped fields. Scripts cannot transfer funds, call arbitrary selectors, change another contract’s state or delegate account authority. The interpreter is nonpayable. The [trader](defi.md#trade-policies) has its own ABI, approval and owner. All contracts are experimental and unaudited.
+The shared interpreter can query tokens, protocols and adapters and update its own caller-scoped fields. Its scripts cannot transfer funds, call arbitrary selectors, change another contract’s state or delegate account authority. The interpreter is nonpayable. The [trader](defi.md#trade-policies) and [raw-call executor](raw-calls.md) are separate owner-controlled contracts. All contracts are experimental and unaudited.
 
 ## Reuse a program
 

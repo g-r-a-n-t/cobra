@@ -9,7 +9,7 @@ fn scalar(_ value: u256) -> Result<Fault, MemBuffer> {
     Ok(out)
 }
 
-pub(ingot) fn read(_ q: eth::Query) -> Result<Fault, MemBuffer>
+pub fn read(_ q: eth::Query) -> Result<Fault, MemBuffer>
 uses (ctx: Ctx, call: Call)
 {
     let id = q.id
