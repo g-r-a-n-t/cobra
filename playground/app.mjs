@@ -1,4 +1,6 @@
 import { editor } from './editor.mjs'
+import { runLive, DEFAULT_RPC, caller, blockTag } from './live.mjs'
+import { readShare, shareURL } from './share.mjs'
 
 const $ = id => document.getElementById(id)
 const format = n => n == null ? '—' : n.toLocaleString('en-US')
@@ -11,12 +13,80 @@ let job
 let timer
 let result
 let noticeTimer
+const wallets = new Map()
+const settings = { mode: 'local', rpc: DEFAULT_RPC, wallet: '', from: '', block: '' }
 
 function notice(text) {
   $('notice').textContent = text
   $('notice').hidden = false
   clearTimeout(noticeTimer)
   noticeTimer = setTimeout(() => { $('notice').hidden = true }, 2200)
+}
+
+function registerWallet(id, name, provider) {
+  if (!provider?.request || wallets.has(id)) return
+  wallets.set(id, provider)
+  $('wallet-provider').add(new Option(name, id))
+  if (!settings.wallet) settings.wallet = id
+}
+window.addEventListener('eip6963:announceProvider', event => {
+  const detail = event.detail
+  if (detail?.info?.uuid) registerWallet(detail.info.uuid, detail.info.name, detail.provider)
+})
+window.dispatchEvent(new Event('eip6963:requestProvider'))
+if (window.ethereum) registerWallet('legacy', 'Browser wallet', window.ethereum)
+
+function modeFields() {
+  const mode = $('execution-mode').value
+  $('live-options').hidden = mode === 'local'
+  $('wallet-options').hidden = mode !== 'wallet'
+  $('custom-options').hidden = mode !== 'custom'
+}
+$('execution-mode').onchange = modeFields
+
+function updateMode() {
+  const live = settings.mode !== 'local'
+  $('network-label').textContent = live ? 'Live Ethereum' : 'Local EVM'
+  $('network').dataset.mode = live ? 'live' : 'local'
+  $('gas').hidden = live
+  $('data').hidden = live
+  $('live-context').hidden = !live
+  $('footer-chain').textContent = live ? 'Ethereum mainnet' : 'Chain 31337'
+  $('execution-mode').value = settings.mode
+  $('rpc-url').value = settings.rpc
+  $('caller').value = settings.from
+  $('block-number').value = settings.block
+  $('wallet-provider').value = settings.wallet
+  modeFields()
+}
+
+$('use-wallet-address').onclick = async () => {
+  const provider = wallets.get($('wallet-provider').value)
+  if (!provider) return notice('No browser wallet is available.')
+  try {
+    const accounts = await provider.request({ method: 'eth_requestAccounts' })
+    if (accounts?.[0]) $('caller').value = accounts[0]
+  } catch (err) { notice(err.message || 'Wallet did not provide an address.') }
+}
+
+$('apply-connection').onclick = () => {
+  try {
+    const mode = $('execution-mode').value
+    if (mode !== 'local') {
+      caller($('caller').value)
+      blockTag($('block-number').value)
+      if (mode === 'wallet' && !wallets.has($('wallet-provider').value)) {
+        throw Error('No browser wallet is available.')
+      }
+      if (mode === 'custom' && !$('rpc-url').value.trim()) throw Error('Enter an RPC URL.')
+    }
+    Object.assign(settings, { mode, rpc: $('rpc-url').value.trim() || DEFAULT_RPC,
+      wallet: $('wallet-provider').value, from: $('caller').value.trim(),
+      block: $('block-number').value.trim() })
+    $('connection').close()
+    updateMode()
+    execute(false)
+  } catch (err) { notice(err.message) }
 }
 
 function menu(open) {
@@ -58,6 +128,27 @@ $('save').onclick = () => download(active.source, '.cobra')
 $('copy-code').onclick = () => copy(active.source)
 $('download-image').onclick = () => download(result.image, '.cob')
 $('copy-result').onclick = () => copy($('bytecode').hidden ? (result.error?.message ?? result.output) : $('hex').textContent)
+
+function currentLink() {
+  if (location.protocol !== 'https:') {
+    throw Error('Open the hosted playground to share a script.')
+  }
+  return shareURL(location.href, { source: active.source, args: active.args,
+    mode: settings.mode === 'local' ? 'local' : 'live',
+    from: settings.mode === 'local' ? '' : settings.from,
+    block: settings.mode === 'local' ? '' : settings.block })
+}
+$('copy-link').onclick = () => {
+  try { copy(currentLink()) } catch (err) { notice(err.message) }
+}
+$('tiny-link').onclick = () => {
+  try {
+    const link = currentLink()
+    if (link.length > 5000) throw Error('This link is too long for is.gd. Copy the direct link.')
+    window.open('https://is.gd/create.php?format=web&url=' + encodeURIComponent(link),
+      '_blank', 'noopener,noreferrer')
+  } catch (err) { notice(err.message) }
+}
 
 function tab(image) {
   $('result').hidden = image
@@ -113,6 +204,13 @@ function display(response, state, label) {
   $('compiled').style.flex = compileGas || 0
   $('executed').style.flex = runGas || 0
   $('size').textContent = image ? 'Cobra v1 · ' + image.length + ' bytes' : 'Cobra v1'
+  if (settings.mode !== 'local') {
+    $('live-block').textContent = response?.blockNumber == null ? '—'
+      : '#' + format(response.blockNumber)
+    $('live-hash').textContent = response?.blockHash || 'Run a script to select a block.'
+    $('footer-chain').textContent = response?.blockNumber == null ? 'Ethereum mainnet'
+      : 'Ethereum · block ' + format(response.blockNumber)
+  }
   $('download-image').disabled = !image
   $('hex').textContent = image
     ? '0x' + Array.from(image, b => b.toString(16).padStart(2, '0')).join('')
@@ -132,7 +230,8 @@ function display(response, state, label) {
 
 function stop() {
   clearTimeout(timer)
-  job?.terminate()
+  job?.terminate?.()
+  job?.abort?.()
   job = null
   $('run').querySelector('span').textContent = 'Run'
   $('run').classList.remove('busy')
@@ -145,7 +244,7 @@ function execute(scroll) {
     display(null, 'ready', 'Enter a script to run')
     return
   }
-  display(null, 'running', 'Running…')
+  display(null, 'running', settings.mode === 'local' ? 'Running local EVM…' : 'Reading Ethereum…')
   $('run').querySelector('span').textContent = 'Stop'
   $('run').classList.add('busy')
   if (scroll && matchMedia('(max-width:840px)').matches) {
@@ -159,13 +258,28 @@ function execute(scroll) {
       ? (error.code ? 'Cobra error ' + error.code : 'Could not run') : 'Success')
   }
   try {
-    const worker = job = new Worker(workerURL)
-    worker.onmessage = e => { if (worker === job) finish(e.data) }
-    worker.onerror = () => {
-      if (worker === job) finish({ error: { message: 'Could not start the local EVM worker.' } })
+    if (settings.mode === 'local') {
+      const worker = job = new Worker(workerURL)
+      worker.onmessage = e => { if (worker === job) finish(e.data) }
+      worker.onerror = () => {
+        if (worker === job) finish({ error: { message: 'Could not start the local EVM worker.' } })
+      }
+      timer = setTimeout(() => finish({ error: { message: 'Run stopped after 15 seconds.' } }), 15000)
+      worker.postMessage({ contracts: CONTRACTS, source: active.source, args: active.args })
+    } else {
+      const controller = job = new AbortController()
+      const options = { rpc: settings.mode === 'custom' ? settings.rpc : DEFAULT_RPC,
+        provider: settings.mode === 'wallet' ? wallets.get(settings.wallet) : null,
+        from: settings.from, block: settings.block, signal: controller.signal }
+      timer = setTimeout(() => {
+        if (controller === job) finish({ error: { message: 'RPC call stopped after 30 seconds.' } })
+      }, 30000)
+      runLive(CONTRACTS, active.source, active.args, options)
+        .then(response => { if (controller === job) finish(response) })
+        .catch(err => {
+          if (controller === job) finish({ error: { message: err.message || 'RPC call failed.' } })
+        })
     }
-    timer = setTimeout(() => finish({ error: { message: 'Run stopped after 15 seconds.' } }), 15000)
-    worker.postMessage({ source: active.source, args: active.args })
   } catch (err) {
     finish({ error: { message: err.message } })
   }
@@ -202,9 +316,15 @@ const code = editor($('editor'), source => {
   $('cursor').textContent = 'Ln ' + line + ', Col ' + column
 })
 
-function select(name) {
+function select(name, preserveMode = false) {
   menu(false)
   active = scripts.get(name)
+  if (!preserveMode) {
+    settings.mode = active.network === 'live' ? 'public' : 'local'
+    settings.from = ''
+    settings.block = ''
+  }
+  updateMode()
   $('filename').textContent = name + '.cobra'
   code.load(active.source)
   $('args').value = active.args
@@ -238,4 +358,15 @@ document.addEventListener('keydown', event => {
     toggle()
   }
 }, true)
-select(initial[0].name)
+try {
+  const shared = readShare(location.hash)
+  if (shared) {
+    Object.assign(scripts.get('scratch'), { source: shared.source, args: shared.args })
+    Object.assign(settings, { mode: shared.mode === 'live' ? 'public' : 'local',
+      from: shared.from, block: shared.block })
+    select('scratch', true)
+  } else select(initial[0].name)
+} catch (err) {
+  select(initial[0].name)
+  notice(err.message)
+}

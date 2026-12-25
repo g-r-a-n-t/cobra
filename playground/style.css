@@ -47,6 +47,7 @@ header { padding: 0 var(--pad); gap: 18px; background: var(--bar); border-bottom
 .subtle { padding: 8px; color: #c4c9d4 }
 .light { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 0 4px #72d9b312; margin: 0 2px }
 #network svg { width: 14px; color: var(--subtle) }
+#network-label { display: inline }
 .run { background: var(--orange); color: #261408; padding: 0 14px 0 16px; height: 38px; font-weight: 660; font-size: 14px; gap: 8px; border-radius: 8px }
 .run:hover { background: #ffa170 }
 .run svg { fill: currentColor; width: 15px }
@@ -126,6 +127,10 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.9 var(--mono)
 .cost i { width: 8px; height: 8px; border-radius: 2px }
 .cost span, .reserve span, .pair code { margin-left: auto; color: #d6dbe4; font: 13px var(--mono) }
 #gas p { margin-top: 12px; line-height: 1.6 }
+#live-context { flex: 1 0 auto }
+#live-context strong { color: var(--mint); font: 600 13px var(--mono) }
+#live-hash { display: block; margin-top: 15px; overflow-wrap: anywhere }
+#live-context p { margin-top: 16px; color: var(--dim); font-size: 12px; line-height: 1.6 }
 #data { padding-top: 17px; padding-bottom: 23px }
 #data .icon { margin-right: -7px }
 .pair { color: var(--text); font-weight: 570; margin: 10px 0; gap: 0 }
@@ -148,6 +153,15 @@ dt, dialog code { color: var(--warm); font: 13px var(--mono) }
 dd { margin: 3px 0 11px }
 dialog pre { padding: 12px; font-size: 12px; border-radius: 6px; background: var(--bg) }
 dialog a { color: var(--warm); width: fit-content }
+dialog label { color: var(--text); font-size: 13px; margin-top: 16px }
+dialog label small { color: var(--dim); font-size: 11px }
+dialog select, dialog input {
+  width: 100%; padding: 10px 11px; margin-top: 5px; border: 1px solid #3b414c;
+  border-radius: 7px; background: #111317; color: var(--text); font: 13px var(--mono);
+}
+dialog select { appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--subtle) 50%), linear-gradient(135deg, var(--subtle) 50%, transparent 50%); background-position: calc(100% - 19px) 50%, calc(100% - 13px) 50%; background-size: 6px 6px; background-repeat: no-repeat; padding-right: 32px }
+#connection .run { margin-top: 22px }
+#connection #use-wallet-address { margin-top: 8px }
 summary { cursor: pointer }
 #notice { position: fixed; bottom: 48px; left: 50%; transform: translateX(-50%); z-index: 10; background: #30343c; border: 1px solid #454a54; border-radius: 7px; box-shadow: 0 4px 18px #0005; padding: 8px 16px; font-size: 13px }
 * { scrollbar-color: #414650 transparent; scrollbar-width: thin }
@@ -198,6 +212,7 @@ summary { cursor: pointer }
   #editor .cm-lineNumbers .cm-gutterElement { min-width: 34px; padding-right: 5px }
   #editor .cm-content { padding-top: 10px }
   #args { font-size: 16px }
+  #network-label { display: inline }
 }
 @media (max-width: 565px) {
   h1, #network svg, footer span:nth-child(2) { display: none }

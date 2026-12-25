@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; worker-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; worker-src blob:; connect-src https: http://localhost:* http://127.0.0.1:*; base-uri 'none'; form-action 'none'">
 <title>Cobra Playground</title>
 <link rel="icon" href="{{favicon}}">
 <style>{{styles}}</style>
@@ -15,7 +15,7 @@
   <img class="logo" src="{{logo}}" alt="Cobra">
   <h1>Playground</h1>
   <div class="fill"></div>
-  <button id="network" aria-label="Local EVM" class="subtle" data-open="market"><i class="light"></i>Local EVM {{ChevronDown}}</button>
+  <button id="network" aria-label="Execution mode" class="subtle" data-open="connection"><i class="light"></i><span id="network-label">Local EVM</span> {{ChevronDown}}</button>
   <span class="divider"></span>
   <button data-open="guide" class="subtle" aria-label="Quick reference">{{BookOpen}}<span>Quick reference</span></button>
   <button id="run" class="run">{{Play}}<span>Run</span><kbd>Ctrl ↵</kbd></button>
@@ -28,6 +28,8 @@
       <button id="close-menu" class="icon" aria-label="Close examples">{{X}}</button>
     </div>
     <div class="groups">
+      <h3>Live Ethereum</h3>
+      <div id="live-examples">{{live}}</div>
       <h3>DeFi</h3>
       <div id="defi">{{defi}}</div>
       <h3>Language</h3>
@@ -46,6 +48,8 @@
     <div class="file-bar bar">
       {{FileCode2}}<h2 id="filename"></h2><i id="dirty" title="Modified" hidden></i>
       <div class="fill"></div>
+      <button id="copy-link" class="icon" title="Copy share link" aria-label="Copy share link">{{Link2}}</button>
+      <button id="tiny-link" class="icon" title="Create tiny link" aria-label="Create tiny link">{{Share2}}</button>
       <button id="reset" class="icon" title="Reset this example" aria-label="Reset this example">{{RotateCcw}}</button>
       <button id="copy-code" class="icon" title="Copy code" aria-label="Copy code">{{Copy}}</button>
       <button id="save" class="icon" title="Download script" aria-label="Download script">{{Download}}</button>
@@ -91,6 +95,11 @@
         <div class="cost"><i></i>Execute<span id="run-cost">—</span></div>
         <p>Local EVM calls, excluding transaction overhead.</p>
       </section>
+      <section id="live-context" hidden>
+        <div class="row"><h2>{{Radio}}Live Ethereum</h2><strong id="live-block">—</strong></div>
+        <code id="live-hash">Run a script to select a block.</code>
+        <p>Cobra runs in an RPC simulation against real chain state. No transaction is sent.</p>
+      </section>
       <section id="data">
         <div class="row"><h2>{{Database}}Sample market</h2>
           <button data-open="market" class="icon" title="View sample contracts" aria-label="View sample contracts">{{Info}}</button>
@@ -104,12 +113,34 @@
   </aside>
 </div>
 <footer>
-  <span>{{Cpu}}Osaka</span><span>Chain 31337</span>
+  <span>{{Cpu}}Osaka</span><span id="footer-chain">Chain 31337</span>
   <div class="fill"></div><span id="cursor"></span><span id="bytes"></span>
   <button data-open="about">About Cobra</button>
 </footer>
 <div id="notice" role="status" hidden></div>
 
+<dialog id="connection">
+  <form method="dialog"><h2>Execution</h2><button class="icon" aria-label="Close">{{X}}</button></form>
+  <p>Run the bundled local examples or read current Ethereum state through an RPC node. A live read uses temporary Cobra code in <code>eth_call</code>; it sends no transaction.</p>
+  <label for="execution-mode">RPC source</label>
+  <select id="execution-mode">
+    <option value="local">Local sample EVM</option>
+    <option value="public">Public Ethereum RPC</option>
+    <option value="wallet">Browser wallet RPC</option>
+    <option value="custom">Custom Ethereum RPC</option>
+  </select>
+  <div id="live-options" hidden>
+    <p>The RPC must support state overrides and block-hash selection. Public Ethereum RPC is provided by PublicNode. Your script and arguments are sent to the selected RPC.</p>
+    <div id="wallet-options" hidden><label for="wallet-provider">Wallet provider</label><select id="wallet-provider"></select>
+      <button id="use-wallet-address" class="subtle" type="button">Use wallet address as caller</button></div>
+    <div id="custom-options" hidden><label for="rpc-url">RPC URL</label><input id="rpc-url" type="url" placeholder="https://…" spellcheck="false" autocomplete="off"></div>
+    <label for="caller">Caller address <small>(optional)</small></label>
+    <input id="caller" type="text" placeholder="0x0000…" spellcheck="false" autocomplete="off">
+    <label for="block-number">Block number <small>(blank means latest)</small></label>
+    <input id="block-number" type="text" inputmode="numeric" placeholder="Latest" spellcheck="false" autocomplete="off">
+  </div>
+  <button id="apply-connection" class="run" type="button">Use this mode</button>
+</dialog>
 <dialog id="market">
   <form method="dialog"><h2>Local EVM</h2><button class="icon" aria-label="Close">{{X}}</button></form>
   <p>Each run starts with a fresh simulated chain in this tab. Prices and balances are fixed examples. No wallet, live RPC requests or real transactions.</p>
@@ -151,8 +182,8 @@ format_units(raw, 6)</pre>
 </dialog>
 <dialog id="about">
   <form method="dialog"><h2>About Cobra</h2><button class="icon" aria-label="Close">{{X}}</button></form>
-  <p>Cobra is a Python-like scripting language for the EVM. Both contracts are written in Fe. This file contains the actual compiler and interpreter running inside EthereumJS.</p>
-  <p>Compile gas covers <code>assemble(bytes)</code>, including its source map. Execute gas covers <code>executeReprWithArgs</code>. These are simulated call costs. Deployment, transaction fees and live protocols are excluded.</p>
+  <p>Cobra is a Python-like scripting language for the EVM. Both contracts are written in Fe. This file bundles the compiler and interpreter. Local mode runs them inside EthereumJS with sample contracts. Live mode asks an Ethereum RPC to simulate them against the selected block.</p>
+  <p>The gas chart describes local execution only. Live mode reads real chain state without sending a transaction. Its RPC provider can see the source and arguments and may limit expensive calls.</p>
   <p>Edits stay in this tab until you close it. Download your script to keep it.</p>
   <a href="https://github.com/g-r-a-n-t/cobra" target="_blank" rel="noopener noreferrer">Cobra on GitHub {{ArrowUpRight}}</a>
   <details><summary>Licenses and sources</summary><p>Source archives for the included packages are listed with each license.</p><pre>{{licenses}}</pre></details>

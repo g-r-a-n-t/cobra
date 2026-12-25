@@ -1,6 +1,8 @@
 import { createCustomCommon, Mainnet, Hardfork } from '@ethereumjs/common'
 import { createEVM } from '@ethereumjs/evm'
 import { Account, createAddressFromBigInt as address, bytesToHex, hexToBytes } from '@ethereumjs/util'
+import { argumentsFor } from './inputs.mjs'
+import { messages } from './errors.mjs'
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
@@ -44,19 +46,7 @@ const sample = new Map([
   [0x3001n, fixture({ '313ce567': [8], 'feaf968c': [17, 2500_00000000n, 1699999970, 1699999970, 17] })],
 ])
 
-export function argumentsFor(text) {
-  if (!text.trim()) return []
-  const parts = text.trim().split(/(?:\s*,\s*|\s+)/)
-  if (parts.length > 64) throw Error('Supply at most 64 arguments.')
-  return parts.map((s, i) => {
-    if (s.length > 100 || !/^(?:-?[0-9]+|0x[0-9a-f]+)$/i.test(s)) {
-      throw Error('Argument ' + (i + 1) + ' must be a decimal integer or 0x address.')
-    }
-    const n = BigInt(s)
-    if (BigInt.asIntN(256, n) !== n) throw Error('Argument ' + (i + 1) + ' exceeds int256.')
-    return n
-  })
-}
+export { argumentsFor } from './inputs.mjs'
 
 // The compiler accepts bytes. The interpreter takes the image and an int256[].
 function calldata(bytes, args) {
@@ -77,21 +67,6 @@ function payload(bytes) {
   }
   return bytes.subarray(64, 64 + size)
 }
-
-const messages = [
-  '', 'Unexpected token or incomplete statement.', 'Use consistent spaces and indent the block.',
-  'Unknown name or uninitialized variable.', 'Program or memory limit exceeded.',
-  'Integer outside the signed 256-bit range.', 'Integer division or modulo by zero.',
-  'The exponent cannot be negative.', 'Range or slice step cannot be zero.',
-  'Invalid Cobra bytecode or stack.', 'The script exhausted its 10,000 instruction budget.',
-  'The assertion was false.', 'Use // for integer division or muldiv for an exact ratio.',
-  'Wrong number of arguments.', 'The function ended without returning a value.',
-  'Unsupported operand types.', 'Index out of range.', 'Missing dictionary key.',
-  'This amount cannot be represented in whole base units.',
-  'Check amounts, reserves, decimal places and tolerance.', 'An address must fit in 160 unsigned bits.',
-  'Missing EVM context.', 'Contract read failed. Check the local market addresses.',
-  'A shift count cannot be negative.', 'Too few values to unpack.', 'Too many values to unpack.',
-]
 
 function failure(result, source, offsets) {
   const data = result.returnValue

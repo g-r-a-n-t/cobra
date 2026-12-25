@@ -7,7 +7,7 @@
 
 **Cobra is a Python-like language for DeFi on the EVM.** Send a script as text and get the result in one Ethereum call. Both the compiler and interpreter are smart contracts written in [Fe](https://github.com/argotorg/fe). Once deployed, anyone can [run a script over RPC](docs/rpc.md) without installing a compiler. Scripts can inspect markets, calculate, and save caller-specific values. An optional [trader contract](docs/defi.md#trade-policies) executes Uniswap V2 swaps after a Cobra policy approves the order.
 
-**[Playground](docs/playground.md)** · [Start here](docs/quickstart.md) · [Language](docs/language.md) · [DeFi](docs/defi.md) · [Examples](docs/examples.md) · [All docs](docs/README.md)
+**[Try the live playground](https://cobra-live-playground.urbansnapdragon1.chatgpt.site)** · [Playground guide](docs/playground.md) · [Start here](docs/quickstart.md) · [Language](docs/language.md) · [DeFi](docs/defi.md) · [Examples](docs/examples.md) · [All docs](docs/README.md)
 
 ## Trade WETH for DAI with a Cobra policy
 
@@ -53,6 +53,6 @@ price_impact(state.eth_high, price)
 
 [Preview the drawdown](docs/contracts.md#track-a-personal-high) in basis points or commit a new high for your account. A commit writes `state.eth_high` for that caller; a preview discards the write. The [script](examples/eth_drawdown.cobra) rejects prices more than an hour old. It only samples prices when you call it.
 
-**Status** · Experimental and unaudited. No public deployment yet. [Run locally](docs/development.md) or see [how to call a deployed interpreter](docs/rpc.md).
+**Status** · Experimental and unaudited. No public contract deployment yet. The [browser playground](docs/playground.md#read-ethereum-now) reads Ethereum state with an RPC simulation. [Run locally](docs/development.md) or see [how to call a deployed interpreter](docs/rpc.md).
 
 [Apache 2.0](LICENSE) · [Artwork](assets/README.md)

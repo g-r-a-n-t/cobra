@@ -11,13 +11,14 @@ Cobra runs small Python-like programs on the Ethereum Virtual Machine. A script 
 | I want to… | Start with | What I need |
 | --- | --- | --- |
 | Run and edit examples offline | [Browser playground](playground.md) | A built HTML file and a browser |
+| Read live mainnet state and share a script | [Live playground](playground.md#read-ethereum-now) | A browser and an RPC that supports state overrides |
 | Try syntax, formulas or functions | [Native shell](development.md#interactive-shell) | A local build of the CLI |
 | Read a real vault or quote a swap today | [Ethereum fork](quickstart.md#read-a-real-vault) | Fe, Anvil, Python 3 and an RPC endpoint |
 | Send source to an existing interpreter | [Call Cobra over RPC](rpc.md) | Its address and an RPC endpoint on the same chain |
 | Save a value between calls | [Preview and commit](contracts.md#saved-fields) | Bytecode from `compile` and a transaction to persist it |
 | Try the offline examples and fixtures | [Local tests](development.md#verification) | Fe, Python 3 and Anvil |
 
-The project has no public deployment yet. When an interpreter is available you can call it directly without installing Fe or building Cobra. The contracts are experimental and unaudited.
+The project has no public contract deployment yet. The live playground uses temporary code in an RPC simulation. When an interpreter is deployed you can call it directly without installing Fe or building Cobra. The contracts are experimental and unaudited.
 
 ## Write a script
 

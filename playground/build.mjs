@@ -35,8 +35,8 @@ async function bundle(entry, values) {
   return result.outputFiles[0].text
 }
 
-const worker = await bundle('worker.mjs', { CONTRACTS: contracts })
-const script = await bundle('app.mjs', { WORKER_SOURCE: worker, EXAMPLES: examples })
+const worker = await bundle('worker.mjs', {})
+const script = await bundle('app.mjs', { WORKER_SOURCE: worker, EXAMPLES: examples, CONTRACTS: contracts })
 const lock = JSON.parse(read('package-lock.json'))
 const licenses = ['Cobra\nhttps://github.com/g-r-a-n-t/cobra\n' + read('../LICENSE')]
 for (const name of [...packages].sort()) {
@@ -51,8 +51,9 @@ const fields = {
   favicon: url('../assets/favicon.svg', 'image/svg+xml'),
   logo: url('../assets/cobra-dark.svg', 'image/svg+xml'),
   styles: read('style.css').replace('{{inter}}', font('inter')).replace('{{mono}}', font('jetbrains-mono')),
+  live: examples.filter(item => item.network === 'live').map(button).join(''),
   defi: examples.slice(0, 7).map(button).join(''),
-  language: examples.slice(7).map(button).join(''),
+  language: examples.slice(7).filter(item => item.network !== 'live').map(button).join(''),
   licenses: escape(licenses.join('\n\n')),
   script: script.replace(/<\/script/gi, '<\\/script'),
 }

@@ -2,7 +2,7 @@
 
 # Example scripts
 
-Choose a program and open the source. Each file stands alone. Run local examples with `./out/cobra examples/NAME.cobra` after `make native`. For live reads, use [a fork](quickstart.md#read-a-real-vault) or send the file contents to a [deployed interpreter](rpc.md). Addresses such as `0x1001` belong to local test fixtures. Replace them when using a real network.
+Choose a program and open the source. Each file stands alone. Run local examples with `./out/cobra examples/NAME.cobra` after `make native`. For live reads, use the [browser playground](playground.md#read-ethereum-now), [a fork](quickstart.md#read-a-real-vault) or send the file contents to a [deployed interpreter](rpc.md). Addresses such as `0x1001` belong to local test fixtures. Replace them when using a real network.
 
 [Live routes](#compare-live-pools) · [Portfolio](#read-a-defi-position) · [Gas](#which-swap-route-wins-after-gas) · [Token selection](#find-the-first-token-with-a-full-unit-available) · [Balances](#check-several-token-balances-in-one-call) · [Fees](#compare-two-quotes-after-fees) · [Splits](#split-a-payment-down-to-the-last-unit)
 
@@ -25,6 +25,7 @@ Choose a program and open the source. Each file stands alone. Run local examples
 
 | Script | Inputs |
 | --- | --- |
+| [USDC supply now](../examples/live_usdc.cobra) | None. The browser playground reads real mainnet supply and block number |
 | [Vault to WETH](../examples/vault_to_weth.cobra) | Mainnet addresses are in the file. Change the holder to explore |
 | [DeFi portfolio](../examples/defi_portfolio.cobra) | Owner, token, vault, feed, Aave pool, maximum feed age |
 | [Best V2 route](../examples/best_route.cobra) | Input, intermediate and output tokens, three pairs and a raw amount |

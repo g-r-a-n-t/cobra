@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs'
 
-function sample(name, title, icon, args = '', hint = '') {
+function sample(name, title, icon, args = '', hint = '', network = 'local') {
   const source = readFileSync('../examples/' + name + '.cobra', 'utf8').trimEnd()
-  return { name, title, icon, source, args, hint }
+  return { name, title, icon, source, args, hint, network }
 }
 
 export const examples = [
@@ -48,4 +48,6 @@ export const examples = [
   sample('factorial', 'Recursion', 'Repeat2'),
   sample('check_in', 'State fields', 'Database'),
   sample('minimum', 'Arguments', 'ListOrdered', '2000, 50', 'Quote in base units, then tolerance in basis points.'),
+  sample('live_usdc', 'USDC supply now', 'Radio', '',
+    'The block and USDC supply update when you run on latest.', 'live'),
 ]

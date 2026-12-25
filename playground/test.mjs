@@ -3,6 +3,8 @@ import test from 'node:test'
 import { contracts } from './contracts.mjs'
 import { examples } from './examples.mjs'
 import { run } from './runtime.mjs'
+import { runLive, encodeEval, decodeOutput, stateOverrides, caller, blockTag } from './live.mjs'
+import { shareURL, readShare } from './share.mjs'
 
 const execute = (source, args = '') => run(contracts, source, args)
 
@@ -21,7 +23,7 @@ const answers = {
   minimum: '1990',
 }
 
-for (const { name, source, args } of examples) {
+for (const { name, source, args } of examples.filter(item => item.network !== 'live')) {
   test(name, async () => {
     const result = await execute(source, args)
     assert.equal(result.error, undefined)
@@ -30,6 +32,58 @@ for (const { name, source, args } of examples) {
     assert.ok(result.compileGas > 0 && result.runGas > 0)
   })
 }
+
+test('share links preserve source, arguments and live context', () => {
+  const payload = { source: "# café\nchain.id, block.number", args: '1, 0xabc',
+    mode: 'live', from: '0xabc', block: '26700000' }
+  const link = shareURL('https://cobra.example/playground#old', payload)
+  assert.equal(link.startsWith('https://cobra.example/playground#cobra='), true)
+  assert.deepEqual(readShare(new URL(link).hash), { v: 1, ...payload })
+  assert.equal(readShare('#other'), null)
+  assert.throws(() => readShare('#cobra=bad!'), /Invalid share link/)
+  assert.throws(() => shareURL('https://cobra.example/', { source: 'a'.repeat(4097) }), /too large/)
+})
+
+test('live RPC encodes Cobra and pins one block for the result', async () => {
+  const calls = []
+  const block = { number: '0x2a', hash: '0x' + 'ab'.repeat(32) }
+  const word = n => BigInt(n).toString(16).padStart(64, '0')
+  const response = '0x' + word(32) + word(2) + '3432'.padEnd(64, '0')
+  const request = async (method, params) => {
+    calls.push([method, params])
+    return method === 'eth_chainId' ? '0x1' : method === 'eth_getBlockByNumber' ? block : response
+  }
+  const result = await runLive(contracts, '40 + msg.args[0]', '2',
+    { request, from: '0xabc', block: '42' })
+  assert.deepEqual(result, { output: '42', chainId: 1, blockNumber: 42, blockHash: block.hash })
+  assert.equal(calls[1][1][0], '0x2a')
+  assert.deepEqual(calls[2][1][1], { blockHash: block.hash })
+  assert.equal(calls[2][1][0].from, '0x' + '0'.repeat(37) + 'abc')
+  assert.equal(calls[2][1][0].data, encodeEval('40 + msg.args[0]', '2'))
+  assert.deepEqual(calls[2][1][2], stateOverrides(contracts))
+  assert.equal(decodeOutput(response), '42')
+  assert.equal(blockTag(''), 'latest')
+  assert.equal(caller(''), '0x' + '0'.repeat(40))
+})
+
+test('live RPC rejects wrong chain and maps Cobra failures', async () => {
+  const block = { number: '0x2a', hash: '0x' + 'ab'.repeat(32) }
+  const word = n => BigInt(n).toString(16).padStart(64, '0')
+  const request = async method => {
+    if (method === 'eth_chainId') return '0x1'
+    if (method === 'eth_getBlockByNumber') return block
+    const error = Error('execution reverted')
+    error.data = '0xfc5ec2c0' + word(11) + word(7)
+    throw error
+  }
+  const result = await runLive(contracts, 'assert False', '', { request })
+  assert.deepEqual([result.error.code, result.error.line, result.error.column], [11, 1, 8])
+  await assert.rejects(runLive(contracts, '1', '', {
+    request: async method => method === 'eth_chainId' ? '0x2' : block,
+  }), /Ethereum mainnet/)
+  assert.throws(() => caller('0x' + 'f'.repeat(41)), /Caller/)
+  assert.throws(() => blockTag('latest!'), /decimal/)
+})
 
 test('compilation and replay point into the original source', async () => {
   const syntax = await execute("'x'\n(7 + )")
