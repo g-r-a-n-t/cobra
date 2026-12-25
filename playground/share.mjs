@@ -1,5 +1,6 @@
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
+export const HOSTED_PLAYGROUND = 'https://cobra-live-playground.urbansnapdragon1.chatgpt.site/'
 
 function base64url(bytes) {
   let binary = ''
@@ -20,7 +21,8 @@ export function shareURL(base, { source, args = '', mode = 'local', from = '', b
     throw Error('This script or its settings are too large to share.')
   }
   const payload = { v: 1, source, args, mode, from, block }
-  const url = new URL(base)
+  const baseURL = new URL(base)
+  const url = baseURL.protocol === 'https:' ? baseURL : new URL(HOSTED_PLAYGROUND)
   url.hash = 'cobra=' + base64url(encoder.encode(JSON.stringify(payload)))
   return url.href
 }

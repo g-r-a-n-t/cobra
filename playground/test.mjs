@@ -4,7 +4,7 @@ import { contracts } from './contracts.mjs'
 import { examples } from './examples.mjs'
 import { run } from './runtime.mjs'
 import { runLive, encodeEval, decodeOutput, stateOverrides, caller, blockTag } from './live.mjs'
-import { shareURL, readShare } from './share.mjs'
+import { shareURL, readShare, HOSTED_PLAYGROUND } from './share.mjs'
 
 const execute = (source, args = '') => run(contracts, source, args)
 
@@ -39,6 +39,9 @@ test('share links preserve source, arguments and live context', () => {
   const link = shareURL('https://cobra.example/playground#old', payload)
   assert.equal(link.startsWith('https://cobra.example/playground#cobra='), true)
   assert.deepEqual(readShare(new URL(link).hash), { v: 1, ...payload })
+  const localLink = shareURL('file:///home/grant/out/cobra-playground.html', payload)
+  assert.equal(localLink.startsWith(HOSTED_PLAYGROUND + '#cobra='), true)
+  assert.deepEqual(readShare(new URL(localLink).hash), { v: 1, ...payload })
   assert.equal(readShare('#other'), null)
   assert.throws(() => readShare('#cobra=bad!'), /Invalid share link/)
   assert.throws(() => shareURL('https://cobra.example/', { source: 'a'.repeat(4097) }), /too large/)

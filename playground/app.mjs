@@ -101,7 +101,7 @@ for (const button of document.querySelectorAll('[data-open]')) {
 }
 if (/Mac|iPhone|iPad/.test(navigator.platform)) $('run').querySelector('kbd').textContent = '⌘ ↵'
 
-async function copy(text) {
+async function copy(text, success = 'Copied to clipboard') {
   try {
     await navigator.clipboard.writeText(text)
   } catch {
@@ -113,7 +113,7 @@ async function copy(text) {
     area.remove()
     if (!copied) return notice('Clipboard unavailable. Select the text to copy it.')
   }
-  notice('Copied to clipboard')
+  notice(success)
 }
 
 function download(content, ext) {
@@ -130,16 +130,16 @@ $('download-image').onclick = () => download(result.image, '.cob')
 $('copy-result').onclick = () => copy($('bytecode').hidden ? (result.error?.message ?? result.output) : $('hex').textContent)
 
 function currentLink() {
-  if (location.protocol !== 'https:') {
-    throw Error('Open the hosted playground to share a script.')
-  }
   return shareURL(location.href, { source: active.source, args: active.args,
     mode: settings.mode === 'local' ? 'local' : 'live',
     from: settings.mode === 'local' ? '' : settings.from,
     block: settings.mode === 'local' ? '' : settings.block })
 }
 $('copy-link').onclick = () => {
-  try { copy(currentLink()) } catch (err) { notice(err.message) }
+  try {
+    copy(currentLink(), location.protocol === 'https:'
+      ? 'Copied to clipboard' : 'Hosted link copied; features may differ')
+  } catch (err) { notice(err.message) }
 }
 $('tiny-link').onclick = () => {
   try {
