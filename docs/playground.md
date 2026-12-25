@@ -16,7 +16,7 @@ The playground sends your source and arguments to the selected RPC in an `eth_ca
 
 **Copy share link** puts the script, arguments, mode, caller and optional block number in the URL fragment. The RPC URL and wallet are excluded. From a downloaded HTML file, the link points to the [hosted playground](https://cobra-live-playground.urbansnapdragon1.chatgpt.site/) so another person can open it; the hosted version may not yet support features added to your local build. Use **Copy code** or **Download script** to share an exact local-only program. A recipient opening a live link uses PublicNode by default and can select another endpoint. **Create tiny link** opens is.gd with the hosted URL ready to shorten. Anyone with a shared link can read its source and arguments. Use a trusted RPC for private scripts; the selected RPC receives their contents when you run them.
 
-**EF tracked holdings** reads five attributed wallets and their identified lending and vault claims. With empty Arguments it shows only the execution-layer gross value. To include the 34 tracked validators, supply their total beacon balance in wei. The [valuation guide](ef-holdings.md) has a runner that fetches those balances and chooses the matching finalized execution block automatically.
+**EF tracked holdings** reads five attributed wallets and their identified lending and vault claims, then returns one formatted USD total. With empty Arguments it includes only execution-layer gross value. To include the 34 tracked validators, supply their total beacon balance in wei. The [valuation guide](ef-holdings.md) has a runner that fetches those balances, chooses the matching finalized execution block and prints the total alone.
 
 ## Change a quote
 

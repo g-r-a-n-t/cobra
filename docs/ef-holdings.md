@@ -8,11 +8,11 @@ The script reads native ETH, WETH, stETH, three WETH lending receipt tokens, thr
 
 ## Run it in the browser
 
-Choose **EF tracked holdings** in the [live playground](playground.md#read-ethereum-now). Empty Arguments returns the execution-layer value only. The 34 validator balances live in beacon state, which the Cobra EVM interpreter cannot read directly. You may enter their total balance in **wei** as one Argument; the script labels this an input. A shared link preserves that input, so its staking component does not update when a recipient opens it later.
+Choose **EF tracked holdings** in the [live playground](playground.md#read-ethereum-now). The script returns a single decimal USD total with eight fractional digits. Empty Arguments returns the execution-layer value only. The 34 validator balances live in beacon state, which the Cobra EVM interpreter cannot read directly. You may enter their total balance in **wei** as one Argument to include staking. A shared link preserves that input, so its staking component does not update when a recipient opens it later.
 
 ## Run the aligned snapshot
 
-From a checkout with the [Fe toolchain](development.md), run `make evm` and then `node tools/ef_holdings.mjs`. The runner fetches a finalized beacon header, its block and the 34 identified validator balances at that header's state root. It validates their withdrawal credentials, converts gwei to wei, then runs the Cobra script at the block's execution payload number. It checks that the execution RPC returns the same block hash. The output identifies both the execution block and beacon state root.
+From a checkout with the [Fe toolchain](development.md), run `make evm reader` and then `node tools/ef_holdings.mjs`. The runner fetches a finalized beacon header, its block and the 34 identified validator balances at that header's state root. It validates their withdrawal credentials, converts gwei to wei, then runs the Cobra script at the block's execution payload number. It checks that the execution RPC returns the same block hash, then prints only the USD total.
 
 The validator indices are the 34 found in the handoff; this runner does not discover newly added validators. The script excludes assets outside the handoff's comparable scope, including GHO, USDT, governance tokens, other liabilities, off-chain assets, other wallets and other chains. Wallet attribution and completeness require separate investigation.
 

@@ -1,6 +1,6 @@
 # Tracked EF mainnet execution-layer holdings, following the Dec 24 handoff.
 # Pass the tracked 34 validators' latest total balance in wei as msg.args[0]
-# to include staking. Without it, the output covers execution-layer holdings.
+# to include staking. Without it, the USD total covers execution-layer holdings.
 # Assets outside the handoff's scope are excluded.
 # Grant Provider is included; FoundationTipJar is excluded, as in the handoff.
 assert chain.id == 1
@@ -52,18 +52,5 @@ assert block.timestamp - updated <= 2 hours
 
 execution_eth = native + wrapped + lending
 stable_usd8 = stable_usdc * 100 + stable_dai // 10**10
-gross_usd8 = muldiv(execution_eth, eth_price, 10**18) + stable_usd8
-with_staking_usd8 = muldiv(execution_eth + staked, eth_price, 10**18) + stable_usd8
-{
-    'block': block.number,
-    'price_updated': updated,
-    'eth_usd': format_units(eth_price, 8),
-    'native_eth': format_units(native, 18),
-    'wrapped_steth_eth': format_units(wrapped, 18),
-    'lending_eth': format_units(lending, 18),
-    'execution_eth': format_units(execution_eth, 18),
-    'stable_usd_at_par': format_units(stable_usd8, 8),
-    'execution_gross_usd': format_units(gross_usd8, 8),
-    'beacon_stake_input_eth': format_units(staked, 18) if staked else 'not supplied',
-    'gross_with_stake_usd': format_units(with_staking_usd8, 8) if staked else 'stake input required',
-}
+total_usd8 = muldiv(execution_eth + staked, eth_price, 10**18) + stable_usd8
+format_units(total_usd8, 8)

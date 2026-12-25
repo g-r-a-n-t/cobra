@@ -31,7 +31,7 @@ Choose a program and open the source. Each file stands alone. Run local examples
 | [Contract wallet signature](../examples/erc1271_signature.cobra) | Wallet address as one argument; replace the sample digest and signature in the file. Checks ERC-1271 at the selected block |
 | [ERC-20 metadata bytes](../examples/erc20_metadata_bytes.cobra) | Token address as one argument. Reads dynamic `name()` and `symbol()` replies plus decimals |
 | [Revert inspector](../examples/revert_inspector.cobra) | Target address as one argument; edit the selector. Shows returned data, an ABI error reason or a panic code |
-| [EF tracked holdings](../examples/ef_tracked_holdings.cobra) | Optional tracked validator balance in wei; see the [valuation guide](ef-holdings.md) |
+| [EF tracked holdings](../examples/ef_tracked_holdings.cobra) | One USD total; optional tracked validator balance in wei. See the [valuation guide](ef-holdings.md) |
 | [Vault to WETH](../examples/vault_to_weth.cobra) | Mainnet addresses are in the file. Change the holder to explore |
 | [DeFi portfolio](../examples/defi_portfolio.cobra) | Owner, token, vault, feed, Aave pool, maximum feed age |
 | [Best V2 route](../examples/best_route.cobra) | Input, intermediate and output tokens, three pairs and a raw amount |

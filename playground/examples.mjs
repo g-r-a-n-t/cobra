@@ -62,5 +62,5 @@ export const examples = [
   sample('revert_inspector', 'Revert inspector', 'ScanSearch', '0',
     'Set the target address and edit fail() to the method you want to inspect.', 'live'),
   sample('ef_tracked_holdings', 'EF tracked holdings', 'Wallet', '',
-    'Execution-layer value. Supply the 34 tracked validators’ total balance in wei to include staking.', 'live'),
+    'One USD total. Empty arguments exclude staking; supply the 34 tracked validators’ balance in wei to include it.', 'live'),
 ]

@@ -56,7 +56,7 @@ function runtime(name) {
   if (!/^(?:[0-9a-f]{2})+$/i.test(code)) throw Error(`Build ${name} with make evm first.`)
   return '0x' + code
 }
-const contracts = { compiler: runtime('CobraCompiler'), interpreter: runtime('Cobra') }
+const contracts = { compiler: runtime('CobraCompiler'), reader: runtime('CobraReader') }
 const { runLive } = await import('../playground/live.mjs')
 const source = readFileSync(resolve(root, 'examples/ef_tracked_holdings.cobra'), 'utf8')
 const result = await runLive(contracts, source, String(stakeGwei * 1_000_000_000n),
@@ -65,13 +65,6 @@ if (result.error) throw Error(`Cobra ${result.error.code} at ${result.error.line
 if (result.blockHash.toLowerCase() !== payload.block_hash.toLowerCase()) {
   throw Error('Execution RPC disagrees with the finalized beacon block hash.')
 }
-console.log(JSON.stringify({
-  execution_block: result.blockNumber,
-  execution_hash: result.blockHash,
-  execution_time_utc: new Date(executionTime * 1000).toISOString(),
-  beacon_slot: Number(block.data.message.slot),
-  beacon_state_root: stateRoot,
-  tracked_validator_count: seen.size,
-  tracked_stake_wei: String(stakeGwei * 1_000_000_000n),
-  cobra_output: result.output,
-}, null, 2))
+const usd = /^'([0-9]+\.[0-9]{8})'$/.exec(result.output)
+if (!usd) throw Error('Cobra did not return one formatted USD total.')
+console.log(usd[1])
