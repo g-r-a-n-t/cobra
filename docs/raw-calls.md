@@ -70,3 +70,5 @@ amount
 ```
 
 The owner must choose the recipient, token and amount carefully. This sample assumes a standard ERC-20 that returns a canonical boolean and debits exactly the requested amount. Arbitrary calls do not automatically validate a target's behavior. For a protocol action, encode its exact ABI and check the resulting balances, shares or position state in the same script.
+
+More complete examples include a read-only [contract wallet signature check](../examples/erc1271_signature.cobra), [token metadata decoder](../examples/erc20_metadata_bytes.cobra), [revert inspector](../examples/revert_inspector.cobra), and an executor-only [V3 multi-hop trade](../examples/v3_multihop_trade.cobra). The trade example's argument layout and fork validation are described in the [example guide](examples.md#execute-a-v3-route-through-cobraexecutor).

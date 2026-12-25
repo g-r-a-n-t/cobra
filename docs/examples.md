@@ -28,6 +28,9 @@ Choose a program and open the source. Each file stands alone. Run local examples
 | [USDC supply now](../examples/live_usdc.cobra) | None. The browser playground reads real mainnet supply and block number |
 | [USDC in selected V3 pools](../examples/live_usdc_v3_pools.cobra) | None. Looks up USDC pools for WETH, DAI, USDT and WBTC across four fee tiers, then sums their USDC balances |
 | [V3 pool raw read](../examples/live_pool_tick_spacing.cobra) | None. Uses `abi.selector` and `raw_staticcall` to read a pool method outside the built-in helpers |
+| [Contract wallet signature](../examples/erc1271_signature.cobra) | Wallet address as one argument; replace the sample digest and signature in the file. Checks ERC-1271 at the selected block |
+| [ERC-20 metadata bytes](../examples/erc20_metadata_bytes.cobra) | Token address as one argument. Reads dynamic `name()` and `symbol()` replies plus decimals |
+| [Revert inspector](../examples/revert_inspector.cobra) | Target address as one argument; edit the selector. Shows returned data, an ABI error reason or a panic code |
 | [EF tracked holdings](../examples/ef_tracked_holdings.cobra) | Optional tracked validator balance in wei; see the [valuation guide](ef-holdings.md) |
 | [Vault to WETH](../examples/vault_to_weth.cobra) | Mainnet addresses are in the file. Change the holder to explore |
 | [DeFi portfolio](../examples/defi_portfolio.cobra) | Owner, token, vault, feed, Aave pool, maximum feed age |
@@ -47,6 +50,18 @@ Choose a program and open the source. Each file stands alone. Run local examples
 
 The result covers ERC-20 balances at these selected pools. It excludes other V3 pools and does not measure active liquidity. V3's factory provides `getPool(tokenA, tokenB, fee)` for known pairs; discovering every USDC pool requires a separate pool index built from factory creation events. Add counterpart addresses to `pairs` to inspect more named pairs. Run the script in the playground's **Live Ethereum** mode to get a current block and result.
 
+### Check a contract wallet signature
+
+[erc1271_signature.cobra](../examples/erc1271_signature.cobra) calls the standard `isValidSignature(bytes32,bytes)` method through `CobraReader`. Set the wallet address in the playground's **Arguments** field, then replace the sample digest and signature hex in the source. The digest must be the exact 32-byte hash the wallet signed; Cobra does not derive it from a message. The result is `True` only when the call succeeds and returns the ERC-1271 magic value in a 32-byte ABI word. A wallet without a valid signature returns `False`. The chosen block matters because a contract wallet's authorization can change. See [ERC-1271](https://eips.ethereum.org/EIPS/eip-1271).
+
+### Inspect token metadata bytes
+
+[erc20_metadata_bytes.cobra](../examples/erc20_metadata_bytes.cobra) follows the ABI offset and length words returned by `name()` and `symbol()`, checks bounds, and returns their raw bytes alongside `decimals()`. Enter a token address as the sole argument. The playground preloads mainnet USDC. Cobra displays the name and symbol as escaped bytes; it does not convert a dynamic ABI string to display text. This makes the script a useful decoder example and a starting point for a future text conversion helper.
+
+### Inspect a failed call
+
+[revert_inspector.cobra](../examples/revert_inspector.cobra) makes one `raw_staticcall` and inspects its returned bytes. Edit `fail()` to the method you want to probe, then enter the target address. It recognizes standard `Error(string)` and `Panic(uint256)` revert payloads and otherwise returns the raw bytes. This is a read-only diagnostic script; a method that needs to change state may fail under `STATICCALL` for that reason alone.
+
 ## Use a stateful host
 
 | Script | How it runs |
@@ -57,6 +72,13 @@ The result covers ERC-20 balances at these selected pools. It excludes other V3 
 | [Basic trade policy](../examples/trade_policy.cobra) | The [optional trader](defi.md#trade-policies) supplies eight arguments and enforces the returned floor |
 | [Oracle trade policy](../examples/oracle_policy.cobra) | Require a floor based on two independent price feeds for the example routes |
 | [Raw token transfer](../examples/raw_transfer.cobra) | An [owner-controlled executor](raw-calls.md) checks its balance and sends a standard ERC-20 through arbitrary calldata |
+| [V3 multi-hop trade](../examples/v3_multihop_trade.cobra) | An owner-controlled executor builds a two-pool path, approves its input, checks received output and clears approval |
+
+### Execute a V3 route through CobraExecutor
+
+[v3_multihop_trade.cobra](../examples/v3_multihop_trade.cobra) targets the four-field `exactInput((bytes,address,uint256,uint256))` interface used by [Uniswap's V3 swap router interface](https://github.com/Uniswap/swap-router-contracts/blob/main/contracts/interfaces/IV3SwapRouter.sol). Its ten integer arguments are router, input token, intermediate token, output token, first fee, second fee, recipient, input amount, minimum output and deadline. The executor must already hold the input tokens. The script checks the deadline, balance and zero starting allowance; approves exactly the input amount; builds the packed path; calls the router; compares the recipient's output balance; then clears the allowance. A failure reverts the entire executor transaction.
+
+This is an executor script, so run it through the owner-controlled `CobraExecutor`, not the public playground's read-only mode. The deadline is checked by Cobra because this four-field router method has no deadline argument. Test the chosen router, tokens, path, amount and recipient on a fork before a funded execution. The older five-field `exactInput` interface has a different selector and layout.
 
 ## Compare live pools
 

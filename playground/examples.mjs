@@ -54,6 +54,13 @@ export const examples = [
     'WETH, DAI, USDT and WBTC pools across four fee tiers; a selected-pool total.', 'live'),
   sample('live_pool_tick_spacing', 'V3 pool raw read', 'ListFilter', '',
     'Calls tickSpacing() with ABI calldata on a mainnet V3 pool.', 'live'),
+  sample('erc1271_signature', 'Wallet signature', 'ShieldCheck', '0',
+    'Set the contract wallet address, then replace the sample digest and signature.', 'live'),
+  sample('erc20_metadata_bytes', 'Token metadata bytes', 'FileCode2',
+    '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
+    'Reads name, symbol and decimals from mainnet USDC; text is shown as escaped bytes.', 'live'),
+  sample('revert_inspector', 'Revert inspector', 'ScanSearch', '0',
+    'Set the target address and edit fail() to the method you want to inspect.', 'live'),
   sample('ef_tracked_holdings', 'EF tracked holdings', 'Wallet', '',
     'Execution-layer value. Supply the 34 tracked validators’ total balance in wei to include staking.', 'live'),
 ]

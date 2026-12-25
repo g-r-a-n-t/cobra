@@ -67,6 +67,59 @@ def main():
     with local_evm() as rpc, tempfile.TemporaryDirectory() as tmp:
         request = script_requests(rpc)
 
+        wallet = account(0x1271)
+        reader_address = account(0x1272)
+        override[reader_address] = {"code": "0x" + reader, "stateDiff": {
+            "0x" + word(0).hex(): "0x" + word(int(COMPILER, 16)).hex()}}
+        override[wallet] = responder(rpc, {
+            "isValidSignature(bytes32,bytes)": int.from_bytes(bytes.fromhex("1626ba7e") + bytes(28), "big")})
+        def reader_result(source, target):
+            transaction = request("evalRepr", source, [int(target, 16)])
+            transaction["to"] = reader_address
+            response = rpc("eth_call", transaction, "latest", override)
+            encoded = bytes.fromhex(response[2:])
+            return encoded[64:64 + int.from_bytes(encoded[32:64], "big")]
+
+        signature_source = (ROOT / "examples/erc1271_signature.cobra").read_bytes()
+        assert reader_result(signature_source, wallet) == b"True"
+        assert reader_result(signature_source, account(0)) == b"False"
+        print("ERC-1271 example checks wallet replies through CobraReader")
+
+        metadata_token = account(0x2020)
+        override[metadata_token] = responder(rpc, {
+            "name()": (32, 10, int.from_bytes(b"Mock Token".ljust(32, b"\0"), "big")),
+            "symbol()": (32, 4, int.from_bytes(b"MOCK".ljust(32, b"\0"), "big")),
+            "decimals()": 6,
+        })
+        metadata_source = (ROOT / "examples/erc20_metadata_bytes.cobra").read_bytes()
+        metadata = reader_result(metadata_source, metadata_token)
+        def escaped(data):
+            return "".join(f"\\x{byte:02x}" for byte in data).encode()
+        assert escaped(b"Mock Token") in metadata and escaped(b"MOCK") in metadata
+        assert b"'decimals': 6" in metadata
+        print("ERC-20 metadata example follows dynamic ABI replies through CobraReader")
+
+        def reverter(payload):
+            size = len(payload).to_bytes(2, "big")
+            header = b"\x61" + size + b"\x61\x00\x0d\x5f\x39\x61" + size + b"\x5f\xfd"
+            assert len(header) == 13
+            return {"code": "0x" + (header + payload).hex()}
+
+        reason = b"not available"
+        error_selector = bytes.fromhex(rpc("web3_sha3", "0x" + b"Error(string)".hex())[2:10])
+        failing = account(0x2021)
+        override[failing] = reverter(error_selector + word(32) + word(len(reason))
+                                     + reason + bytes(-len(reason) % 32))
+        inspector = (ROOT / "examples/revert_inspector.cobra").read_bytes()
+        error_result = reader_result(inspector, failing)
+        assert b"'reason_bytes'" in error_result and escaped(reason) in error_result
+        panic_selector = bytes.fromhex(rpc("web3_sha3", "0x" + b"Panic(uint256)".hex())[2:10])
+        override[failing] = reverter(panic_selector + word(0x11))
+        assert b"'panic_code': 17" in reader_result(inspector, failing)
+        override[failing] = reverter(bytes.fromhex("deadbeef"))
+        assert b"'revert_bytes'" in reader_result(inspector, failing)
+        print("Revert inspector decodes reason, panic and unknown payloads")
+
         def call(name, data, inputs=None):
             response = rpc("eth_call", request(name, data, inputs), "latest", override)
             return bytes.fromhex(response[2:])

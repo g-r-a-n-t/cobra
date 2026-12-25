@@ -1,0 +1,16 @@
+# Read ERC-20 metadata through raw ABI calls at one block.
+# Cobra displays the returned text as escaped bytes for now.
+token = msg.args[0]
+
+def text_bytes(method):
+    ok, reply = raw_staticcall(token, abi.selector(method))
+    assert ok and len(reply) >= 64
+    offset = abi.uint(reply, 0)
+    assert offset % 32 == 0 and offset <= len(reply) - 32
+    length = abi.uint(reply, offset)
+    assert length <= len(reply) - offset - 32
+    return reply[offset + 32:offset + 32 + length]
+
+{'name_bytes': text_bytes('name()'),
+ 'symbol_bytes': text_bytes('symbol()'),
+ 'decimals': erc20.decimals(token)}

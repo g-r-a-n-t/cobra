@@ -20,6 +20,7 @@ VAULT = 0x83F20F44975D03b1b09e64809B757c47f942BEeA
 FEED = 0xAed0c38402a5d19df6E4c03F4E2DceD6e29c1ee9
 AAVE = 0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2
 A_SDAI = 0x4C612E3B15b96Ff9A6faED838F8d07d479a8dD4c
+SWAP_ROUTER_02 = 0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45
 
 
 def artifact(name):
@@ -197,6 +198,77 @@ def simulate(rpc, state, timestamp):
         print("With independent price floor, gas", format(int(checked[i]["gasUsed"], 16), ","))
 
 
+def simulate_v3(rpc, state, timestamp):
+    def words(*values):
+        return b"".join(word(value) for value in values)
+
+    def selector(signature):
+        return bytes.fromhex(rpc("web3_sha3", "0x" + signature.encode().hex())[2:10])
+
+    def tx(to, data, value=0):
+        return {"to": account(to), "from": SENDER, "gas": "0x600000",
+                "data": "0x" + data.hex(), "value": hex(value)}
+
+    executor = 0x7010
+    image = compile_example("v3_multihop_trade")
+    create = {"from": SENDER, "data": artifact("CobraExecutor")}
+    init = rpc("debug_traceCall", create, "latest", {"tracer": "callTracer", "stateOverrides": state})
+    assert init["output"] == artifact("CobraExecutor.runtime")
+    state[account(executor)] = {"code": init["output"], "state": {
+        "0x" + word(0).hex(): "0x" + word(int(SENDER, 16)).hex()}}
+
+    amount = 10**17
+    minimum = 140 * 10**18
+    args = [SWAP_ROUTER_02, WETH, USDC, DAI, 500, 100, int(SENDER, 16),
+            amount, minimum, timestamp + 300]
+    image_payload = word(len(image)) + image + bytes(-len(image) % 32)
+
+    def execute_data(floor):
+        values = args.copy()
+        values[8] = floor
+        return (selector("execute(bytes,int256[])") + words(64, 64 + len(image_payload))
+                + image_payload + word(len(values)) + words(*values))
+
+    def token_call(token, method, *params):
+        return tx(token, selector(method) + words(*params))
+
+    before = int(rpc("eth_call", token_call(DAI, "balanceOf(address)", int(SENDER, 16)), "latest"), 16)
+    calls = [
+        tx(WETH, selector("deposit()"), amount),
+        token_call(WETH, "transfer(address,uint256)", executor, amount),
+        tx(executor, execute_data(minimum)),
+        token_call(DAI, "balanceOf(address)", int(SENDER, 16)),
+        token_call(WETH, "balanceOf(address)", executor),
+        token_call(WETH, "allowance(address,address)", executor, SWAP_ROUTER_02),
+    ]
+    rows = rpc("eth_simulateV1", {"blockStateCalls": [{"stateOverrides": state,
+        "calls": calls}], "validation": False}, "latest")[0]["calls"]
+    assert all(int(row["status"], 16) for row in rows), rows
+    returned = bytes.fromhex(rows[2]["returnData"][2:])
+    assert returned[:32] == word(32)
+    received = int(returned[64:64 + int.from_bytes(returned[32:64], "big")])
+    assert received >= minimum
+    assert int(rows[3]["returnData"], 16) - before == received
+    assert int(rows[4]["returnData"], 16) == 0
+    assert int(rows[5]["returnData"], 16) == 0
+    print("Simulated V3 WETH -> USDC -> DAI via CobraExecutor, received", received,
+          "DAI base units; gas", int(rows[2]["gasUsed"], 16))
+
+    rejected = calls[:2] + [
+        tx(executor, execute_data(1000 * 10**18)),
+        token_call(WETH, "balanceOf(address)", executor),
+        token_call(WETH, "allowance(address,address)", executor, SWAP_ROUTER_02),
+        token_call(DAI, "balanceOf(address)", int(SENDER, 16)),
+    ]
+    failed = rpc("eth_simulateV1", {"blockStateCalls": [{"stateOverrides": state,
+        "calls": rejected}], "validation": False}, "latest")[0]["calls"]
+    assert [int(row["status"], 16) for row in failed] == [1, 1, 0, 1, 1, 1]
+    assert int(failed[3]["returnData"], 16) == amount
+    assert int(failed[4]["returnData"], 16) == 0
+    assert int(failed[5]["returnData"], 16) == before
+    print("A V3 minimum-output failure preserves executor funds and zero allowance")
+
+
 def main():
     if not os.getenv("FORK_RPC_URL"):
         raise SystemExit("Set FORK_RPC_URL to an Ethereum archive RPC endpoint.")
@@ -214,6 +286,7 @@ def main():
         inspect(rpc, state, timestamp)
         drawdown(rpc, state)
         simulate(rpc, state, timestamp)
+        simulate_v3(rpc, state, timestamp)
 
 
 if __name__ == "__main__":

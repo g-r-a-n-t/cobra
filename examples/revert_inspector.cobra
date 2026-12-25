@@ -1,0 +1,19 @@
+# Inspect the reply or revert data from a read-only contract call.
+# Set a target address and replace fail() with the method to investigate.
+target = msg.args[0]
+ok, data = raw_staticcall(target, abi.selector('fail()'))
+
+if ok:
+    result = {'success': True, 'reply_bytes': data}
+elif len(data) >= 68 and data[:36] == abi.selector('Error(string)') + abi.word(32) and data[36:60] == abi.word(0)[:24]:
+    length = abi.uint(data, 36)
+    if length <= len(data) - 68:
+        result = {'success': False, 'reason_bytes': data[68:68 + length]}
+    else:
+        result = {'success': False, 'revert_bytes': data}
+elif len(data) >= 36 and data[:4] == abi.selector('Panic(uint256)') and data[4:28] == abi.word(0)[:24]:
+    result = {'success': False, 'panic_code': abi.uint(data, 4)}
+else:
+    result = {'success': False, 'revert_bytes': data}
+
+result

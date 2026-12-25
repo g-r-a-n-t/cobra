@@ -1,5 +1,5 @@
 #![cfg(target = "evm")]
-use std::abi::{Bytes, DynArray, dyn_array_from}
+use std::abi::{Bytes, Bytes32, Bytes4, DynArray, dyn_array_from}
 use std::evm::{Address, Call, Ctx, Wei, erc20}
 use ingot::{CobraTrader, Trade, CobraExecutor, RawScript, CobraReader, ReadScript}
 use ingot::pair::{Factory, Exchange}
@@ -17,6 +17,8 @@ msg Coin {
     Spend { holder: Address, dest: Address, amount: u256 } -> bool,
     #[selector = sol("approve(address,uint256)")]
     Approve { spender: Address, amount: u256 } -> bool,
+    #[selector = sol("allowance(address,address)")]
+    Allowance { holder: Address, spender: Address } -> u256,
 }
 
 contract TestCoin uses (ctx: Ctx) {
@@ -50,6 +52,67 @@ contract TestCoin uses (ctx: Ctx) {
         Approve { spender, amount } -> bool uses (mut limits, ctx) {
             limits.set(key: (ctx.caller(), spender), value: amount)
             true
+        }
+        Allowance { holder, spender } -> u256 uses (limits) {
+            limits.get(key: (holder, spender))
+        }
+    }
+}
+
+#[abi]
+struct RouteParams { path: Bytes, recipient: Address, amountIn: u256, amountOutMinimum: u256 }
+
+msg RouteSwap {
+    #[selector = sol("exactInput((bytes,address,uint256,uint256))")]
+    ExactInput { params: RouteParams } -> u256,
+}
+
+contract MockV3Router uses (ctx: Ctx, call: mut Call) {
+    mut input: Address,
+    mut via: Address,
+    mut output: Address,
+
+    init(token_in: Address, middle: Address, token_out: Address)
+    uses (mut input, mut via, mut output)
+    {
+        input = token_in
+        via = middle
+        output = token_out
+    }
+
+    recv RouteSwap {
+        ExactInput { params } -> u256 uses (input, via, output, ctx, mut call) {
+            let path = params.path.span()
+            assert!(path.len() == 66)
+            var address_word = MemBuffer::with_capacity(32)
+            address_word.write_word(offset: 0, value: input.word())
+            assert!(
+                path.slice(offset: 0, len: 20) == address_word.span().tail(12),
+            )
+            address_word.write_word(offset: 0, value: via.word())
+            assert!(
+                path.slice(offset: 23, len: 20) == address_word.span().tail(12),
+            )
+            address_word.write_word(offset: 0, value: output.word())
+            assert!(
+                path.slice(offset: 46, len: 20) == address_word.span().tail(12),
+            )
+            assert!(path[20] == 0 && path[21] == 1 && path[22] == 244)
+            assert!(path[43] == 0 && path[44] == 11 && path[45] == 184)
+            let received = params.amountIn * 2
+            assert!(received >= params.amountOutMinimum)
+            erc20::safe_transfer_from(
+                token: input,
+                owner: ctx.caller(),
+                receiver: ctx.address(),
+                amount: params.amountIn,
+            )
+            erc20::safe_transfer(
+                token: output,
+                receiver: params.recipient,
+                amount: received,
+            )
+            received
         }
     }
 }
@@ -239,6 +302,8 @@ msg RawTargetMessage {
     Large -> Bytes,
     #[selector = sol("echo(bytes)")]
     Echo { data: Bytes } -> Bytes,
+    #[selector = sol("isValidSignature(bytes32,bytes)")]
+    Validate { digest: Bytes32, signature: Bytes } -> Bytes4,
 }
 
 contract RawTarget {
@@ -267,6 +332,15 @@ contract RawTarget {
         }
         Echo { data } -> Bytes {
             data
+        }
+        Validate { digest, signature } -> Bytes4 {
+            let sig = signature.span()
+            let valid = digest.val
+                    == 0x1111111111111111111111111111111111111111111111111111111111111111
+                && sig.len() == 2
+                && sig[0] == 1
+                && sig[1] == 2
+            Bytes4 { val: if valid { 0x1626ba7e } else { 0 } }
         }
     }
 }
@@ -485,6 +559,22 @@ fn public_raw_reader() uses (evm: mut std::evm::Evm) {
     let one = format!("1")
     assert!(echoed.span() == one.span())
 
+    let signature_source = format!(
+        "wallet = msg.args[0]\ndigest = bytes.from_hex('1111111111111111111111111111111111111111111111111111111111111111')\nsignature = bytes.from_hex('0102')\ncall = abi.selector('isValidSignature(bytes32,bytes)') + digest + abi.word(64) + abi.bytes(signature)\nok, reply = raw_staticcall(wallet, call)\nok and len(reply) == 32 and reply[:4] == bytes.from_hex('1626ba7e')",
+    )
+    let verified: Bytes = evm
+        .call(
+            addr: reader,
+            gas: 12000000,
+            value: Wei::zero(),
+            message: ReadScript::EvalReprWithArgs {
+                source: Bytes::from_payload(source: signature_source.span()),
+                args: dyn_array_from([target.word().downcast_unchecked()]),
+            },
+        )
+    let yes = format!("True")
+    assert!(verified.span() == yes.span())
+
     let invalid_hex = format!("bytes.from_hex('zz')")
     let invalid = evm
         .try_call(
@@ -530,4 +620,63 @@ fn public_raw_reader() uses (evm: mut std::evm::Evm) {
     assert!(
         oversized.returndata().read_be<u256>(4) == cobra_lang::LIMIT as u256,
     )
+}
+
+#[test]
+fn v3_route_abi_and_balances() uses (evm: mut std::evm::Evm) {
+    let input = evm.create2<TestCoin>(value: Wei::zero(), args: (), salt: 61)
+    let via = evm.create2<TestCoin>(value: Wei::zero(), args: (), salt: 62)
+    let output = evm.create2<TestCoin>(value: Wei::zero(), args: (), salt: 63)
+    let router = evm.create2<MockV3Router>(value: Wei::zero(), args: (input, via, output), salt: 64)
+    let executor = evm.create2<CobraExecutor>(value: Wei::zero(), args: (), salt: 65)
+    let owner = evm.address()
+    assert!(
+        evm.call(
+            addr: input,
+            gas: 100000,
+            value: Wei::zero(),
+            message: Coin::Send { dest: executor, amount: 100 },
+        ),
+    )
+    assert!(
+        evm.call(
+            addr: output,
+            gas: 100000,
+            value: Wei::zero(),
+            message: Coin::Send { dest: router, amount: 1000 },
+        ),
+    )
+
+    let script = raw_image(
+        "router, a, m, b, recipient = msg.args\npath = abi.word(a)[12:] + abi.word(500)[29:] + abi.word(m)[12:] + abi.word(3000)[29:] + abi.word(b)[12:]\napproval = abi.selector('approve(address,uint256)') + abi.word(router) + abi.word(100)\nok, reply = raw_call(a, approval)\nassert ok and abi.uint(reply, 0) == 1\ntrade = abi.selector('exactInput((bytes,address,uint256,uint256))') + abi.word(32) + abi.word(128) + abi.word(recipient) + abi.word(100) + abi.word(150) + abi.bytes(path)\nok, reply = raw_call(router, trade)\nassert ok and abi.uint(reply, 0) == 200\nok, reply = raw_call(a, abi.selector('approve(address,uint256)') + abi.word(router) + abi.word(0))\nassert ok and abi.uint(reply, 0) == 1\n200",
+    )
+    let result: Bytes = evm
+        .call(
+            addr: executor,
+            gas: 12000000,
+            value: Wei::zero(),
+            message: RawScript::Execute {
+                image: script,
+                args: dyn_array_from(
+                    [
+                        router.word().downcast_unchecked(),
+                        input.word().downcast_unchecked(),
+                        via.word().downcast_unchecked(),
+                        output.word().downcast_unchecked(),
+                        owner.word().downcast_unchecked(),
+                    ],
+                ),
+            },
+        )
+    assert!(result.span() == format!("200").span())
+    assert!(
+        balance(input, executor) == 0 && balance(output, owner) == 99200,
+    )
+    let allowance: u256 = evm
+        .static(
+            addr: input,
+            gas: 100000,
+            message: Coin::Allowance { holder: executor, spender: router },
+        )
+    assert!(allowance == 0)
 }

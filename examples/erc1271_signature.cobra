@@ -1,0 +1,10 @@
+# Check an ERC-1271 contract wallet signature at the selected block.
+# Replace the wallet argument, digest and signature with real values.
+wallet = msg.args[0]
+digest = bytes.from_hex('1111111111111111111111111111111111111111111111111111111111111111')
+signature = bytes.from_hex('0102')
+
+assert len(digest) == 32
+call = abi.selector('isValidSignature(bytes32,bytes)') + digest + abi.word(64) + abi.bytes(signature)
+ok, reply = raw_staticcall(wallet, call)
+ok and len(reply) == 32 and reply[:4] == bytes.from_hex('1626ba7e')
