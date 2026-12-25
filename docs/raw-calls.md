@@ -25,12 +25,23 @@ The executor reports `CobraRawError(uint8 code,uint256 at)` with a zero-based by
 | `bytes.from_hex('0xa9059cbb')` | Binary bytes from an even number of hex digits, with or without `0x` |
 | `abi.selector('transfer(address,uint256)')` | Four Keccak selector bytes for the exact signature string |
 | `abi.word(value)` | One 32-byte ABI word, using signed two's-complement for negative integers |
+| `abi.bytes(data)` | ABI tail for dynamic `bytes` or text: length word, data, then zero padding to a 32-byte boundary |
 | `abi.uint(data, offset)` | Decode an unsigned word at byte offset, requiring a result at most 2²⁵⁵ − 1 |
 | `abi.int(data, offset)` | Decode a signed 256-bit word at byte offset |
 
 Bytes support length, indexing, slicing, equality, membership and concatenation. Indexing returns one byte as `bytes`; display escapes every byte as `b'\x..'`. Use `address(x)` before encoding an address. `abi.selector` hashes its input verbatim, so spell the canonical ABI signature exactly.
 
 `raw_staticcall(target, data)` and `raw_call(target, data)` return `(success, returndata)` with binary `returndata`. Both accept a target address and at most 1,024 calldata bytes, forward up to 2,000,000 gas, and preserve up to 1,024 return or revert bytes. A longer return causes a resource error and reverts the entire transaction. `raw_call` sends zero ETH. The native CLI can build and inspect bytes; EVM reads use `CobraReader`, while state-changing calls require `CobraExecutor`.
+
+For a method with one dynamic `bytes` argument, put its offset in the head and append the tail. Offsets count from the start of the argument block, after the four selector bytes:
+
+```python
+payload = bytes.from_hex('0102')
+calldata = abi.selector('handle(bytes)') + abi.word(32) + abi.bytes(payload)
+len(calldata)  # => 100
+```
+
+`abi.bytes` also accepts text and encodes its source bytes. With several arguments, calculate the offset from the size of the complete head. The existing 1,024-byte raw calldata limit still applies.
 
 ## Read an arbitrary method
 

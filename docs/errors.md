@@ -57,6 +57,7 @@ For a bytecode error, keep the original source and inputs. Repeat with `eval` to
 | 22 | Contract read failed | Check the chain, target code, selector, reply layout and forwarded gas |
 | 23 | Negative shift | Supply a nonnegative bit count |
 | 26 | Raw call unavailable | Run byte and raw-call programs through the [owner-controlled executor](raw-calls.md), not the shared interpreter |
+| 27 | Invalid hex input | Supply even-length hexadecimal digits to `bytes.from_hex` |
 
 `try_` forms of contract reads can recover from missing code, reverts, malformed replies and results outside the signed range. They still enforce input types and addresses. Always check the status before [unpacking the result](defi.md#handling-failures). An unsuccessful script cannot partially commit state.
 

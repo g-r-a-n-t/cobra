@@ -61,12 +61,19 @@ fn raw_abi() {
     raw_expect("abi.uint(abi.word(42), 0)", 42)
     raw_expect("abi.int(abi.word(-1), 0)", -1)
     raw_expect("abi.uint(abi.selector('get()') + abi.word(7), 4)", 7)
+    raw_expect("abi.uint(abi.bytes(bytes.from_hex('0102')), 0)", 2)
+    raw_expect("len(abi.bytes(bytes.from_hex('')))", 32)
+    raw_expect("len(abi.bytes('12345678901234567890123456789012'))", 64)
+    raw_expect("len(abi.bytes('123456789012345678901234567890123'))", 96)
+    raw_displays("abi.bytes('hi')[32:34]", "b'\\x68\\x69'")
+    raw_displays("abi.bytes('hi')[63] == bytes.from_hex('00')", "True")
 }
 
 #[test]
 fn raw_errors() {
-    raw_fails("bytes.from_hex('0')", ingot::DOMAIN)
-    raw_fails("bytes.from_hex('zz')", ingot::DOMAIN)
+    raw_fails("bytes.from_hex('0')", ingot::BAD_HEX)
+    raw_fails("bytes.from_hex('zz')", ingot::BAD_HEX)
+    raw_fails("abi.bytes(42)", ingot::TYPE_ERROR)
     raw_fails("abi.uint(bytes.from_hex('abcd'), 0)", ingot::DOMAIN)
     raw_fails("abi.uint(abi.word(-1), 0)", ingot::OVERFLOW)
     raw_fails("raw_call(1, 'not bytes')", ingot::TYPE_ERROR)
@@ -237,7 +244,8 @@ fn builtin_signatures() {
 
     // TRY_READ is limited to these v1 operations, including approved.
     // A high operand must not alias the low bits of the packed table.
-    for id in 0 .. 64 {
+    assert!(ingot::ethereum::arity(ingot::ethereum::ABI_BYTES) == 1)
+    for id in 0 .. ingot::ethereum::LAST_BUILTIN + 1 {
         let token = id == 9 || id == 10 || id == 12 || id == 13 || (id >= 21 && id <= 23)
         assert!(
             ingot::ethereum::protocol_read(id) == (token || (id >= 24 && id <= 44)),

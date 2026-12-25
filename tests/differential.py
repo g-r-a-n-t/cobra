@@ -379,6 +379,8 @@ def main():
     assert "line 2, column 6" in p.stderr and "negative shift count" in p.stderr
     p = invoke("-c", "x = 4\n3 // (x - 4)", ok=False)
     assert "line 2, column 3" in p.stderr and "ZeroDivisionError" in p.stderr
+    p = invoke("-c", "bytes.from_hex('zz')", ok=False)
+    assert "line 1, column 1" in p.stderr and "even-length hexadecimal input" in p.stderr
     assert "LimitError" in invoke("-c", "while True:\n    1", ok=False).stderr
     assert "LimitError" in invoke("-c", "1 if 0 else " * 17 + "42", ok=False).stderr
     p = invoke(stdin="items = [0, 1]\nxs = [i for i in items if i]\n"

@@ -41,6 +41,7 @@ pub const NEGATIVE_SHIFT: u8 = 23
 pub const TOO_FEW_VALUES: u8 = 24
 pub const TOO_MANY_VALUES: u8 = 25
 pub const CALL_FORBIDDEN: u8 = 26
+pub const BAD_HEX: u8 = 27
 pub const MAX_CALLS: usize = 16
 
 /// Only the host supplies these values. No account mutation capabilities.

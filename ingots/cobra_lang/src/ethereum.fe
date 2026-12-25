@@ -79,8 +79,9 @@ pub const ABI_SELECTOR: usize = 60
 pub const ABI_WORD: usize = 61
 pub const ABI_UINT: usize = 62
 pub const ABI_INT: usize = 63
+pub const ABI_BYTES: usize = 64
 
-pub const LAST_BUILTIN: usize = ABI_INT
+pub const LAST_BUILTIN: usize = ABI_BYTES
 pub const MAX_RAW_DATA: usize = 1024
 
 // Token, market and adapter messages use fixed selectors. The host
@@ -196,7 +197,7 @@ fn read_signature<M: MsgVariant<Sol>>() -> u256 uses (Reflect) {
     spec
 }
 
-const SIGNATURES: (u256, u256) uses (Reflect) = {
+const SIGNATURES: (u256, u256, u256) uses (Reflect) = {
     let allowance = read_signature<TokenRead::Allowance>()
     // The fourth argument to approved is compared locally with the full u256
     // allowance. Only the owner and spender go to the token contract.
@@ -270,10 +271,12 @@ const SIGNATURES: (u256, u256) uses (Reflect) = {
         (ABI_WORD, 1),
         (ABI_UINT, 2),
         (ABI_INT, 2),
+        (ABI_BYTES, 1),
     ]
-    assert!(LAST_BUILTIN < 64, "builtin table exceeds two words")
+    assert!(LAST_BUILTIN < 96, "builtin table exceeds three words")
     var low: u256 = 0
     var high: u256 = 0
+    var extra: u256 = 0
     for i in 0 .. LAST_BUILTIN + 1 {
         let (id, spec) = entries[i]
         assert!(id == i, "missing or reordered builtin")
@@ -283,15 +286,19 @@ const SIGNATURES: (u256, u256) uses (Reflect) = {
         )
         if id < 32 {
             low |= spec << ((8 * id) as u256)
-        } else {
+        } else if id < 64 {
             high |= spec << ((8 * (id - 32)) as u256)
+        } else {
+            extra |= spec << ((8 * (id - 64)) as u256)
         }
     }
-    (low, high)
+    (low, high, extra)
 }
 
 fn signature(_ id: usize) -> u256 {
-    let page = if id < 32 { SIGNATURES.0 } else { SIGNATURES.1 }
+    let page = if id < 32 {
+        SIGNATURES.0
+    } else if id < 64 { SIGNATURES.1 } else { SIGNATURES.2 }
     (page >> (((id & 31) as u256) << 3)) & 0xff
 }
 

@@ -237,6 +237,8 @@ msg RawTargetMessage {
     Fail -> u256,
     #[selector = sol("large()")]
     Large -> Bytes,
+    #[selector = sol("echo(bytes)")]
+    Echo { data: Bytes } -> Bytes,
 }
 
 contract RawTarget {
@@ -262,6 +264,9 @@ contract RawTarget {
                 data.push(42)
             }
             Bytes::from_payload(source: data.span())
+        }
+        Echo { data } -> Bytes {
+            data
         }
     }
 }
@@ -463,6 +468,38 @@ fn public_raw_reader() uses (evm: mut std::evm::Evm) {
         )
     let zero = format!("0")
     assert!(result.span() == zero.span())
+
+    let dynamic = format!(
+        "call = abi.selector('echo(bytes)') + abi.word(32) + abi.bytes('hi')\nok, data = raw_staticcall(msg.args[0], call)\nassert ok and abi.uint(data, 0) == 32\nassert abi.uint(data, 32) == 2 and data[64:66] == bytes.from_hex('6869')\n1",
+    )
+    let echoed: Bytes = evm
+        .call(
+            addr: reader,
+            gas: 12000000,
+            value: Wei::zero(),
+            message: ReadScript::EvalReprWithArgs {
+                source: Bytes::from_payload(source: dynamic.span()),
+                args: dyn_array_from([target.word().downcast_unchecked()]),
+            },
+        )
+    let one = format!("1")
+    assert!(echoed.span() == one.span())
+
+    let invalid_hex = format!("bytes.from_hex('zz')")
+    let invalid = evm
+        .try_call(
+            addr: reader,
+            gas: 12000000,
+            value: Wei::zero(),
+            message: ReadScript::EvalReprWithArgs {
+                source: Bytes::from_payload(source: invalid_hex.span()),
+                args: DynArray<i256>::empty(),
+            },
+        )
+    assert!(!invalid.success() && invalid.returndata_len() == 68)
+    assert!(
+        invalid.returndata().read_be<u256>(4) == cobra_lang::BAD_HEX as u256,
+    )
 
     let forbidden = evm
         .try_call(

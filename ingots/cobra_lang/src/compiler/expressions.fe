@@ -493,6 +493,7 @@ fn qualified_builtin(
             "word" => Some(eth::ABI_WORD),
             "uint" => Some(eth::ABI_UINT),
             "int" => Some(eth::ABI_INT),
+            "bytes" => Some(eth::ABI_BYTES),
             _ => None,
         },
         _ => None,

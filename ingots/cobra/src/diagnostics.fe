@@ -11,6 +11,9 @@ pub(ingot) fn message(_ code: u8) -> MemBuffer {
             "ValueError: expected a nonnegative amount or valid decimal scale",
         )
     }
+    if code == cobra_lang::BAD_HEX {
+        return format!("ValueError: expected even-length hexadecimal input")
+    }
     if code == cobra_lang::BAD_ADDRESS {
         return format!("ValueError: address must fit in 160 unsigned bits")
     }
