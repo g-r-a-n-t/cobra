@@ -68,7 +68,7 @@ pub fn compile(_ source: MemSpan) -> Result<Fault, Program> {
         offsets: MemVec::with_capacity(capacity),
     }
     c.lines(0)?
-    c.resolve_globals()
+    c.resolve_loads(0, c.pc(), false)
     if c.pc() == 0 {
         return Err(Fault { code: SYNTAX, at: 0 })
     }
@@ -167,15 +167,20 @@ impl Compiler {
         }
         None
     }
-    fn resolve_globals(mut self) {
-        for pc in 0 .. self.pc() {
+    // Function-local bindings and module globals share the same deferred
+    // name lookup. Local resolution leaves unmatched loads for the module pass.
+    fn resolve_loads(mut self, _ start: usize, _ end: usize, _ local: bool) {
+        for pc in start .. end {
             if self.code[pc * 3] == op::GLOBAL_LOAD {
                 let token = self.code.span().read_be<u16>(pc * 3 + 1) as usize
-                let slot = match self.lookup(self.tokens[token]) {
-                    Some(index) => index,
-                    None => NO_SLOT,
+                if let Some(slot) = self.lookup(self.tokens[token]) {
+                    if local {
+                        self.code[pc * 3] = op::LOAD
+                    }
+                    self.set_operand(pc, slot)
+                } else if !local {
+                    self.set_operand(pc, NO_SLOT)
                 }
-                self.set_operand(pc, slot)
             }
         }
     }

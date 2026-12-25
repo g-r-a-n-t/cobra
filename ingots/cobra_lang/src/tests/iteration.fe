@@ -14,6 +14,10 @@ fn range_bounds() {
 #[test]
 fn generator_reductions() {
     expect("sum(x * x for x in range(10) if x % 2)", 165)
+    expect(
+        "def odd_squares(limit):\n    return sum(i * i for i in range(limit) if i % 2)\nodd_squares(10)",
+        165,
+    )
     expect("x = 5\ny = sum(x for x in range(x))\nx + y", 15)
     expect("sum(sum(i+j for j in range(i)) for i in range(4))", 18)
     flag("any(x == 0 or 1 // x for x in range(3))", true)
