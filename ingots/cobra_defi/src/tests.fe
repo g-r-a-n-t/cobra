@@ -1,7 +1,7 @@
 #![cfg(target = "evm")]
 use std::abi::{Bytes, DynArray, dyn_array_from}
 use std::evm::{Address, Call, Ctx, Wei, erc20}
-use ingot::{CobraTrader, Trade, CobraExecutor, RawScript}
+use ingot::{CobraTrader, Trade, CobraExecutor, RawScript, CobraReader, ReadScript}
 use ingot::pair::{Factory, Exchange}
 use cobra_evm::{Cobra, CobraCompiler, Script}
 use cobra_lang::ethereum::TokenRead
@@ -440,5 +440,57 @@ fn raw_return_limit() uses (evm: mut std::evm::Evm) {
     assert!(!outcome.success() && outcome.returndata_len() == 68)
     assert!(
         outcome.returndata().read_be<u256>(4) == cobra_lang::LIMIT as u256,
+    )
+}
+
+#[test]
+fn public_raw_reader() uses (evm: mut std::evm::Evm) {
+    let target = evm.create2<RawTarget>(value: Wei::zero(), args: (), salt: 51)
+    let compiler = evm.create2<CobraCompiler>(value: Wei::zero(), args: (), salt: 52)
+    let reader = evm.create2<CobraReader>(value: Wei::zero(), args: (compiler,), salt: 53)
+    let source = format!(
+        "target = msg.args[0]\ndef read():\n    ok, data = raw_staticcall(target, abi.selector('get()'))\n    assert ok\n    return abi.uint(data, 0)\nread()",
+    )
+    let result: Bytes = evm
+        .call(
+            addr: reader,
+            gas: 12000000,
+            value: Wei::zero(),
+            message: ReadScript::EvalReprWithArgs {
+                source: Bytes::from_payload(source: source.span()),
+                args: dyn_array_from([target.word().downcast_unchecked()]),
+            },
+        )
+    let zero = format!("0")
+    assert!(result.span() == zero.span())
+
+    let forbidden = evm
+        .try_call(
+            addr: reader,
+            gas: 12000000,
+            value: Wei::zero(),
+            message: ReadScript::ExecuteReprWithArgs {
+                image: raw_image("raw_call(1, bytes.from_hex(''))"),
+                args: DynArray<i256>::empty(),
+            },
+        )
+    assert!(!forbidden.success() && forbidden.returndata_len() == 68)
+    assert!(
+        forbidden.returndata().read_be<u256>(4) == cobra_lang::CALL_FORBIDDEN as u256,
+    )
+
+    let oversized = evm
+        .try_call(
+            addr: reader,
+            gas: 12000000,
+            value: Wei::zero(),
+            message: ReadScript::ExecuteReprWithArgs {
+                image: raw_image("raw_staticcall(msg.args[0], abi.selector('large()'))"),
+                args: dyn_array_from([target.word().downcast_unchecked()]),
+            },
+        )
+    assert!(!oversized.success() && oversized.returndata_len() == 68)
+    assert!(
+        oversized.returndata().read_be<u256>(4) == cobra_lang::LIMIT as u256,
     )
 }

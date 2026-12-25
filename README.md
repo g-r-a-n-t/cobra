@@ -5,7 +5,7 @@
   </picture>
 </h1>
 
-**Cobra is a Python-like language for DeFi on the EVM.** Send a script as text and get the result in one Ethereum call. Both the compiler and interpreter are smart contracts written in [Fe](https://github.com/argotorg/fe). Once deployed, anyone can [run a script over RPC](docs/rpc.md) without installing a compiler. Scripts can inspect markets, calculate, and save caller-specific values. Optional owner-controlled contracts can [trade](docs/defi.md#trade-policies) or [send raw calls](docs/raw-calls.md).
+**Cobra is a Python-like language for DeFi on the EVM.** Send a script as text and get the result in one Ethereum call. Both the compiler and interpreter are smart contracts written in [Fe](https://github.com/argotorg/fe). Once deployed, anyone can [run a script over RPC](docs/rpc.md) without installing a compiler. Scripts can inspect markets, calculate, and save caller-specific values. The live reader supports arbitrary read-only contract calls with ABI calldata. Optional owner-controlled contracts can [trade](docs/defi.md#trade-policies) or [send raw calls](docs/raw-calls.md).
 
 **[Try the live playground](https://cobra-live-playground.urbansnapdragon1.chatgpt.site)** · [Playground guide](docs/playground.md) · [Start here](docs/quickstart.md) · [Language](docs/language.md) · [DeFi](docs/defi.md) · [Examples](docs/examples.md) · [All docs](docs/README.md)
 

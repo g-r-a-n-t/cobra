@@ -34,6 +34,17 @@ impl Compiler {
         self.emit(op::ENTRY, 0, name.at)
         self.suite(0)?
         self.emit(op::MISSING, 0, name.at)
+        // A binding anywhere in the function makes all reads of that name
+        // local, including reads that occur before the binding runs.
+        for pc in entry + 1 .. self.pc() {
+            if self.code[pc * 3] == op::GLOBAL_LOAD {
+                let token = self.code.span().read_be<u16>(pc * 3 + 1) as usize
+                if let Some(slot) = self.lookup(self.tokens[token]) {
+                    self.code[pc * 3] = op::LOAD
+                    self.set_operand(pc, slot)
+                }
+            }
+        }
         let layout = arity * 256 + self.names.len() - self.first
         self.set_operand(entry, layout)
         self.patch(entry - 1)

@@ -1,0 +1,103 @@
+#![cfg(target = "evm")]
+use std::abi::{Bytes, DynArray}
+use std::evm::{Address, Call, Ctx}
+use cobra_evm::{CobraError, CompilerApi}
+use cobra_lang::{Context, Fault, Prepared, DEFAULT_FUEL, MAX_ARGS}
+use cobra_lang::ethereum::{Query, RAW_STATICCALL, MAX_RAW_DATA}
+
+pub msg ReadScript {
+    #[selector = sol("evalReprWithArgs(bytes,int256[])")]
+    EvalReprWithArgs { source: Bytes, args: DynArray<i256> } -> Bytes,
+    #[selector = sol("executeReprWithArgs(bytes,int256[])")]
+    ExecuteReprWithArgs { image: Bytes, args: DynArray<i256> } -> Bytes,
+}
+
+fn query(_ q: Query) -> Result<Fault, MemBuffer>
+uses (ctx: Ctx, call: mut Call)
+{
+    if q.id < RAW_STATICCALL {
+        return cobra_evm::read(q)
+    }
+    if q.id != RAW_STATICCALL {
+        return Err(Fault { code: cobra_lang::CALL_FORBIDDEN, at: q.at })
+    }
+    var ret = MemBuffer::with_capacity(MAX_RAW_DATA)
+    let outcome = call
+        .raw_staticcall(
+            addr: Address::new(q.target),
+            gas: 2_000_000,
+            args: q.payload.span(),
+            ret: mut ret,
+        )
+    if outcome.returndata_len() > MAX_RAW_DATA as u256 {
+        return Err(Fault { code: cobra_lang::LIMIT, at: q.at })
+    }
+    var answer = MemBuffer::with_capacity(ret.len() + 1)
+    answer.push(if outcome.success() { 1 } else { 0 })
+    answer.extend_from(ret.span())
+    Ok(answer)
+}
+
+fn execute(_ image: MemSpan, _ args: MemSpan) -> Result<Fault, MemBuffer>
+uses (ctx: Ctx, call: mut Call)
+{
+    var work: Prepared = cobra_lang::prepare(image)?
+    let context = Context {
+        sender: ctx.caller().word().downcast_unchecked(),
+        address: ctx.address().word().downcast_unchecked(),
+    }
+    Ok(
+        cobra_lang::interpret_raw(mut work, context, DEFAULT_FUEL, args, query)?.display(),
+    )
+}
+
+fn inputs(_ args: DynArray<i256>) -> ref MemSpan {
+    if args.len() > MAX_ARGS {
+        revert_error(CobraError { code: cobra_lang::LIMIT, at: 0 })
+    }
+    args.encoded_span().tail(32)
+}
+
+fn mapped(_ packet: MemSpan, _ e: Fault) -> CobraError {
+    let index = 2 + (packet.read_be<u16>(0) as usize) + 2 * e.at
+    let at = if index + 2 <= packet.len() {
+        packet.read_be<u16>(index) as u256
+    } else {
+        0
+    }
+    CobraError { code: e.code, at }
+}
+
+pub contract CobraReader uses (ctx: Ctx, call: mut Call) {
+    mut compiler: Address,
+
+    init(target: Address) uses (mut compiler) { compiler = target }
+
+    recv ReadScript {
+        EvalReprWithArgs { source, args } -> Bytes
+        uses (compiler, ctx, mut call)
+        {
+            let input = inputs(args)
+            let packet = call
+                .static(
+                    addr: compiler,
+                    gas: ctx.gas(),
+                    message: CompilerApi::Assemble { source },
+                )
+            let data = packet.span()
+            let image = data.slice(offset: 2, len: data.read_be<u16>(0) as usize)
+            match execute(image, input) {
+                Ok(text) => Bytes::from_payload(source: text.span()),
+                Err(e) => revert_error(mapped(data, e)),
+            }
+        }
+        ExecuteReprWithArgs { image, args } -> Bytes
+        uses (ctx, mut call)
+        {
+            match execute(image.span(), inputs(args)) {
+                Ok(text) => Bytes::from_payload(source: text.span()),
+                Err(e) => revert_error(CobraError { code: e.code, at: e.at as u256 }),
+            }
+        }
+    }
+}

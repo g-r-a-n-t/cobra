@@ -11,7 +11,7 @@ Cobra runs small Python-like programs on the Ethereum Virtual Machine. A script 
 | I want to… | Start with | What I need |
 | --- | --- | --- |
 | Run and edit examples offline | [Browser playground](playground.md) | A built HTML file and a browser |
-| Read live mainnet state and share a script | [Live playground](playground.md#read-ethereum-now) | A browser and an RPC that supports state overrides |
+| Read live mainnet state, including arbitrary ABI methods, and share a script | [Live playground](playground.md#read-ethereum-now) | A browser and an RPC that supports state overrides |
 | Try syntax, formulas or functions | [Native shell](development.md#interactive-shell) | A local build of the CLI |
 | Read a real vault or quote a swap today | [Ethereum fork](quickstart.md#read-a-real-vault) | Fe, Anvil, Python 3 and an RPC endpoint |
 | Send source to an existing interpreter | [Call Cobra over RPC](rpc.md) | Its address and an RPC endpoint on the same chain |
@@ -26,7 +26,7 @@ The project has no public contract deployment yet. The live playground uses temp
 - [Language](language.md) covers values, arithmetic, control flow, comprehensions, functions and differences from Python.
 - [Ethereum](ethereum.md) covers addresses, token and NFT balances, allowances, amounts and time.
 - [DeFi](defi.md) covers vaults, feeds, Aave, Uniswap, rounding, adapters and the optional trade executor.
-- [Raw calls](raw-calls.md) covers binary calldata, ABI helpers and the owner-controlled executor.
+- [Raw calls](raw-calls.md) covers binary calldata, ABI helpers, the public reader and owner-controlled executor.
 - [Examples](examples.md) pairs runnable programs with inputs, results and explanations.
 - [EF tracked holdings](ef-holdings.md) explains a mainnet treasury valuation script and its beacon input.
 

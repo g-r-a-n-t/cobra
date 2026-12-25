@@ -2,7 +2,7 @@
 
 # Raw contract calls
 
-The optional [CobraExecutor](../ingots/cobra_defi/src/raw_executor.fe) runs a precompiled Cobra script and lets it call any EVM address with arbitrary binary calldata. Deploy one executor per owner. Only its deployer can run scripts. The target sees the executor as `msg.sender`, so send tokens to that executor or grant allowances to its address when a protocol requires them. A shared Cobra interpreter rejects these byte and raw-call extensions with error 26.
+The public [CobraReader](../ingots/cobra_defi/src/raw_reader.fe) lets anyone run a read-only source script with arbitrary binary calldata through `raw_staticcall`. The live browser playground temporarily installs this reader in its RPC simulation. The optional [CobraExecutor](../ingots/cobra_defi/src/raw_executor.fe) runs a precompiled script that can also use `raw_call` to change state. Deploy one executor per owner. Only its deployer can run scripts. The target sees the executor as `msg.sender`, so send tokens to that executor or grant allowances to its address when a protocol requires them. The core Cobra interpreter rejects bytes and raw-call extensions with error 26.
 
 This executor is experimental and unaudited. Test scripts and target contracts on a local EVM before funding an executor. The owner can run any script, including one that transfers all assets held by the executor. Never grant an allowance to the shared Cobra interpreter for this purpose.
 
@@ -30,7 +30,11 @@ The executor reports `CobraRawError(uint8 code,uint256 at)` with a zero-based by
 
 Bytes support length, indexing, slicing, equality, membership and concatenation. Indexing returns one byte as `bytes`; display escapes every byte as `b'\x..'`. Use `address(x)` before encoding an address. `abi.selector` hashes its input verbatim, so spell the canonical ABI signature exactly.
 
-`raw_staticcall(target, data)` and `raw_call(target, data)` return `(success, returndata)` with binary `returndata`. Both accept a target address and at most 1,024 calldata bytes, forward up to 2,000,000 gas, and preserve up to 1,024 return or revert bytes. A longer return causes a resource error and reverts the entire transaction. `raw_call` sends zero ETH. The native CLI can build and inspect bytes, while raw EVM calls need the executor.
+`raw_staticcall(target, data)` and `raw_call(target, data)` return `(success, returndata)` with binary `returndata`. Both accept a target address and at most 1,024 calldata bytes, forward up to 2,000,000 gas, and preserve up to 1,024 return or revert bytes. A longer return causes a resource error and reverts the entire transaction. `raw_call` sends zero ETH. The native CLI can build and inspect bytes; EVM reads use `CobraReader`, while state-changing calls require `CobraExecutor`.
+
+## Read an arbitrary method
+
+The [V3 pool example](../examples/live_pool_tick_spacing.cobra) runs in the playground's **Live Ethereum** mode. It builds the selector for `tickSpacing()` and decodes the signed ABI word returned by the pool. No owned executor or transaction is needed. `CobraReader` exposes `evalReprWithArgs(bytes,int256[])` for source scripts and `executeReprWithArgs(bytes,int256[])` for compiled images. It rejects `raw_call` with error 26. Its own `raw_staticcall` is an EVM static call, so the callee cannot modify state during that call.
 
 ## Transfer a token
 

@@ -1,7 +1,7 @@
 # The adjacent development build is optional. Override with make FE=/path/to/fe.
 FE ?= $(if $(wildcard ../fe-cobra-toolchain/target/release/fe),../fe-cobra-toolchain/target/release/fe,fe)
 ANVIL ?= $(if $(wildcard $(HOME)/.local/bin/anvil),$(HOME)/.local/bin/anvil,anvil)
-.PHONY: all native evm defi test compare check fork hardening costs
+.PHONY: all native evm defi reader test compare check fork hardening costs
 
 all: native evm defi
 
@@ -18,6 +18,10 @@ defi:
 	$(FE) build -O s --contract CobraVaultAdapter --emit bytecode,runtime-bytecode,abi,sizes --out-dir out/evm cobra_defi
 	$(FE) build -O s --contract CobraTrader --emit bytecode,runtime-bytecode,abi,sizes --out-dir out/evm cobra_defi
 	$(FE) build -O s --contract CobraExecutor --emit bytecode,runtime-bytecode,abi,sizes --out-dir out/evm cobra_defi
+	$(FE) build -O s --contract CobraReader --emit bytecode,runtime-bytecode,abi,sizes --out-dir out/evm cobra_defi
+
+reader:
+	$(FE) build -O s --contract CobraReader --emit bytecode,runtime-bytecode,abi,sizes --out-dir out/evm cobra_defi
 
 check:
 	$(FE) fmt --check ingots
@@ -41,7 +45,7 @@ fork: all
 # Build a single, offline browser file. Node is only needed to package it.
 .PHONY: playground
 playground: private export PATH := $(PATH):$(HOME)/.local/bin
-playground: evm
+playground: evm reader
 	npm --prefix playground ci --ignore-scripts --no-fund --no-audit
 	npm --prefix playground test
 	npm --prefix playground run build

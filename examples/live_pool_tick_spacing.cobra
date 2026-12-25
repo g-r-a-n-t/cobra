@@ -1,0 +1,9 @@
+# Read a V3 pool method outside Cobra's built-in protocol helpers.
+pool = 0x88e6a0c2ddd26feeb64f039a2c41296fcb3f5640
+
+def tick_spacing():
+    ok, data = raw_staticcall(pool, abi.selector('tickSpacing()'))
+    assert ok
+    return abi.int(data, 0)
+
+{'pool': hex_address(pool), 'tick_spacing': tick_spacing()}

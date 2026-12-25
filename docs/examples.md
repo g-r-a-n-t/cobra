@@ -26,6 +26,7 @@ Choose a program and open the source. Each file stands alone. Run local examples
 | Script | Inputs |
 | --- | --- |
 | [USDC supply now](../examples/live_usdc.cobra) | None. The browser playground reads real mainnet supply and block number |
+| [V3 pool raw read](../examples/live_pool_tick_spacing.cobra) | None. Uses `abi.selector` and `raw_staticcall` to read a pool method outside the built-in helpers |
 | [EF tracked holdings](../examples/ef_tracked_holdings.cobra) | Optional tracked validator balance in wei; see the [valuation guide](ef-holdings.md) |
 | [Vault to WETH](../examples/vault_to_weth.cobra) | Mainnet addresses are in the file. Change the holder to explore |
 | [DeFi portfolio](../examples/defi_portfolio.cobra) | Owner, token, vault, feed, Aave pool, maximum feed age |

@@ -126,8 +126,16 @@ impl Compiler {
         let scope = t.word()
         if self.kind() != lex::DOT
             || (scope != "state" && property(self.tokens[self.pos + 1].word()).is_some()) {
-            let slot = self.slot(t)?
-            self.emit(op::LOAD, slot, t.at)
+            if self.inside {
+                if let Some(slot) = self.lookup(t) {
+                    self.emit(op::LOAD, slot, t.at)
+                } else {
+                    self.emit(op::GLOBAL_LOAD, self.pos - 1, t.at)
+                }
+            } else {
+                let slot = self.slot(t)?
+                self.emit(op::LOAD, slot, t.at)
+            }
             return Ok(())
         }
         self.pos += 1

@@ -75,3 +75,4 @@ pub const ITEMS: u8 = 65
 pub const ARGS: u8 = 66
 // Same signature as BUILTIN, restricted to fixed protocol reads.
 pub const TRY_READ: u8 = 67
+pub const GLOBAL_LOAD: u8 = 68

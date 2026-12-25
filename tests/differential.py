@@ -398,6 +398,8 @@ def main():
                      "if True:\n    a = 0\n    assert False\n\n"
                      "square(a)\n.reset\na\n.quit\n")
     assert "36\n" in p.stdout and "AssertionError" in p.stderr and "NameError" in p.stderr
+    p = invoke(stdin="def read():\n    return later\n\nlater = 42\nread()\n.quit\n")
+    assert "42\n" in p.stdout and not p.stderr, p
     p = invoke(stdin="if '#' in 'C#':  # suite\n    ['ok']\n\n.quit\n")
     assert "['ok']\n" in p.stdout and not p.stderr, p
     assert invoke("examples/scores.cobra").stdout == "['Ada', 'Sol']\n"

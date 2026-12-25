@@ -67,11 +67,11 @@ function cobraError(error, source) {
 }
 
 export function stateOverrides(contracts) {
-  for (const code of [contracts.interpreter, contracts.compiler]) {
+  for (const code of [contracts.reader, contracts.compiler]) {
     if (!/^0x(?:[0-9a-f]{2})+$/i.test(code)) throw Error('Invalid bundled Cobra runtime.')
   }
   return {
-    [INTERPRETER]: { code: contracts.interpreter, stateDiff: { [SLOT_ZERO]: '0x' + word(BigInt(COMPILER)) } },
+    [INTERPRETER]: { code: contracts.reader, stateDiff: { [SLOT_ZERO]: '0x' + word(BigInt(COMPILER)) } },
     [COMPILER]: { code: contracts.compiler },
   }
 }

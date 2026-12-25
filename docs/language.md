@@ -266,7 +266,7 @@ total, found
 
 ## Functions
 
-Define functions at the top level with `def`. Pass arguments by position. Each invocation gets fresh locals and needs an explicit return on every path it takes. Functions can call themselves and functions defined earlier. They see their parameters, local bindings, built-ins, context and shared state. Pass module-level values as arguments.
+Define functions at the top level with `def`. Pass arguments by position. Each invocation gets fresh locals and needs an explicit return on every path it takes. Functions can call themselves and functions defined earlier. They see their parameters, local bindings, built-ins, context, shared state and module-level values. A module value is read when the function runs, so its binding can appear after the function definition. A name assigned anywhere in the function is local throughout that function.
 
 ```python
 def after_fee(gross, rate):

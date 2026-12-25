@@ -68,6 +68,7 @@ pub fn compile(_ source: MemSpan) -> Result<Fault, Program> {
         offsets: MemVec::with_capacity(capacity),
     }
     c.lines(0)?
+    c.resolve_globals()
     if c.pc() == 0 {
         return Err(Fault { code: SYNTAX, at: 0 })
     }
@@ -147,18 +148,36 @@ impl Compiler {
         Ok(slot)
     }
     fn slot(mut self, _ t: Token) -> Result<Fault, usize> {
+        if let Some(index) = self.lookup(t) {
+            return Ok(index)
+        }
+        // A read from an uninitialized slot fails only if it actually runs.
+        // False and undefined_name must short-circuit without a name error.
+        self.allocate(t)
+    }
+    fn lookup(self, _ t: Token) -> Option<usize> {
         let name = self.source.slice(offset: t.at, len: t.end - t.at)
         var i = self.names.len()
         while i > self.first {
             i -= 1
             let other = self.names[i]
             if name == self.source.slice(offset: other.at, len: other.end - other.at) {
-                return Ok(i - self.first)
+                return Some(i - self.first)
             }
         }
-        // A read from an uninitialized slot fails only if it actually runs.
-        // False and undefined_name must short-circuit without a name error.
-        self.allocate(t)
+        None
+    }
+    fn resolve_globals(mut self) {
+        for pc in 0 .. self.pc() {
+            if self.code[pc * 3] == op::GLOBAL_LOAD {
+                let token = self.code.span().read_be<u16>(pc * 3 + 1) as usize
+                let slot = match self.lookup(self.tokens[token]) {
+                    Some(index) => index,
+                    None => NO_SLOT,
+                }
+                self.set_operand(pc, slot)
+            }
+        }
     }
     fn pc(self) -> usize {
         self.offsets.len()

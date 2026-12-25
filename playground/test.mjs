@@ -61,6 +61,7 @@ test('live RPC encodes Cobra and pins one block for the result', async () => {
   assert.equal(calls[2][1][0].from, '0x' + '0'.repeat(37) + 'abc')
   assert.equal(calls[2][1][0].data, encodeEval('40 + msg.args[0]', '2'))
   assert.deepEqual(calls[2][1][2], stateOverrides(contracts))
+  assert.equal(calls[2][1][2]['0x' + '12'.repeat(20)].code, contracts.reader)
   assert.equal(decodeOutput(response), '42')
   assert.equal(blockTag(''), 'latest')
   assert.equal(caller(''), '0x' + '0'.repeat(40))

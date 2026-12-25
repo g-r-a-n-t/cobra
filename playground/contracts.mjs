@@ -6,4 +6,5 @@ function runtime(name) {
   return '0x' + hex
 }
 
-export const contracts = { compiler: runtime('CobraCompiler'), interpreter: runtime('Cobra') }
+export const contracts = { compiler: runtime('CobraCompiler'), interpreter: runtime('Cobra'),
+  reader: runtime('CobraReader') }

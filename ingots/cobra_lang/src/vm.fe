@@ -204,7 +204,15 @@ uses F::E
         pc += 1
         let bad = Fault { code: BYTECODE, at }
         let type_error = Fault { code: TYPE_ERROR, at }
-        if tag >= op::LOAD && tag <= op::ADVANCE {
+        if tag == op::GLOBAL_LOAD {
+            if arg == MAX_SLOTS {
+                return Err(Fault { code: NAME, at })
+            }
+            if locals[arg].kind == NONE {
+                return Err(Fault { code: NAME, at })
+            }
+            stack.push(locals[arg])
+        } else if tag >= op::LOAD && tag <= op::ADVANCE {
             let unknown = Fault { code: NAME, at }
             let slot = base + arg
             let last = if tag >= op::MORE { slot + 2 } else { slot }
