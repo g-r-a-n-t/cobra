@@ -50,4 +50,6 @@ export const examples = [
   sample('minimum', 'Arguments', 'ListOrdered', '2000, 50', 'Quote in base units, then tolerance in basis points.'),
   sample('live_usdc', 'USDC supply now', 'Radio', '',
     'The block and USDC supply update when you run on latest.', 'live'),
+  sample('ef_tracked_holdings', 'EF tracked holdings', 'Wallet', '',
+    'Execution-layer value. Supply the 34 tracked validators’ total balance in wei to include staking.', 'live'),
 ]

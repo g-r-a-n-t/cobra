@@ -26,6 +26,7 @@ Choose a program and open the source. Each file stands alone. Run local examples
 | Script | Inputs |
 | --- | --- |
 | [USDC supply now](../examples/live_usdc.cobra) | None. The browser playground reads real mainnet supply and block number |
+| [EF tracked holdings](../examples/ef_tracked_holdings.cobra) | Optional tracked validator balance in wei; see the [valuation guide](ef-holdings.md) |
 | [Vault to WETH](../examples/vault_to_weth.cobra) | Mainnet addresses are in the file. Change the holder to explore |
 | [DeFi portfolio](../examples/defi_portfolio.cobra) | Owner, token, vault, feed, Aave pool, maximum feed age |
 | [Best V2 route](../examples/best_route.cobra) | Input, intermediate and output tokens, three pairs and a raw amount |

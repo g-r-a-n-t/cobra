@@ -26,6 +26,7 @@ The project has no public contract deployment yet. The live playground uses temp
 - [Ethereum](ethereum.md) covers addresses, token and NFT balances, allowances, amounts and time.
 - [DeFi](defi.md) covers vaults, feeds, Aave, Uniswap, rounding, adapters and the optional trade executor.
 - [Examples](examples.md) pairs runnable programs with inputs, results and explanations.
+- [EF tracked holdings](ef-holdings.md) explains a mainnet treasury valuation script and its beacon input.
 
 ## Integrate and troubleshoot
 
