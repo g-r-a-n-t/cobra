@@ -50,6 +50,13 @@ playground: evm reader
 	npm --prefix playground test
 	npm --prefix playground run build
 
+# Copy the self-contained page to a root suitable for the gh-pages branch.
+.PHONY: pages
+pages: playground
+	mkdir -p out/pages
+	cp out/cobra-playground.html out/pages/index.html
+	touch out/pages/.nojekyll
+
 # Explicit, deterministic stress checks. Keep them outside the quick test gate.
 hardening: all
 	ANVIL="$(ANVIL)" python3 -B tests/randomized.py --count 500

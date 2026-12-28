@@ -1,6 +1,6 @@
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
-export const HOSTED_PLAYGROUND = 'https://cobra-live-playground.urbansnapdragon1.chatgpt.site/'
+export const HOSTED_PLAYGROUND = 'https://g-r-a-n-t.github.io/cobra/'
 
 function base64url(bytes) {
   let binary = ''

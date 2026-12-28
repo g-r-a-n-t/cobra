@@ -2,7 +2,7 @@
 
 # Browser playground
 
-Open `cobra-playground.html` in a browser. The file includes the Cobra compiler, interpreter, editor and sample contracts. Local examples run offline without a wallet, RPC endpoint or local Fe installation. **Live Ethereum** reads real mainnet state through an RPC endpoint. If you have the repository instead of the HTML file, [build it once](#build-the-file).
+Open the [GitHub Pages playground](https://g-r-a-n-t.github.io/cobra/) or `cobra-playground.html` in a browser. The page includes the Cobra compiler, interpreter, editor and sample contracts. Local examples run offline without a wallet, RPC endpoint or local Fe installation. **Live Ethereum** reads real mainnet state through an RPC endpoint. If you have the repository instead of the HTML file, [build it once](#build-the-file).
 
 ## Read Ethereum now
 
@@ -14,7 +14,7 @@ Choose **USDC in V3 pools** to sum USDC held by 16 selected V3 pools at one bloc
 
 The playground sends your source and arguments to the selected RPC in an `eth_call`. It inserts the bundled Cobra reader and compiler runtimes as temporary code for that call; no Cobra deployment, gas payment, signature or transaction is needed. A custom caller address changes `msg.sender` for the simulation; it does not give the script that account's signing authority. Enter a decimal block number to pin a read, or leave it blank for the latest block. The call uses the selected block's hash so its displayed hash identifies the state used, even if a reorganization occurs between the block lookup and the call.
 
-**Copy share link** puts the script, arguments, mode, caller and optional block number in the URL fragment. The RPC URL and wallet are excluded. From a downloaded HTML file, the link points to the [hosted playground](https://cobra-live-playground.urbansnapdragon1.chatgpt.site/) so another person can open it; the hosted version may not yet support features added to your local build. Use **Copy code** or **Download script** to share an exact local-only program. A recipient opening a live link uses PublicNode by default and can select another endpoint. **Create tiny link** opens is.gd with the hosted URL ready to shorten. Anyone with a shared link can read its source and arguments. Use a trusted RPC for private scripts; the selected RPC receives their contents when you run them.
+**Copy share link** puts the script, arguments, mode, caller and optional block number in the URL fragment. GitHub Pages hosts the playground; the script stays in the link and does not require a GitHub file or account. The RPC URL and wallet are excluded. From a downloaded HTML file, the link points to the [hosted playground](https://g-r-a-n-t.github.io/cobra/) so another person can open it; a newer local build may support features the hosted version does not yet have. Use **Copy code** or **Download script** to share an exact local-only program. A recipient opening a live link uses PublicNode by default and can select another endpoint. **Create tiny link** opens is.gd with the hosted URL ready to shorten. Anyone with a shared link can read its source and arguments. Shortening a link sends its contents to is.gd. Use a trusted RPC for private scripts; the selected RPC receives their contents when you run them.
 
 **EF tracked holdings** reads five attributed wallets and their identified lending and vault claims, then returns one formatted USD total. With empty Arguments it includes only execution-layer gross value. To include the 34 tracked validators, supply their total beacon balance in wei. The [valuation guide](ef-holdings.md) has a runner that fetches those balances, chooses the matching finalized execution block and prints the total alone.
 
@@ -52,3 +52,7 @@ The displayed gas covers the two local EVM calls. The figures exclude deployment
 Use the [Fe toolchain](development.md), Node.js 22 or newer and npm. From the repository root run `make playground`. This builds the compiler, core interpreter and read-only reader, installs locked dependencies inside `playground/`, runs the [playground tests](../playground/test.mjs) and generates `out/cobra-playground.html`. Packaging needs access to npm or a populated cache.
 
 You can copy the single HTML file to another machine or serve it as a static page. Fonts, artwork, licenses and both runtimes are embedded. The bundled editor keeps scripts in memory. Live reads and external documentation links need internet access.
+
+## Publish on GitHub Pages
+
+Run `make pages` to build and test the playground and place `index.html` and `.nojekyll` in `out/pages/`. Publish those two files from the root of this repository's `gh-pages` branch, with **Settings → Pages → Deploy from a branch → gh-pages / (root)**. A pushed page opens at `https://g-r-a-n-t.github.io/cobra/`. The script is encoded in the share link's fragment, so publishing a new page never requires uploading individual scripts.

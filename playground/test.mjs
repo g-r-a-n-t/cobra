@@ -41,6 +41,8 @@ test('share links preserve source, arguments and live context', () => {
   assert.deepEqual(readShare(new URL(link).hash), { v: 1, ...payload })
   const localLink = shareURL('file:///home/grant/out/cobra-playground.html', payload)
   assert.equal(localLink.startsWith(HOSTED_PLAYGROUND + '#cobra='), true)
+  assert.equal(new URL(localLink).host, 'g-r-a-n-t.github.io')
+  assert.equal(new URL(localLink).pathname, '/cobra/')
   assert.deepEqual(readShare(new URL(localLink).hash), { v: 1, ...payload })
   assert.equal(readShare('#other'), null)
   assert.throws(() => readShare('#cobra=bad!'), /Invalid share link/)
