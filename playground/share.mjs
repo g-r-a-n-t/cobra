@@ -23,6 +23,7 @@ export function shareURL(base, { source, args = '', mode = 'local', from = '', b
   const payload = { v: 1, source, args, mode, from, block }
   const baseURL = new URL(base)
   const url = baseURL.protocol === 'https:' ? baseURL : new URL(HOSTED_PLAYGROUND)
+  url.searchParams.delete('doc')
   url.hash = 'cobra=' + base64url(encoder.encode(JSON.stringify(payload)))
   return url.href
 }

@@ -5,8 +5,32 @@ import { examples } from './examples.mjs'
 import { run } from './runtime.mjs'
 import { runLive, encodeEval, decodeOutput, stateOverrides, caller, blockTag } from './live.mjs'
 import { shareURL, readShare, HOSTED_PLAYGROUND } from './share.mjs'
+import { documentation } from './documentation.mjs'
+import { readdirSync } from 'node:fs'
 
 const execute = (source, args = '') => run(contracts, source, args)
+
+test('offline documentation includes every guide, example and working internal section link', () => {
+  const { menu, pages } = documentation()
+  const guides = readdirSync('../docs').filter(name => name.endsWith('.md'))
+  const sources = readdirSync('../examples').filter(name => name.endsWith('.cobra'))
+  assert.deepEqual(menu.map(([, path]) => path).sort(), guides.map(name => 'docs/' + name).sort())
+  assert.deepEqual(Object.keys(pages).sort(), [
+    ...guides.map(name => 'docs/' + name), ...sources.map(name => 'examples/' + name),
+  ].sort())
+  let links = 0
+  for (const [path, html] of Object.entries(pages)) {
+    for (const match of html.matchAll(/<a [^>]*data-doc="([^"]+)" data-section="([^"]*)"/g)) {
+      assert.ok(pages[match[1]], path + ': missing ' + match[1])
+      if (match[2]) assert.ok(pages[match[1]].includes('id="' + match[2] + '"'),
+        path + ': missing section ' + match[1] + '#' + match[2])
+      links++
+    }
+  }
+  assert.ok(links > 100)
+  assert.match(pages['docs/language.md'], /The Cobra language/)
+  assert.doesNotMatch(Object.values(pages).join('\n'), /ethereum foundation|foundationtipjar|ef holdings/i)
+})
 
 const answers = {
   account_snapshot: "{'address': '0x0000000000000000000000000000000000001001', 'ether': '0.000000000000000000', 'has_code': True, 'block': 1}",
@@ -73,6 +97,7 @@ test('share links preserve source, arguments and live context', () => {
   const link = shareURL('https://cobra.example/playground#old', payload)
   assert.equal(link.startsWith('https://cobra.example/playground#cobra='), true)
   assert.deepEqual(readShare(new URL(link).hash), { v: 1, ...payload })
+  assert.equal(new URL(shareURL('https://cobra.example/?doc=docs%2Flanguage.md', payload)).search, '')
   const localLink = shareURL('file:///home/grant/out/cobra-playground.html', payload)
   assert.equal(localLink.startsWith(HOSTED_PLAYGROUND + '#cobra='), true)
   assert.equal(new URL(localLink).host, 'g-r-a-n-t.github.io')

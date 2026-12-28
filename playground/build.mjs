@@ -3,6 +3,7 @@ import { build } from 'esbuild'
 import { icons } from 'lucide'
 import { contracts } from './contracts.mjs'
 import { examples } from './examples.mjs'
+import { documentation } from './documentation.mjs'
 
 const read = path => readFileSync(path, 'utf8')
 const url = (path, type) => 'data:' + type + ';base64,' + readFileSync(path).toString('base64')
@@ -36,7 +37,9 @@ async function bundle(entry, values) {
 }
 
 const worker = await bundle('worker.mjs', {})
-const script = await bundle('app.mjs', { WORKER_SOURCE: worker, EXAMPLES: examples, CONTRACTS: contracts })
+const { menu: docMenu, pages: docPages } = documentation()
+const script = await bundle('app.mjs', { WORKER_SOURCE: worker, EXAMPLES: examples,
+  CONTRACTS: contracts, DOC_PAGES: docPages })
 const lock = JSON.parse(read('package-lock.json'))
 const licenses = ['Cobra\nhttps://github.com/g-r-a-n-t/cobra\n' + read('../LICENSE')]
 for (const name of [...packages].sort()) {
@@ -55,6 +58,7 @@ const fields = {
   read: examples.filter(item => item.network !== 'live' && item.section === 'read').map(button).join(''),
   markets: examples.filter(item => item.network !== 'live' && item.section === 'markets').map(button).join(''),
   language: examples.filter(item => item.network !== 'live' && item.section === 'language').map(button).join(''),
+  docmenu: docMenu.map(([title, path]) => '<button type="button" data-doc="' + path + '">' + escape(title) + '</button>').join(''),
   licenses: escape(licenses.join('\n\n')),
   script: script.replace(/<\/script/gi, '<\\/script'),
 }

@@ -96,8 +96,33 @@ function menu(open) {
 }
 $('menu').onclick = () => menu(true)
 $('scrim').onclick = $('close-menu').onclick = () => menu(false)
+let currentDoc = 'docs/README.md'
+function showDoc(page = currentDoc, section = '') {
+  if (!Object.hasOwn(DOC_PAGES, page)) return
+  currentDoc = page
+  $('docs-content').innerHTML = DOC_PAGES[page]
+  for (const button of document.querySelectorAll('.docs-menu button')) {
+    button.setAttribute('aria-current', String(button.dataset.doc === page))
+  }
+  $('docs-content').scrollTop = 0
+  if (!$('documentation').open) $('documentation').showModal()
+  if (section) $('docs-content').querySelector('[id="' + CSS.escape(section) + '"]')?.scrollIntoView()
+  menu(false)
+}
+$('documentation').addEventListener('click', event => {
+  const link = event.target.closest('[data-doc]')
+  if (!link) return
+  event.preventDefault()
+  showDoc(link.dataset.doc, link.dataset.section || '')
+})
 for (const button of document.querySelectorAll('[data-open]')) {
-  button.onclick = () => $(button.dataset.open).showModal()
+  button.onclick = () => button.dataset.open === 'documentation'
+    ? showDoc() : $(button.dataset.open).showModal()
+}
+const requestedDoc = new URLSearchParams(location.search).get('doc')
+if (requestedDoc && Object.hasOwn(DOC_PAGES, requestedDoc)) {
+  const section = location.hash.startsWith('#cobra=') ? '' : decodeURIComponent(location.hash.slice(1))
+  showDoc(requestedDoc, section)
 }
 if (/Mac|iPhone|iPad/.test(navigator.platform)) $('run').querySelector('kbd').textContent = '⌘ ↵'
 

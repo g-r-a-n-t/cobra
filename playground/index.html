@@ -17,7 +17,7 @@
   <div class="fill"></div>
   <button id="network" aria-label="Execution mode" class="subtle" data-open="connection"><i class="light"></i><span id="network-label">Local EVM</span> {{ChevronDown}}</button>
   <span class="divider"></span>
-  <button data-open="guide" class="subtle" aria-label="Quick reference">{{BookOpen}}<span>Quick reference</span></button>
+  <button data-open="documentation" class="subtle" aria-label="Documentation">{{BookOpen}}<span>Documentation</span></button>
   <button id="run" class="run">{{Play}}<span>Run</span><kbd>Ctrl ↵</kbd></button>
 </header>
 
@@ -40,9 +40,7 @@
       <button data-script="scratch" class="example">{{SquarePen}}Scratchpad</button>
     </div>
     <div class="nav-bottom">
-      <a href="https://github.com/g-r-a-n-t/cobra/tree/main/docs" target="_blank" rel="noopener noreferrer">
-        {{BookOpenText}} Documentation {{ArrowUpRight}}
-      </a>
+      <button data-open="documentation" type="button">{{BookOpenText}} Documentation {{ArrowRight}}</button>
     </div>
   </nav>
 
@@ -162,28 +160,12 @@
   <h3>Context</h3>
   <p>Chain 31337, block 1, timestamp 1700000000. Base fee 1 gwei, gas price 2 gwei. The sender is <code>0xcafe</code> with 3 ETH. Cobra runs at <code>0xc002</code>.</p>
 </dialog>
-<dialog id="guide">
-  <form method="dialog"><h2>Quick reference</h2><button class="icon" aria-label="Close">{{X}}</button></form>
-  <p>The last expression is the result. Use spaces to indent blocks. Ctrl or ⌘ + Enter runs your code. Every run starts with empty state.</p>
-  <h3>Collections and functions</h3>
-  <pre>def double(x):
-    return 2 * x
-
-[double(i) for i in range(3)]</pre>
-  <h3>Arguments and checks</h3>
-  <p>Enter <code>12, 19, 16</code> in Arguments and try this script.</p>
-  <pre>values = msg.args
-assert len(values) &gt; 0
-sum(values) // len(values)</pre>
-  <h3>Read an account</h3>
-  <pre>account = address(msg.args[0])
-account.balance, account.has_code</pre>
-  <h3>Exact amounts</h3>
-  <pre>amount = units('12.50', 6)
-format_units(amount, 6)  # '12.500000'
-min_out(2_000, 50)       # 1990</pre>
-  <p>Numbers are signed 256-bit integers. Use <code>//</code> for division. Each script has 4,096 source bytes and 10,000 VM steps.</p>
-  <a href="https://github.com/g-r-a-n-t/cobra/blob/main/docs/language.md" target="_blank" rel="noopener noreferrer">Full language reference {{ArrowUpRight}}</a>
+<dialog id="documentation" aria-label="Cobra documentation">
+  <form method="dialog" class="docs-header"><h2>Documentation</h2><button class="icon" aria-label="Close">{{X}}</button></form>
+  <div class="docs-layout">
+    <div class="docs-menu" aria-label="Documentation sections">{{docmenu}}</div>
+    <article id="docs-content" class="docs-content"></article>
+  </div>
 </dialog>
 <dialog id="about">
   <form method="dialog"><h2>About Cobra</h2><button class="icon" aria-label="Close">{{X}}</button></form>

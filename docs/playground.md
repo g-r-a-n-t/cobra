@@ -54,7 +54,7 @@ The displayed gas covers the two local EVM calls. The figures exclude deployment
 
 Use the [Fe toolchain](development.md), Node.js 22 or newer and npm. From the repository root run `make playground`. This builds the compiler, core interpreter and read-only reader, installs locked dependencies inside `playground/`, runs the [playground tests](../playground/test.mjs) and generates `out/cobra-playground.html`. The playground bundles the compiler and reader. Packaging needs access to npm or a populated cache.
 
-You can copy the single HTML file to another machine or serve it as a static page. Fonts, artwork, licenses and both runtimes are embedded. The bundled editor keeps scripts in memory. Live reads and external documentation links need internet access.
+You can copy the single HTML file to another machine or serve it as a static page. Fonts, artwork, licenses, both runtimes and the complete Cobra guides and example sources are embedded. Open **Documentation** in the header or examples menu to read them offline. The bundled editor keeps scripts in memory. Live reads and links to external sources need internet access.
 
 ## Publish on GitHub Pages
 
