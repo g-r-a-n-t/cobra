@@ -4,6 +4,8 @@
 
 [Make a read-only call from JavaScript](rpc.md) or [try an example on a fork](quickstart.md#read-a-real-vault). Send these calls to the **Cobra interpreter**. It delegates source compilation to its configured compiler. Send zero ETH. Only `commit` and `commitWithArgs` can write storage.
 
+Choose an [execution mode](modes.md) before deploying. `Cobra` is the host for caller-scoped saved integers; an application using them should control its interpreter deployment. The separate reader and executor have different capabilities.
+
 ## Pick a method
 
 For a one-off query, start with `evalRepr`. If a contract will consume a scalar number, choose `eval`. Use `execute` for repeated calls with cached bytecode. Only `preview` and `commit` and their argument variants read the caller’s stored fields.
@@ -63,6 +65,8 @@ Compilation does not register a script on-chain. Send the image on every replay.
 [The counter example](../examples/counter.cobra) adds the number of nonzero scores in a list to the caller's running total.
 
 Each field belongs to the **immediate EVM caller**. All scripts run by that caller on the same interpreter share a namespace. A forwarding contract is itself the caller. Fields are visible on-chain, and any program the caller commits can change its fields. Only run code you trust against your saved data. A caller can write signed 256-bit integers, including negative values, to fields with identifiers up to 31 ASCII bytes. Strings, lists, tuples, dictionaries and booleans cannot be stored. One bytecode image may reference up to 16 distinct field keys, including in skipped code. This also bounds the shell history until reset.
+
+The effective key is the interpreter address, immediate caller and field name. A private deployment separates one application's field namespace from another's; it does not separate two scripts sent by the same caller to that deployment. Give independent scripts distinct field names or instances.
 
 ### Track a personal high
 

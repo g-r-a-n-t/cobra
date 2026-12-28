@@ -4,6 +4,8 @@
 
 The public [CobraReader](../ingots/cobra_defi/src/raw_reader.fe) lets anyone run a read-only source script with arbitrary binary calldata through `raw_staticcall`. The live browser playground temporarily installs this reader in its RPC simulation. The optional [CobraExecutor](../ingots/cobra_defi/src/raw_executor.fe) runs a precompiled script that can also use `raw_call` to change state. Deploy one executor per owner. Only its deployer can run scripts. The target sees the executor as `msg.sender`, so send tokens to that executor or grant allowances to its address when a protocol requires them. The core Cobra interpreter rejects bytes and raw-call extensions with error 26.
 
+These are distinct [execution modes](modes.md). The reader can return ABI bytes without executing a write. The executor actually sends external calls from its own address; it does not return an unsigned transaction for a wallet to sign.
+
 This executor is experimental and unaudited. Test scripts and target contracts on a local EVM before funding an executor. The owner can run any script, including one that transfers all assets held by the executor. Never grant an allowance to the shared Cobra interpreter for this purpose.
 
 ## Build and invoke

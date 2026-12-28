@@ -4,6 +4,8 @@
 
 A script is a single file. The examples on this page are independent programs. The last comment in each shows its result. Paste a block into the [shell](development.md#interactive-shell) or pass the text to [`evalRepr`](rpc.md).
 
+The same syntax runs under hosts with different permissions. See [execution modes](modes.md) before relying on chain reads, saved fields or external calls.
+
 [Layout](#layout-and-results) · [Values](#values) · [Math](#arithmetic) · [Conditions](#conditions) · [Collections](#collections) · [Unpacking](#unpacking) · [Loops](#loops) · [Comprehensions](#comprehensions) · [Functions](#functions) · [Built-ins](#built-ins) · [Python differences](#coming-from-python)
 
 ## Layout and results

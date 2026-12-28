@@ -5,63 +5,29 @@
   </picture>
 </h1>
 
-**Cobra is a Python-like language for DeFi on the EVM.** Send a script as text and get the result in one Ethereum call. Both the compiler and interpreter are smart contracts written in [Fe](https://github.com/argotorg/fe). Once deployed, anyone can [run a script over RPC](docs/rpc.md) without installing a compiler. Scripts can inspect markets, calculate, and save caller-specific values. The live reader supports arbitrary read-only contract calls with ABI calldata. Optional owner-controlled contracts can [trade](docs/defi.md#trade-policies) or [send raw calls](docs/raw-calls.md).
-
-**[Try the live playground](https://g-r-a-n-t.github.io/cobra/)** · [Playground guide](docs/playground.md) · [Start here](docs/quickstart.md) · [Language](docs/language.md) · [DeFi](docs/defi.md) · [Examples](docs/examples.md) · [All docs](docs/README.md)
-
-## Trade WETH for DAI with a Cobra policy
-
-The owner sends a swap transaction to `CobraTrader`. It quotes the V2 pair, runs this precompiled Cobra policy, then transfers WETH into the pair and sends DAI back to the owner. The policy checks the deadline, balance, approval and minimum output before funds move.
+**Cobra is a small Python-like scripting language with a bounded runtime.** Scripts are single-file, use checked signed 256-bit integers rather than floating point, and return their last executed expression. They also have immutable collections, functions and control flow. A compiler written in [Fe](https://github.com/argotorg/fe) produces versioned Cobra bytecode for a native CLI or Fe-written EVM interpreter. The **host you choose** determines whether a script can read Ethereum, save fields or make external calls.
 
 ```python
-# The trader supplies these values. The caller sets the hard minimum.
-owner, token_in, via, token_out, amount, quote, minimum, deadline = msg.args
-assert block.timestamp <= deadline <= block.timestamp + 10 minutes
-assert erc20.balance_of(token_in, owner) >= amount
-assert erc20.approved(token_in, owner, msg.sender, amount)
-assert quote >= minimum
-minimum
+values = msg.args
+assert len(values) > 0
+sum(values) // len(values)
 ```
 
-The [fork test](tests/mainnet.py) wraps and approves WETH, then executes this transaction in an Ethereum fork simulation. Here `basic` is the compiled [policy](examples/trade_policy.cobra); `swap` encodes the trader's ABI call.
+With arguments `12, 19, 16`, this returns `15`. The same bytecode can be reused with new arguments.
 
-```py
-basic = compile_example("trade_policy")
-amount = 10**17  # 0.1 WETH
-calls = [
-    tx(WETH, selector("deposit()"), 2*amount),
-    tx(WETH, selector("approve(address,uint256)") + words(trader, 2*amount)),
-    swap(0, DAI, 140*10**18, timestamp+300, amount, basic),
-]
-rows = run(calls)
-```
+## Choose a mode
 
-At Ethereum block **26,697,252**, the simulated swap received **152.609131040587207659 DAI**, above the owner's 140 DAI minimum. The test also checks a two-hop swap and a price-feed policy that rejects a large trade. [Run the fork simulation](docs/defi.md#fork-measurements) or [read the oracle policy](examples/oracle_policy.cobra). No mainnet transaction is sent.
+| Mode | What it does | Start here |
+| --- | --- | --- |
+| Local | Run calculations in the CLI or offline playground. | [Quickstart](docs/quickstart.md) |
+| Read-only EVM | Query chain state and call arbitrary read-only ABI methods. A shared reader can serve many users. | [Live playground](docs/playground.md#read-ethereum-now) |
+| Saved fields | Preview or commit caller-scoped integers in a Cobra interpreter. Use an instance you control for application state. | [Saved fields](docs/contracts.md#saved-fields) |
+| External actions | Run precompiled bytecode through an owner-controlled executor that can make zero-value contract calls. | [Raw calls](docs/raw-calls.md) |
 
-## Call a token with raw calldata
+[Execution modes and their risks](docs/modes.md) explains exactly what each host can do, who appears as `msg.sender`, and which ideas are still proposals. Returning a value, returning calldata and executing a call are different capabilities; Cobra currently returns values and can build bytes, while an owned executor can actually send calls.
 
-An owner-controlled [CobraExecutor](docs/raw-calls.md) can execute a script that builds ABI calldata, calls any contract, and checks its raw reply. The target sees the executor as `msg.sender`. This example transfers tokens already held by the executor.
+**[Try the live playground](https://g-r-a-n-t.github.io/cobra/)** · [Language](docs/language.md) · [Examples](docs/examples.md) · [Ethereum](docs/ethereum.md) · [DeFi](docs/defi.md) · [All docs](docs/README.md)
 
-```python
-# Run through an owner-controlled CobraExecutor holding a standard ERC-20.
-token, recipient, amount = msg.args
-balance = abi.selector('balanceOf(address)') + abi.word(self.address)
-ok, before_data = raw_staticcall(token, balance)
-assert ok
-before = abi.uint(before_data, 0)
-assert 0 < amount <= before
-
-transfer = abi.selector('transfer(address,uint256)') + abi.word(recipient) + abi.word(amount)
-ok, result = raw_call(token, transfer)
-assert ok and abi.uint(result, 0) == 1
-
-ok, after_data = raw_staticcall(token, balance)
-assert ok and abi.uint(after_data, 0) + amount == before
-amount
-```
-
-The [script](examples/raw_transfer.cobra) runs in the local EVM test against a funded token mock. It uses a zero-value call, checks the ERC-20 boolean reply and verifies the executor's debit. For caller-specific storage, see the [ETH price high](docs/contracts.md#track-a-personal-high) example.
-
-**Status** · Experimental and unaudited. No public contract deployment yet. The [browser playground](docs/playground.md#read-ethereum-now) reads Ethereum state with an RPC simulation. [Run locally](docs/development.md) or see [how to call a deployed interpreter](docs/rpc.md).
+**Status:** Experimental and unaudited. There is no public Cobra contract deployment yet. The browser reads Ethereum through an RPC `eth_call` with temporary code overrides; it sends no transaction. [Build and run locally](docs/development.md) or [read the contract interface](docs/contracts.md).
 
 [Apache 2.0](LICENSE) · [Artwork](assets/README.md)

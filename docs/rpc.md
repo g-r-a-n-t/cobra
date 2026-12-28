@@ -4,6 +4,8 @@
 
 A deployed **interpreter address** and an Ethereum RPC endpoint on the same chain are enough. The interpreter asks its compiler contract to translate the source, then runs the bytecode and returns your result. You pay no network fee for [`eth_call`](https://ethereum.org/developers/docs/apis/json-rpc/#eth_call). Your RPC provider can still impose gas or request limits and see the source and arguments.
 
+This walkthrough uses the core interpreter's read methods. For arbitrary read-only ABI calls use [CobraReader](raw-calls.md#read-an-arbitrary-method); for saved fields and external actions, compare [execution modes](modes.md).
+
 **There is no public Cobra address yet.** Use the following examples with an existing instance you trust. To run a script today without deploying anything, follow the [local fork walkthrough](quickstart.md#read-a-real-vault).
 
 ## With a contract reader

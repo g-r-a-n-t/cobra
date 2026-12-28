@@ -2,7 +2,7 @@
 
 # Example scripts
 
-Choose a program and open the source. Each file stands alone. Run local examples with `./out/cobra examples/NAME.cobra` after `make native`. For live reads, use the [browser playground](playground.md#read-ethereum-now), [a fork](quickstart.md#read-a-real-vault) or send the file contents to a [deployed interpreter](rpc.md). Addresses such as `0x1001` belong to local test fixtures. Replace them when using a real network.
+Choose a program and open the source. The examples are grouped by [execution mode](modes.md), because the host determines what a script can do. Each file stands alone. Run local examples with `./out/cobra examples/NAME.cobra` after `make native`. For live reads, use the [browser playground](playground.md#read-ethereum-now), [a fork](quickstart.md#read-a-real-vault) or send the file contents to a [deployed interpreter](rpc.md). Addresses such as `0x1001` belong to local test fixtures. Replace them when using a real network.
 
 [Live routes](#compare-live-pools) · [Portfolio](#read-a-defi-position) · [Gas](#which-swap-route-wins-after-gas) · [Token selection](#find-the-first-token-with-a-full-unit-available) · [Balances](#check-several-token-balances-in-one-call) · [Fees](#compare-two-quotes-after-fees) · [Splits](#split-a-payment-down-to-the-last-unit)
 
@@ -21,7 +21,7 @@ Choose a program and open the source. Each file stands alone. Run local examples
 | [Scores](../examples/scores.cobra) | Group, total and filter dictionary entries |
 | [Factorial](../examples/factorial.cobra) | Trace a recursive call and an assertion |
 
-## Read contracts
+## Read the EVM
 
 | Script | Inputs |
 | --- | --- |
@@ -62,13 +62,18 @@ The result covers ERC-20 balances at these selected pools. It excludes other V3 
 
 [revert_inspector.cobra](../examples/revert_inspector.cobra) makes one `raw_staticcall` and inspects its returned bytes. Edit `fail()` to the method you want to probe, then enter the target address. It recognizes standard `Error(string)` and `Panic(uint256)` revert payloads and otherwise returns the raw bytes. This is a read-only diagnostic script; a method that needs to change state may fail under `STATICCALL` for that reason alone.
 
-## Use a stateful host
+## Save fields
 
 | Script | How it runs |
 | --- | --- |
 | [ETH drawdown](../examples/eth_drawdown.cobra) | Compare a recent ETH/USD reading with [your saved high](contracts.md#track-a-personal-high) |
 | [Counter](../examples/counter.cobra) | Accumulate a count using [saved fields](contracts.md#saved-fields) |
 | [Daily check-in](../examples/check_in.cobra) | Check the timestamp before recording a visit |
+
+## Run authorized actions
+
+| Script | How it runs |
+| --- | --- |
 | [Basic trade policy](../examples/trade_policy.cobra) | The [optional trader](defi.md#trade-policies) supplies eight arguments and enforces the returned floor |
 | [Oracle trade policy](../examples/oracle_policy.cobra) | Require a floor based on two independent price feeds for the example routes |
 | [Raw token transfer](../examples/raw_transfer.cobra) | An [owner-controlled executor](raw-calls.md) checks its balance and sends a standard ERC-20 through arbitrary calldata |

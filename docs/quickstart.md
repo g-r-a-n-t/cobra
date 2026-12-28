@@ -2,14 +2,16 @@
 
 # Your first Cobra script
 
-Suppose a swap would return 0.5 ETH. How little could you receive while staying within a 0.5% tolerance?
+This example runs in the local mode. The [execution modes](modes.md) explain how the same language is hosted for read-only EVM queries, saved fields and external calls.
+
+Start with three measurements and return their whole-number average:
 
 ```python
-min_out(0.5 ether, 50)
-# => 497500000000000000
+sum([12, 19, 16]) // 3
+# => 15
 ```
 
-That's a complete script. The last expression supplies the answer. `ether` converts a decimal literal to wei. The second argument is in basis points, so `50` means half a percent. `min_out` rounds up to keep the floor inside the tolerance.
+That's a complete script. The last expression supplies the answer. Cobra uses checked integers; `//` rounds division down.
 
 **Once Cobra is deployed**, pass that line as text to the interpreter's `evalRepr(bytes)` method through [one RPC call](rpc.md). The contracts compile and execute it. You need neither the Fe toolchain nor a wallet for a read.
 
@@ -17,59 +19,62 @@ That's a complete script. The last expression supplies the answer. `ether` conve
 
 ```sh
 make native
-./out/cobra -c 'min_out(0.5 ether, 50)'
+./out/cobra -c 'sum([12, 19, 16]) // 3'
 ```
 
 ## Give the result a name
 
-Bind values with `=`. Use `format_units` when a person will read the result. Keep amounts as integers while computing.
+Bind values with `=`. Return a dictionary when one number would lose useful context.
 
 ```python
-quote = 0.5 ether
-floor = min_out(quote, 50)
+samples = [12, 19, 16]
+total = sum(samples)
 {
-    'minimum_eth': format_units(floor, 18),
-    'room_in_wei': quote - floor,
+    'count': len(samples),
+    'total': total,
+    'average_floor': total // len(samples),
 }
-# => {'minimum_eth': '0.497500000000000000', 'room_in_wei': 2500000000000000}
+# => {'count': 3, 'total': 47, 'average_floor': 15}
 ```
 
 The trailing comma is allowed. The braces form a dictionary. A `Repr` call displays it as text. A scalar call such as `eval` expects a number, a boolean or no result.
 
 ## Make it reusable
 
-Separate the changing inputs from the program. Save this as `minimum.cobra` or use the [sample file](../examples/minimum.cobra).
+Separate the changing inputs from the program. Save this as `average.cobra`:
 
 ```python
-quote, tolerance = msg.args
-assert 0 <= tolerance <= 10_000
-min_out(quote, tolerance)
+numbers = msg.args
+assert len(numbers) > 0
+sum(numbers) // len(numbers)
 ```
 
-`msg.args` contains the integers passed by the caller. The first line requires exactly two. An assertion stops execution if its condition is false.
+`msg.args` contains the integers passed by the caller. The assertion stops execution for an empty input.
 
 ```sh
-./out/cobra examples/minimum.cobra -- 2000 50
-./out/cobra examples/minimum.cobra -- 197 50
+./out/cobra average.cobra -- 12 19 16
+./out/cobra average.cobra -- 7 14 21
 ```
 
-The results are `1990` and `197`. Losing just one unit from 197 would exceed 0.5%. To evaluate the same source on the EVM, use `evalWithArgs` with the array `[197, 50]`. To reuse bytecode, call [`compile` once and `executeWithArgs` repeatedly](contracts.md#reuse-a-program).
+The results are `15` and `14`. To evaluate the same source on the EVM, use `evalWithArgs` with an integer array. To reuse bytecode, call [`compile` once and `executeWithArgs` repeatedly](contracts.md#reuse-a-program).
 
-## Compare several tolerances
+## Combine functions and comprehensions
 
 A function takes positional parameters. A comprehension builds one result per input. Use this in a file or in the [interactive shell](development.md#interactive-shell).
 
 ```python
-def limit(rate):
-    return min_out(2_000, rate)
+def count_above(limit):
+    return sum(1 for value in [12, 19, 16] if value > limit)
 
-[(rate, limit(rate)) for rate in [10, 25, 50, 100]]
-# => [(10, 1998), (25, 1995), (50, 1990), (100, 1980)]
+[(limit, count_above(limit)) for limit in [10, 15, 20]]
+# => [(10, 3), (15, 2), (20, 0)]
 ```
 
 ## Read a real vault
 
-The [README script](../examples/vault_to_weth.cobra) asks how much WETH an sDAI position could buy. Use an Ethereum archive RPC endpoint in `FORK_RPC_URL`. This example runs on a local Anvil fork at a fixed block, with the compiler and interpreter loaded into the simulation. It needs no private key.
+For a chain-dependent example, use a local fork. An EVM host supplies the chain reads.
+
+The [vault script](../examples/vault_to_weth.cobra) asks how much WETH an sDAI position could buy. Use an Ethereum archive RPC endpoint in `FORK_RPC_URL`. This example runs on a local Anvil fork at a fixed block, with the compiler and interpreter loaded into the simulation. It needs no private key.
 
 ```sh
 make evm
