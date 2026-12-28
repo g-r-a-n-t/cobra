@@ -2,11 +2,9 @@
 
 # Call Cobra without a local compiler
 
-A deployed **interpreter address** and an Ethereum RPC endpoint on the same chain are enough. The interpreter asks its compiler contract to translate the source, then runs the bytecode and returns your result. You pay no network fee for [`eth_call`](https://ethereum.org/developers/docs/apis/json-rpc/#eth_call). Your RPC provider can still impose gas or request limits and see the source and arguments.
+Use this walkthrough with a deployed [core `Cobra` contract](contracts.md) and an Ethereum RPC endpoint on the same chain. The interpreter asks its compiler contract to translate the source, runs the bytecode and returns a result. You pay no network fee for [`eth_call`](https://ethereum.org/developers/docs/apis/json-rpc/#eth_call). Your RPC provider can still impose gas or request limits and see the source and arguments.
 
-This walkthrough uses the core interpreter's read methods. For arbitrary read-only ABI calls use [CobraReader](raw-calls.md#read-an-arbitrary-method); for saved fields and external actions, compare [execution modes](modes.md).
-
-**There is no public Cobra address yet.** Use the following examples with an existing instance you trust. To run a script today without deploying anything, follow the [local fork walkthrough](quickstart.md#read-a-real-vault).
+**There is no public Cobra address yet.** To read without deploying, use the [live playground](playground.md#read-ethereum-now) or [local fork](quickstart.md#read-a-real-vault). The playground uses [`CobraReader`](raw-calls.md#read-an-arbitrary-method), which also supports arbitrary read-only ABI calls. The [execution guide](modes.md#available-today) compares the current interfaces.
 
 ## With a contract reader
 

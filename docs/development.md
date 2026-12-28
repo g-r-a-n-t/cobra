@@ -13,9 +13,11 @@ Cobra is a [Fe workspace](../fe.toml) with four ingots. Run `fe tree .` from the
 | [`cobra_lang`](../ingots/cobra_lang/src/lib.fe) | Shared [compiler](../ingots/cobra_lang/src/compiler/expressions.fe), [bytecode validation](../ingots/cobra_lang/src/vm/image.fe), interpreter and [language tests](../ingots/cobra_lang/src/tests.fe) |
 | [`cobra`](../ingots/cobra/src/lib.fe) | Native command line, [shell](../ingots/cobra/src/shell.fe) and [diagnostics](../ingots/cobra/src/diagnostics.fe) |
 | [`cobra_evm`](../ingots/cobra_evm/src/lib.fe) | [Compiler contract](../ingots/cobra_evm/src/compiler.fe), interpreter contract, [chain reads](../ingots/cobra_evm/src/reads.fe) and [contract tests](../ingots/cobra_evm/src/tests.fe) |
-| [`cobra_defi`](../ingots/cobra_defi/src/lib.fe) | Optional [ERC-4626 adapter](../ingots/cobra_defi/src/vault.fe), [owner-controlled trader](../ingots/cobra_defi/src/trader.fe) and [raw-call executor](../ingots/cobra_defi/src/raw_executor.fe) |
+| [`cobra_defi`](../ingots/cobra_defi/src/lib.fe) | [Read-only reader](../ingots/cobra_defi/src/raw_reader.fe), [raw-call executor](../ingots/cobra_defi/src/raw_executor.fe), [ERC-4626 adapter](../ingots/cobra_defi/src/vault.fe) and [owner-controlled trader](../ingots/cobra_defi/src/trader.fe) |
 
-`make` builds both hosts and the optional contracts. `make evm` builds just the shared contracts and `make defi` builds the adapter, trader and raw-call executor. `make check` checks the workspace on both backends. Run `make test` for native and EVM tests or `make compare` to compare results and gas on Anvil.
+`make` builds the CLI and all current contracts. `make evm` builds `CobraCompiler` and the core `Cobra` contract. `make reader` builds `CobraReader` alone. `make defi` builds the reader, executor, adapter and trader. See the [execution modes](modes.md#available-today) for which to use.
+
+`make check` checks the workspace on both backends. Run `make test` for native and EVM tests or `make compare` to compare results and gas on Anvil.
 
 `make playground` builds and tests the [offline browser playground](playground.md). It requires Node.js 22 or newer and npm in addition to Fe. The other Make targets do not require Node.js.
 
@@ -25,7 +27,7 @@ Run `make hardening` for the seeded Python, native and EVM comparison. It checks
 
 ## Native CLI
 
-The native CLI lets you try scripts in a shell, test them and compile bytecode for the EVM. It uses zero for both `msg.sender` and `self.address`. You can build binary calldata and compile scripts offline. Executing a block, transaction, balance, code, token, protocol read or raw call in the CLI raises `ContextError`. Use the EVM to supply these values; raw calls require the [owner-controlled executor](raw-calls.md).
+The native CLI lets you try scripts in a shell, test them and compile bytecode for the EVM. It uses zero for both `msg.sender` and `self.address`. You can build binary calldata and compile scripts offline. Executing a block, transaction, balance, code, token, protocol read or raw call in the CLI raises `ContextError`. Use [`CobraReader`](raw-calls.md#read-an-arbitrary-method) for arbitrary static reads or [`CobraExecutor`](raw-calls.md#build-and-invoke) for calls that can change state.
 
 Build the CLI with Fe's native Cranelift backend.
 

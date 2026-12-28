@@ -11,4 +11,5 @@ export const messages = [
   'Check amounts, reserves, decimal places and tolerance.', 'An address must fit in 160 unsigned bits.',
   'Missing EVM context.', 'Contract read failed. Check the target and returned data.',
   'A shift count cannot be negative.', 'Too few values to unpack.', 'Too many values to unpack.',
+  'The playground is read-only. Use raw_staticcall for reads. raw_call requires your own CobraExecutor.',
 ]

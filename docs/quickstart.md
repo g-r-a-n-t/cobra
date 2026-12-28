@@ -2,7 +2,7 @@
 
 # Your first Cobra script
 
-This example runs in the local mode. The [execution modes](modes.md) explain how the same language is hosted for read-only EVM queries, saved fields and external calls.
+Try your first script in the [playground](playground.md) or the native CLI. Both can run this calculation offline.
 
 Start with three measurements and return their whole-number average:
 
@@ -11,11 +11,9 @@ sum([12, 19, 16]) // 3
 # => 15
 ```
 
-That's a complete script. The last expression supplies the answer. Cobra uses checked integers; `//` rounds division down.
+That's a complete script. The last expression supplies the answer. Cobra uses checked integers and `//` rounds division down.
 
-**Once Cobra is deployed**, pass that line as text to the interpreter's `evalRepr(bytes)` method through [one RPC call](rpc.md). The contracts compile and execute it. You need neither the Fe toolchain nor a wallet for a read.
-
-**Today**, paste the line into the [offline playground](playground.md) and press **Run**. For the native shell, use a [compatible Fe build](development.md) from the repository root. There is no public interpreter address yet.
+Paste the line into the playground and press **Run**. With a deployed `Cobra` instance you can also pass the line to `evalRepr(bytes)` through [one RPC call](rpc.md). For the native shell, use a [compatible Fe build](development.md) from the repository root.
 
 ```sh
 make native

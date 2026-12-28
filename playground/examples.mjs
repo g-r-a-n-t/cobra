@@ -33,7 +33,7 @@ export const examples = [
   sample('compare_routes', 'Compare routes', 'Route', '', '', 'local', 'markets'),
   sample('route_call_plan', 'Call plan preview', 'FileCode2',
     '0x4001, 1000000000000000000, 50, 0xcafe',
-    'Local fixture pools. Returns an unsigned calldata preview; it never trades.', 'local', 'markets'),
+    'Local pools only. Preview the route and calldata without sending a swap.', 'local', 'markets'),
   sample('swap_check', 'Swap approval', 'ShieldCheck', '', '', 'local', 'markets'),
   sample('fees', 'Trading fees', 'Percent', '', '', 'local', 'markets'),
   sample('split', 'Split a payment', 'Split'),

@@ -4,7 +4,9 @@
 
 ## Context and inputs
 
-`msg.sender` is the immediate caller. `self.address` is the interpreter. Both are integers. During an `eth_call` simulation set `from` to model a particular caller. A caller supplied for simulation proves nothing about who owns that address.
+In a direct call, `msg.sender` is the immediate caller and `self.address` is the contract running Cobra. Both are integers. If a vault calls the reader, the script sees the vault as `msg.sender`. A pool queried by the reader sees the reader’s address. Under the proposed [delegatecall mode](modes.md#delegatecall), the pool would see the vault instead.
+
+During an `eth_call` simulation, set `from` to model a particular caller. A simulated address grants no authority to sign or spend.
 
 `msg.args` is a tuple of up to 64 signed integers supplied to a [WithArgs method](contracts.md#arguments). Addresses fit in one integer. A method without arguments supplies `()`. Put values that change on each run here so the source and bytecode stay the same.
 
@@ -58,7 +60,7 @@ balances = {
 
 Pass the image and the signed integer array `[owner, 0x1001, 0x1003, 0x1002]` to `executeReprWithArgs`. With the local fixtures the result contains 25,500,000 base units for `0x1001` and 35 for `0x1002`. The middle address has no code. The final comprehension omits failed reads and zero balances. Return `balances` to see which addresses failed.
 
-The same bytecode works for a different owner or token list. The caller chooses the owner explicitly, and `msg.sender` still identifies the immediate caller.
+The same bytecode works for a different owner or token list. Changing the owner argument leaves `msg.sender` unchanged.
 
 ## Calculate amounts
 

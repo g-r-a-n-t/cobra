@@ -4,7 +4,7 @@
 
 Start with [a portfolio](../examples/defi_portfolio.cobra), [a pool quote](../examples/pool_quote.cobra) or [a trade policy](../examples/oracle_policy.cobra). Each script fits in one file. The same bytecode runs against different accounts or amounts through `msg.args`.
 
-The shared interpreter reads external contracts through fixed `STATICCALL` interfaces. The optional [trader](#trade-policies) executes V2 swaps, and an [owner-controlled executor](raw-calls.md) can send arbitrary zero-value calldata from its own address. **All contracts are experimental and unaudited. Use a local fork for experiments.**
+[Compare the five modes](modes.md#one-swap-in-five-modes) for a swap. The core `Cobra` contract reads protocols through built-in methods. The playground’s `CobraReader` can also make arbitrary static calls and [preview router calldata](examples.md#preview-an-unsigned-call). To execute a trade today, the optional [trader](#trade-policies) runs V2 swaps and an [owned executor](raw-calls.md) can send zero-value calls from its own address. **All contracts are experimental and unaudited. Use a local fork for experiments.**
 
 ## Quote a trade on a local fork
 
@@ -21,7 +21,7 @@ python3 -B read.py --block 26697252 examples/pool_quote.cobra \
 
 The result is `(651310173521890, 648053622654281, 31)`. The first two numbers are the quote and minimum output in WETH base units. The third is the shortfall in basis points against the pre-trade reserve ratio, including the pool fee. A spot quote can change or be manipulated. Set an independent price bound before trading.
 
-[read.py](../read.py) starts Anvil on loopback, loads the [shared contracts](contracts.md) through local state overrides and calls `evalReprWithArgs`. Only the fork needs remote state. The provider can see its state queries. Use `--sender 0x…` to change the simulated caller from zero, and omit `--block` to use the current tip. The helper prints the chain and block on stderr and the script result on stdout. It never signs or submits transactions.
+[read.py](../read.py) starts Anvil on loopback, loads [`Cobra` and `CobraCompiler`](contracts.md) through local state overrides and calls `evalReprWithArgs`. Only the fork needs remote state. The provider can see its state queries. Use `--sender 0x…` to change the simulated caller from zero, and omit `--block` to use the current tip. The helper prints the chain and block on stderr and the script result on stdout. It never signs or submits transactions.
 
 Try [comparing two routes](examples.md#compare-live-pools) with the same input and block.
 
@@ -92,7 +92,7 @@ The V2 quote is pure arithmetic and works offline. It requires a positive amount
 
 ### Adapters
 
-`adapter.snapshot(adapter, market, owner)` calls `cobraSnapshot(address,address)` and returns four unsigned values that fit in Cobra integers. An external adapter defines their meaning. This lets a new protocol expose a fixed view without adding its selector and decoder to the shared interpreter.
+`adapter.snapshot(adapter, market, owner)` calls `cobraSnapshot(address,address)` and returns four unsigned values that fit in Cobra integers. An external adapter defines their meaning. This lets a new protocol expose a fixed view without adding its selector and decoder to the core interpreter.
 
 The optional [CobraVaultAdapter](../ingots/cobra_defi/src/vault.fe) returns `(shares, assets, liquid_shares, proceeds)` using the same calculation as the vault example. Build it with `make defi`. The portfolio script calls the vault directly and needs no adapter.
 

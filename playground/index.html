@@ -15,7 +15,7 @@
   <img class="logo" src="{{logo}}" alt="Cobra">
   <h1>Playground</h1>
   <div class="fill"></div>
-  <button id="network" aria-label="Execution mode" class="subtle" data-open="connection"><i class="light"></i><span id="network-label">Local EVM</span> {{ChevronDown}}</button>
+  <button id="network" aria-label="Choose data source" class="subtle" data-open="connection"><i class="light"></i><span id="network-label">Local EVM</span> {{ChevronDown}}</button>
   <span class="divider"></span>
   <button data-open="documentation" class="subtle" aria-label="Documentation">{{BookOpen}}<span>Documentation</span></button>
   <button id="run" class="run">{{Play}}<span>Run</span><kbd>Ctrl ↵</kbd></button>
@@ -120,9 +120,9 @@
 <div id="notice" role="status" hidden></div>
 
 <dialog id="connection">
-  <form method="dialog"><h2>Execution</h2><button class="icon" aria-label="Close">{{X}}</button></form>
-  <p>Run the bundled local examples or read current Ethereum state through an RPC node. A live read uses temporary Cobra code in <code>eth_call</code>; it sends no transaction.</p>
-  <label for="execution-mode">RPC source</label>
+  <form method="dialog"><h2>Data source</h2><button class="icon" aria-label="Close">{{X}}</button></form>
+  <p>Run a read-only script against local sample contracts or live Ethereum data. Live reads use <code>eth_call</code>. The playground never signs or sends transactions.</p>
+  <label for="execution-mode">Read from</label>
   <select id="execution-mode">
     <option value="local">Local sample EVM</option>
     <option value="public">Public Ethereum RPC</option>
@@ -139,7 +139,7 @@
     <label for="block-number">Block number <small>(blank means latest)</small></label>
     <input id="block-number" type="text" inputmode="numeric" placeholder="Latest" spellcheck="false" autocomplete="off">
   </div>
-  <button id="apply-connection" class="run" type="button">Use this mode</button>
+  <button id="apply-connection" class="run" type="button">Use this source</button>
 </dialog>
 <dialog id="market">
   <form method="dialog"><h2>Local EVM</h2><button class="icon" aria-label="Close">{{X}}</button></form>
@@ -173,8 +173,8 @@
 </dialog>
 <dialog id="about">
   <form method="dialog"><h2>About Cobra</h2><button class="icon" aria-label="Close">{{X}}</button></form>
-  <p>Cobra is a bounded Python-like scripting language. Its compiler and read-only EVM interpreter are written in Fe and bundled in this file. Local mode runs them inside EthereumJS with sample contracts. Live mode asks an Ethereum RPC to simulate them against the selected block.</p>
-  <p>The gas chart describes local execution only. Live mode reads real chain state without sending a transaction. Its RPC provider can see the source and arguments and may limit expensive calls.</p>
+  <p>Cobra is a bounded Python-like scripting language for Ethereum. The playground bundles its compiler and read-only interpreter, both written in Fe. You can query contracts and preview calldata here.</p>
+  <p>Local EVM uses sample contracts in EthereumJS and shows a gas breakdown. Live Ethereum reads a selected block through an RPC provider. The provider can see your source and arguments and may limit expensive calls.</p>
   <p>Edits stay in this tab until you close it. Download your script to keep it.</p>
   <a href="https://github.com/g-r-a-n-t/cobra" target="_blank" rel="noopener noreferrer">Cobra on GitHub {{ArrowUpRight}}</a>
   <details><summary>Licenses and sources</summary><p>Source archives for the included packages are listed with each license.</p><pre>{{licenses}}</pre></details>

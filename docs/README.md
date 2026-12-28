@@ -2,7 +2,7 @@
 
 # Cobra documentation
 
-Cobra scripts calculate and return results. The language stays the same across the local CLI and EVM hosts; the host decides whether a script may read chain state, save fields or call another contract. Start with [execution modes](modes.md) to choose the right authority boundary.
+Start with the [five execution modes](modes.md). Four are designed to share one stateless interpreter. Deploy your own for saved fields or a dedicated account. The [playground](playground.md) lets you try live reads and preview calldata today.
 
 **[Try a first script](quickstart.md)** · [Use the live playground](playground.md) · [Browse examples](examples.md) · [Read the language reference](language.md)
 
@@ -13,6 +13,8 @@ Cobra scripts calculate and return results. The language stays the same across t
 | Learn the syntax and built-ins | [Language](language.md) |
 | Read accounts, tokens and EVM context | [Ethereum](ethereum.md) |
 | Make read-only RPC calls or share a script | [Playground](playground.md) and [RPC walkthrough](rpc.md) |
+| Preview a transaction for a signer or a call for a contract | [Builder example](examples.md#preview-an-unsigned-call) |
+| Understand how a script could act as an existing contract | [Delegatecall design](modes.md#delegatecall) |
 | Save caller-scoped integer fields | [Contract interface](contracts.md#saved-fields) |
 | Build ABI bytes or call another contract | [Raw calls](raw-calls.md) |
 | Explore vaults, feeds and trading examples | [DeFi](defi.md) and [examples](examples.md) |
@@ -21,7 +23,7 @@ There is no public Cobra deployment yet. The hosted playground reads Ethereum th
 
 ## Reference and development
 
-- [Execution modes](modes.md) separates results from authority and describes current and proposed hosts.
+- [Available today](modes.md#available-today) maps each mode to the contracts and examples you can use now.
 - [Contract interface](contracts.md) lists source, bytecode, argument and result methods.
 - [Errors and limits](errors.md) lists error codes and resource bounds.
 - [Gas measurements](gas.md) compares complete source and bytecode executions.

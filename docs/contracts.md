@@ -2,9 +2,9 @@
 
 # Contract interface
 
-[Make a read-only call from JavaScript](rpc.md) or [try an example on a fork](quickstart.md#read-a-real-vault). Send these calls to the **Cobra interpreter**. It delegates source compilation to its configured compiler. Send zero ETH. Only `commit` and `commitWithArgs` can write storage.
+This page describes the **core `Cobra` contract**. Deploy your own instance for [saved fields](#saved-fields). You can also use its read methods from [JavaScript](rpc.md) or [a local fork](quickstart.md#read-a-real-vault). Send zero ETH. Only `commit` and `commitWithArgs` write fields.
 
-Choose an [execution mode](modes.md) before deploying. `Cobra` is the host for caller-scoped saved integers; an application using them should control its interpreter deployment. The separate reader and executor have different capabilities.
+The playground runs [`CobraReader`](raw-calls.md#read-an-arbitrary-method), which can build calldata and make arbitrary static calls. [`CobraExecutor`](raw-calls.md#build-and-invoke) runs actions from its own address. These contracts have different interfaces. None implements the planned [delegatecall mode](modes.md#delegatecall).
 
 ## Pick a method
 
@@ -36,7 +36,7 @@ The scalar methods report a type error for a string, list, tuple or dictionary r
 
 The EVM supplies the immediate caller as `msg.sender` and the interpreter address as `self.address`. Every call starts with fresh variables and collections. The `eval`, `execute` and display methods use temporary, zero-initialized fields. Only `preview`, `commit` and their `WithArgs` variants load saved fields. The interpreter stages changes in memory and writes changed values only after successful execution and scalar result checking. An assertion, malformed image, invalid return type or other failure leaves storage unchanged.
 
-The shared interpreter can query tokens, protocols and adapters and update its own caller-scoped fields. Its scripts cannot transfer funds, call arbitrary selectors, change another contract’s state or delegate account authority. The interpreter is nonpayable. The [trader](defi.md#trade-policies) and [raw-call executor](raw-calls.md) are separate owner-controlled contracts. All contracts are experimental and unaudited.
+The core contract queries tokens, protocols and adapters through fixed read methods. It cannot transfer funds or call arbitrary selectors. The [trader](defi.md#trade-policies) and [executor](raw-calls.md) are separate owner-controlled contracts.
 
 ## Reuse a program
 
@@ -66,7 +66,7 @@ Compilation does not register a script on-chain. Send the image on every replay.
 
 Each field belongs to the **immediate EVM caller**. All scripts run by that caller on the same interpreter share a namespace. A forwarding contract is itself the caller. Fields are visible on-chain, and any program the caller commits can change its fields. Only run code you trust against your saved data. A caller can write signed 256-bit integers, including negative values, to fields with identifiers up to 31 ASCII bytes. Strings, lists, tuples, dictionaries and booleans cannot be stored. One bytecode image may reference up to 16 distinct field keys, including in skipped code. This also bounds the shell history until reset.
 
-The effective key is the interpreter address, immediate caller and field name. A private deployment separates one application's field namespace from another's; it does not separate two scripts sent by the same caller to that deployment. Give independent scripts distinct field names or instances.
+The effective key is the interpreter address, immediate caller and field name. Deploying your own instance separates your application’s records from other deployments. The core contract accepts calls from anyone, and each caller can update its own fields. Give independent scripts from the same caller distinct field names or instances.
 
 ### Track a personal high
 
@@ -112,7 +112,7 @@ Use `make evm` to generate `out/evm/Cobra.abi.json` and `out/evm/CobraCompiler.a
 For a client that only needs human-readable queries, the following two Solidity interface declarations suffice.
 
 ```solidity
-interface ICobraReader {
+interface ICobraCoreViews {
     function evalRepr(bytes calldata source) external view returns (bytes memory);
     function evalReprWithArgs(bytes calldata source, int256[] calldata args)
         external view returns (bytes memory);

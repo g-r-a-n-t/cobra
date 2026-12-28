@@ -28,7 +28,7 @@ Precompiling the swap check saves about 72% of its gas. For `sum(range(100))` it
 
 **The first check-in** used 102,085 gas to write two new fields. The next successful check-in 24 hours later used 67,885 gas because both fields already held nonzero values. At an [effective gas price](https://ethereum.org/developers/docs/gas/) of 1 gwei, the first check-in would cost 0.000102085 ETH.
 
-**Deploying the shared contracts** used **10,332,137 gas** in total. That covers `CobraCompiler` (5,134,663) and `Cobra` (5,197,474). All scripts and callers can reuse that pair. The optional `CobraVaultAdapter` and `CobraTrader` cost 165,550 and 832,074 gas respectively to deploy in separate simulations.
+**Deploying the core contracts** used **10,332,137 gas** in total. That covers `CobraCompiler` (5,134,663) and `Cobra` (5,197,474). These measurements apply to the current core contracts. The planned [shared interpreter](modes.md#shared-interpreter) has no deployment measurement yet. The optional `CobraVaultAdapter` and `CobraTrader` cost 165,550 and 832,074 gas respectively to deploy in separate simulations.
 
 The instruction budget bounds the number of VM instructions, but operations on large dictionaries can still be costly. In a separate local probe with a 30-million-gas call limit, equality of two 200-entry dictionaries used about 20.7 million gas. The same script with 225 entries used about 25.7 million gas, and 250 entries ran out of gas. A single 300-entry dictionary built successfully with about 13.2 million gas. These figures include the transaction overhead reported by Anvil. Run `make costs` to reproduce them, and choose a gas limit suitable for the chain and workload before sending a transaction.
 

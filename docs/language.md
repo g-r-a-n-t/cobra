@@ -4,7 +4,7 @@
 
 A script is a single file. The examples on this page are independent programs. The last comment in each shows its result. Paste a block into the [shell](development.md#interactive-shell) or pass the text to [`evalRepr`](rpc.md).
 
-The same syntax runs under hosts with different permissions. See [execution modes](modes.md) before relying on chain reads, saved fields or external calls.
+The [execution mode](modes.md) determines what a script can read, what it can change and whose address it uses. The [current contracts](modes.md#available-today) each support a different set of operations.
 
 [Layout](#layout-and-results) · [Values](#values) · [Math](#arithmetic) · [Conditions](#conditions) · [Collections](#collections) · [Unpacking](#unpacking) · [Loops](#loops) · [Comprehensions](#comprehensions) · [Functions](#functions) · [Built-ins](#built-ins) · [Python differences](#coming-from-python)
 
@@ -325,4 +325,4 @@ sum([]), any([]), all([]), max(5, -3, 4), abs(-7)
 | `r = range(10)` | Use `range` and `enumerate` in an iteration or reduction |
 | `try / except` for a missing token | Use a [fallible protocol read](defi.md#handling-failures) and check the success flag |
 
-Scripts have no imports, classes, exceptions, filesystem, networking or arbitrary Python execution. External data comes from the [EVM context and fixed read interfaces](ethereum.md). An ordinary variable disappears on the next call. A [`state` field](contracts.md#saved-fields) can persist a signed integer for the caller.
+Scripts have no imports, classes, exceptions, filesystem, networking or arbitrary Python execution. External data comes from the [EVM context and built-in reads](ethereum.md) or [raw calls](raw-calls.md). On the EVM, ordinary variables last for one run. To keep an integer across transactions, use [saved fields](contracts.md#saved-fields) on your own `Cobra` deployment. The playground discards fields after each run.

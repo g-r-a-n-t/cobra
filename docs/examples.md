@@ -2,7 +2,7 @@
 
 # Example scripts
 
-Choose a program and open the source. The examples are grouped by [execution mode](modes.md), because the host determines what a script can do. Each file stands alone. Run local examples with `./out/cobra examples/NAME.cobra` after `make native`. For live reads, use the [browser playground](playground.md#read-ethereum-now), [a fork](quickstart.md#read-a-real-vault) or send the file contents to a [deployed interpreter](rpc.md). Addresses such as `0x1001` belong to local test fixtures. Replace them when using a real network.
+Each example is a standalone script. Run calculations with `./out/cobra examples/NAME.cobra` after `make native`. Use the [browser playground](playground.md#read-ethereum-now) for live reads and [call previews](#preview-an-unsigned-call). Saved fields and external actions need [your own deployment](modes.md#owned-interpreter). Addresses such as `0x1001` belong to local test fixtures. Replace them when using a real network.
 
 [Account](#inspect-an-account) · [ABI reads](#inspect-token-metadata-bytes) · [Call plan](#preview-an-unsigned-call) · [Markets](#compare-live-pools) · [Saved fields](#save-fields) · [Calculations](#which-swap-route-wins-after-gas)
 
@@ -48,14 +48,14 @@ Choose a program and open the source. The examples are grouped by [execution mod
 | [Vault to WETH](../examples/vault_to_weth.cobra) | Mainnet addresses are in the file. Change the holder to explore |
 | [DeFi portfolio](../examples/defi_portfolio.cobra) | Owner, token, vault, feed, Aave pool, maximum feed age |
 | [Best V2 route](../examples/best_route.cobra) | Input, intermediate and output tokens, three pairs and a raw amount |
-| [Call plan preview](../examples/route_call_plan.cobra) | Router, raw input, tolerance and recipient. Local pair fixtures produce unsigned ABI calldata |
+| [Call plan preview](../examples/route_call_plan.cobra) | Router, raw input, tolerance and recipient. Local pair fixtures produce a proposed swap and its calldata |
 | [V2 quote](../examples/pool_quote.cobra) | Pair, input token, output token, amount, tolerance in basis points |
 | [V3 spot range](../examples/v3_spot.cobra) | Pool, input token, raw amount. Returns bounds before fees or price impact |
 | [Swap check](../examples/swap_check.cobra) | Caller, example token, router, input amount and supplied quote |
 
 ### Inspect an account
 
-The [account snapshot](../examples/account_snapshot.cobra) is the default playground example. Local address `0x1001` has sample contract code and no ETH; changing the argument to `0xcafe` shows the local caller with 3 ETH and no code. In Live Ethereum mode, supply an address on that chain and read its state at the selected block. The script only reads; it does not act for the address.
+The [account snapshot](../examples/account_snapshot.cobra) is the default playground example. Local address `0x1001` has sample contract code and no ETH. Changing the argument to `0xcafe` shows the local caller with 3 ETH and no code. On **Live Ethereum**, supply an address on that chain to read its state at the selected block.
 
 ### USDC held by selected V3 pools
 
@@ -79,9 +79,18 @@ The result covers ERC-20 balances at these selected pools. It excludes other V3 
 
 [route_call_plan.cobra](../examples/route_call_plan.cobra) compares direct and two-hop V2 routes for one exact input. It reads three local pair fixtures, chooses the larger quoted output, estimates the chosen route's loss against the reserve-ratio spot value in basis points, and applies a separate 50 basis point minimum-output tolerance. With the playground defaults, it chooses the route through DAI: the quote is 2,579.185668 sample USDC, the minimum is 2,566.289740, and the quote is 81 basis points below the no-fee spot estimate. The comparison includes swap fees and price impact; the 50 basis points are an additional limit for a later execution.
 
-The result includes a router `to` address, zero ETH value and ABI calldata for [`swapExactTokensForTokens`](https://github.com/Uniswap/v2-periphery/blob/master/contracts/UniswapV2Router02.sol). This is a **read-only call preview**. Cobra displays the calldata as escaped bytes, not a wallet-ready unsigned transaction, and the local router address `0x4001` is a placeholder. The script requires local chain ID 31337. To adapt it to live pools, replace the fixture addresses and chain ID, then verify that all selected pairs belong to the router's factory, that the signing account has the input token and allowance, and that the recipient and deadline are correct. The quote can change before a transaction executes. The playground never signs or broadcasts this plan.
+The result contains `to`, `value_wei` and `calldata` for [`swapExactTokensForTokens`](https://github.com/Uniswap/v2-periphery/blob/master/contracts/UniswapV2Router02.sol). This **read-only preview** shows the same inputs for both proposed builders.
+
+| Mode | Who would use the result? |
+| --- | --- |
+| [Transaction builder](modes.md#transaction-builder) | A wallet adds transaction details and asks the user to sign. |
+| [Call builder](modes.md#call-builder) | A contract checks the proposed destination and arguments before calling the router itself. |
+
+Today the playground displays the calldata as escaped bytes. It never signs or submits the swap. The script requires local chain ID 31337 and uses a placeholder router at `0x4001`. To adapt the preview, replace the addresses and chain ID, verify that the pairs belong to the router’s factory and check the recipient and deadline. The account that ultimately calls the router needs the input tokens and the appropriate allowance. The quote can change before execution.
 
 ## Save fields
+
+Run these examples on your own [core `Cobra` contract](contracts.md#saved-fields). In the playground each run starts with empty fields.
 
 | Script | How it runs |
 | --- | --- |
@@ -102,7 +111,7 @@ The result includes a router `to` address, zero ETH value and ABI calldata for [
 
 [v3_multihop_trade.cobra](../examples/v3_multihop_trade.cobra) targets the four-field `exactInput((bytes,address,uint256,uint256))` interface used by [Uniswap's V3 swap router interface](https://github.com/Uniswap/swap-router-contracts/blob/main/contracts/interfaces/IV3SwapRouter.sol). Its ten integer arguments are router, input token, intermediate token, output token, first fee, second fee, recipient, input amount, minimum output and deadline. The executor must already hold the input tokens. The script checks the deadline, balance and zero starting allowance; approves exactly the input amount; builds the packed path; calls the router; compares the recipient's output balance; then clears the allowance. A failure reverts the entire executor transaction.
 
-This is an executor script, so run it through the owner-controlled `CobraExecutor`, not the public playground's read-only mode. The deadline is checked by Cobra because this four-field router method has no deadline argument. Test the chosen router, tokens, path, amount and recipient on a fork before a funded execution. The older five-field `exactInput` interface has a different selector and layout.
+Run this example through your own `CobraExecutor`. The playground reader rejects `raw_call`. The script checks the deadline because this four-field router method has no deadline argument. Test the chosen router, tokens, path, amount and recipient on a fork before a funded execution. The older five-field `exactInput` interface has a different selector and layout.
 
 ## Compare live pools
 

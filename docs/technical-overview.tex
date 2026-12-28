@@ -19,8 +19,8 @@
 \pagestyle{fancy}
 \fancyhf{}
 \fancyhead[L]{\sffamily\small COBRA \textcolor{copper}{/} TECHNICAL OVERVIEW}
-\fancyhead[R]{\sffamily\small 25 DEC 2026}
-\fancyfoot[L]{\sffamily\small Local source snapshot \texttt{0943a2e}}
+\fancyhead[R]{\sffamily\small 28 DEC 2026}
+\fancyfoot[L]{\sffamily\small Implementation snapshot \texttt{b08eeeb}}
 \fancyfoot[R]{\sffamily\small\thepage}
 \renewcommand{\headrulewidth}{0.3pt}
 \renewcommand{\footrulewidth}{0pt}
@@ -55,8 +55,8 @@
 
 {\large Technical model, implemented capabilities, and current shortcomings\par}
 \vspace{8mm}
-{\sffamily\small Source snapshot: \texttt{0943a2e} on \texttt{feat/abi-example-scripts}\\
-Prepared 25 December 2026 from the local Cobra checkout\par}
+{\sffamily\small Implementation snapshot \texttt{b08eeeb} on \texttt{main}\\
+Updated 28 December 2026\par}
 \end{minipage}\hfill
 \begin{minipage}[t]{0.30\linewidth}
 \vspace{-4mm}
@@ -66,16 +66,33 @@ Prepared 25 December 2026 from the local Cobra checkout\par}
 \vfill
 \colorbox{paper}{\parbox{\dimexpr\linewidth-2\fboxsep\relax}{%
 \small
-\key{In one sentence.} Cobra compiles a small, bounded script into bytecode that a Fe-written EVM interpreter can execute against Ethereum state. Its public reader is useful today for read-only exploration through RPC simulation; state-changing scripts require separate, owner-controlled contracts.}}
+\key{Five execution modes, two deployment models.} One shared interpreter is designed to support queries, transaction building, call building and delegatecall. Deploy your own interpreter for saved fields or a dedicated account. The playground already supports queries and calldata previews.}}
 \vspace{10mm}
 \ruleline
 {\sffamily\small\color{iron}
-This report describes the implementation in the named local commit. It is a technical snapshot, not a stable language specification or a security assessment.}
+The execution model includes proposed capabilities. Sections 3 and 4 describe the contracts and workflows available in this snapshot.}
 \newpage
 
 \tableofcontents
-\vspace{8mm}
-\note{Reading guide}{Sections 1--3 describe the language and execution model. Sections 4--5 map concrete applications and limits. Section 6 separates current shortcomings from capabilities already implemented.}
+\vspace{4mm}
+\ruleline
+{\sffamily\bfseries\large Five ways to use Cobra\par}
+A script can compare two routes for a swap. The mode determines who decides to trade and which account the router sees.
+
+{\small
+\begin{tabularx}{\linewidth}{>{\bfseries\sffamily}p{36mm}p{21mm}LL}
+\hline
+Mode & Interpreter & Script result or action & Router sees\\
+\hline
+Read-only & Shared & The better quote & No swap\\
+Transaction builder & Shared & A transaction for review & Signing account\\
+Call builder & Shared & A call for a contract to check & Contract, if accepted\\
+Delegatecall & Shared & A swap as an existing contract & Delegating contract\\
+Owned interpreter & Your own & A swap from a dedicated account & Owned executor\\
+\hline
+\end{tabularx}}
+
+\note{Available today}{The playground reads Ethereum and displays a target, value and calldata for either builder. Wallet export, structured call results and delegatecall are planned. Saved fields and external actions currently use separate contracts.}
 \newpage
 
 \section{Purpose and shape}
@@ -119,18 +136,31 @@ Cobra has no general floating-point number or Python \term{/} operator. \term{//
 
 These choices fit wei, token balances, prices, basis points, and slippage bounds. They do not make arbitrary protocol arithmetic safe automatically: a script still needs to check units, decimal scales, oracle freshness, and input ranges.
 
+\newpage
 \subsection{State and effects}
 
-Ordinary names and collections disappear after each invocation. The core interpreter adds \term{state.name}: a signed integer field scoped to the \emph{immediate EVM caller} and that interpreter address. For example:
+Local variables last for one invocation. To keep a value across transactions, deploy the core \term{Cobra} contract. A \term{state.name} field stores a signed integer for the immediate caller on that deployment. This script counts visits at least one day apart.
 \begin{verbatim}
 assert block.timestamp >= state.next
 state.next = block.timestamp + 1 day
 state.visits += 1
 state.visits
 \end{verbatim}
-\term{preview} loads the caller's saved fields and discards writes; \term{commit} persists staged writes only after the entire script and scalar result check succeed. All scripts committed by the same caller share the same field namespace. Field values are on-chain and public. The executor contract has no such persistent \term{state} fields.
+\term{preview} loads the caller's fields and discards writes. A successful \term{commit} transaction saves changes after checking the scalar result. All scripts committed by one caller on that instance share field names. Values are public. The executor has no saved fields.
 
 \section{Execution hosts and interfaces}
+
+\subsection{Shared and owned deployments}
+
+The proposed shared interpreter keeps no persistent or transient Cobra fields. Direct calls can read chain state and return values. A transaction builder prepares a destination, ETH value and calldata for a wallet to review and sign. A call builder returns those details to a contract that checks them and decides whether to act. Today the reader displays the plan as text.
+
+With \href{https://eips.ethereum.org/EIPS/eip-7}{\term{DELEGATECALL}}, a vault could authorize a script to perform the swap itself. Suppose Alice calls the vault. A normal call to the reader gives the script the vault as \term{msg.sender}, and a pool queried by the script sees the reader. Under delegation, the script would see Alice as \term{msg.sender} and the vault as \term{self.address}. The pool would see the vault. Only delegated execution would permit state-changing calls through the shared interpreter.
+
+Delegation gives the script the vault's authority. The vault must authorize the script and its inputs, control callbacks and propagate failures. Delegated code also shares the vault's persistent and transient storage. The current reader loads a compiler address from storage, and the executor stores an owner and lock. Those accesses would use the vault's slots. The current contracts are unsuitable as delegatecall targets.
+
+Deploy your own instance for fields that survive a call or for a dedicated address with its own balances and permissions. These capabilities currently live in separate contracts. Transaction-local fields shared across calls remain a possible extension for owned instances.
+
+\subsection{Current hosts}
 
 \begin{tabularx}{\linewidth}{>{\bfseries\sffamily}p{31mm} L L}
 \hline
@@ -140,7 +170,7 @@ Native CLI & Compile, inspect, and run pure scripts; build ABI bytes; interactiv
 Core \term{Cobra} & Read EVM context, fixed token and protocol interfaces; evaluate source or image; preview/commit caller fields & No arbitrary selector, token transfer, or raw call. Nonpayable.\\
 \term{CobraReader} & Public read-only evaluation with \term{raw\_staticcall} and ABI byte helpers & No state-changing \term{raw\_call}. External call runs under EVM static-call rules.\\
 \term{CobraExecutor} & Owner submits a compiled image; \term{raw\_staticcall} and zero-value \term{raw\_call} & Target sees the executor as caller. The executor must own funds or allowances; no persistent fields.\\
-\term{CobraTrader} & Owner-run V2 swap with Cobra policy checks & A specialized optional contract, separate from the shared interpreter.\\
+\term{CobraTrader} & Owner-run V2 swap with Cobra policy checks & The trader requests a minimum output from the core interpreter and executes the swap itself.\\
 \hline
 \end{tabularx}
 
@@ -150,7 +180,7 @@ Source methods \term{eval} and \term{evalRepr} compile and execute in one call. 
 
 The core \term{eval} and \term{execute} paths start with temporary zero-initialized fields. Only \term{preview} and \term{commit} load saved fields. Because a preview can observe one block and the eventual transaction another, callers must not treat its result as an atomic promise about a later commit.
 
-The interpreter's own \term{msg.sender} is the immediate caller, not an arbitrary wallet named in a script. In the browser, setting the \term{from} address for \term{eth\_call} changes simulated context; it conveys no signing authority.
+On a direct call, \term{msg.sender} is the immediate caller. In the browser, setting the \term{from} address for \term{eth\_call} changes the simulated caller and confers no signing authority.
 
 \subsection{Read and write paths}
 
@@ -174,7 +204,8 @@ The owner-controlled executor adds \term{raw\_call}. An example script approves 
 Use case & Current route\\
 \hline
 Explore live state & Browser playground runs \term{CobraReader} and compiler as temporary code in \term{eth\_call}, pinned to a selected block hash. No deployment or paid transaction is required.\\
-Share a query & Source, integer arguments, mode, caller, and optional block travel in a URL fragment; the chosen RPC URL and wallet are excluded.\\
+Share a query & A URL fragment carries the source, integer arguments, local or live selection, caller and optional block. The RPC URL and wallet stay local.\\
+Preview a call & The local route example compares two quotes and displays a router address, zero ETH value and escaped calldata.\\
 Inspect unknown methods & \term{raw\_staticcall} with manually assembled ABI data and checked return words. Examples cover V3 pool fields, ERC-1271 signatures, ERC-20 metadata bytes, and revert data.\\
 Model DeFi decisions & Exact integer arithmetic, token and market reads, assertions, fixed-point helpers, quote and slippage calculations.\\
 Persist a personal integer & Compile once, use \term{preview}, then submit \term{commit} from the same caller.\\
@@ -186,7 +217,7 @@ Trade under a policy & Optional owner-controlled trader or executor, funded and 
 
 The workspace has four Fe ingots: \term{cobra\_lang} (compiler and VM), \term{cobra} (native CLI), \term{cobra\_evm} (compiler and core EVM contracts), and \term{cobra\_defi} (optional reader, executor, trader, and adapter). Fe build-time reflection helps derive builtin signatures from message declarations; this is compiler implementation machinery, not runtime Python-style reflection inside a Cobra script.
 
-At this source snapshot, native and EVM O0/O2 tests, Python differential checks, documentation examples, Anvil comparison, and 20 playground tests were reported passing. A mainnet fork simulation executed the example V3 two-hop route and checked rollback with an impossible minimum. These are useful correctness checks, but they do not amount to an audit or a public production deployment. The live browser reads through an RPC provider that supports temporary code state overrides and block-hash selection; some providers do not.
+The Fe ingots are unchanged since the previous report on \term{0943a2e}. That report recorded passing native and EVM tests at O0 and O2, Python differential checks and Anvil comparisons. A fork simulation checked a V3 two-hop swap and rollback when the requested minimum was impossible. The playground tests also exercise read-only execution, calldata previews, documentation links and search. Live reads depend on an RPC provider that supports temporary code overrides and block-hash selection.
 
 \section{Hard limits and costs}
 
@@ -276,6 +307,6 @@ The owner-only V3 route example uses a different host and authority. It checks t
 \section*{Source and reproducibility}
 \addcontentsline{toc}{section}{Source and reproducibility}
 
-This report was checked against local Cobra commit \term{0943a2e} on \term{feat/abi-example-scripts}. The principal references in that tree are \term{README.md}, \term{docs/language.md}, \term{docs/contracts.md}, \term{docs/ethereum.md}, \term{docs/raw-calls.md}, \term{docs/errors.md}, \term{docs/playground.md}, \term{docs/development.md}, the Fe ingots, and the examples. Runtime sizes were read directly from \term{out/evm/*.runtime.bin} produced with Fe \term{f343aa324} and \term{-O s}. This PDF was typeset from \term{docs/technical-overview.tex}.
+The implementation reference is Cobra commit \term{b08eeeb} on \term{main}. The execution model and current availability are described in \term{docs/modes.md}. See also \term{docs/contracts.md}, \term{docs/raw-calls.md} and \term{docs/playground.md}. The runtime sizes match the local \term{out/evm/*.runtime.bin} artifacts. The original measurements used Fe \term{f343aa324} with \term{-O s}. This report is typeset from \term{docs/technical-overview.tex}.
 
 \end{document}
