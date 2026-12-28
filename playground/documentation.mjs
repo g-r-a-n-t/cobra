@@ -17,16 +17,49 @@ const menu = [
 const docs = new Set(menu.map(([, path]) => path))
 const examples = readdirSync('../examples').filter(name => name.endsWith('.cobra'))
 const sources = new Set(examples.map(name => 'examples/' + name))
+const slug = title => title.toLowerCase().replace(/[^\p{L}\p{N}_ -]/gu, '').replaceAll(' ', '-')
+
+function plain(text) {
+  return text.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[`*#|]/g, ' ')
+    .replace(/\s+/g, ' ').trim()
+}
+
+function sections(path, pageTitle) {
+  const entries = []
+  let title = pageTitle
+  let section = ''
+  let lines = []
+  let fenced = false
+  const finish = () => {
+    const text = plain(lines.join(' '))
+    if (text.length > 20 || section) entries.push({ path, pageTitle, title, section, text })
+  }
+  for (const line of read(path).split('\n')) {
+    if (/^\s*(```|~~~)/.test(line)) {
+      fenced = !fenced
+      continue
+    }
+    const heading = !fenced && line.match(/^#{1,6} (.+)$/)
+    if (heading) {
+      finish()
+      title = plain(heading[1])
+      section = slug(heading[1])
+      lines = []
+    } else lines.push(line)
+  }
+  finish()
+  return entries
+}
 
 function pageHtml(path) {
   const headings = new Set()
   const marked = new Marked({ renderer: {
     html(token) { return escape(token.text) },
     heading(token) {
-      const slug = token.text.toLowerCase().replace(/[^\p{L}\p{N}_ -]/gu, '').replaceAll(' ', '-')
-      if (headings.has(slug)) throw Error('Duplicate documentation heading: ' + path + '#' + slug)
-      headings.add(slug)
-      return '<h' + token.depth + ' id="' + escape(slug) + '">' + this.parser.parseInline(token.tokens)
+      const anchor = slug(token.text)
+      if (headings.has(anchor)) throw Error('Duplicate documentation heading: ' + path + '#' + anchor)
+      headings.add(anchor)
+      return '<h' + token.depth + ' id="' + escape(anchor) + '">' + this.parser.parseInline(token.tokens)
         + '</h' + token.depth + '>\n'
     },
     link(token) {
@@ -50,10 +83,13 @@ function pageHtml(path) {
 
 export function documentation() {
   const pages = Object.fromEntries(menu.map(([, path]) => [path, pageHtml(path)]))
+  const index = menu.flatMap(([pageTitle, path]) => sections(path, pageTitle))
   for (const path of sources) {
     const title = path.split('/').at(-1)
     pages[path] = '<h1>' + escape(title) + '</h1><p>Example source</p><pre><code>'
       + escape(read(path)) + '</code></pre>'
+    index.push({ path, pageTitle: 'Example source', title, section: '',
+      text: plain(read(path)) })
   }
-  return { menu, pages }
+  return { menu, pages, index }
 }

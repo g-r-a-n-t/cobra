@@ -37,9 +37,9 @@ async function bundle(entry, values) {
 }
 
 const worker = await bundle('worker.mjs', {})
-const { menu: docMenu, pages: docPages } = documentation()
+const { menu: docMenu, pages: docPages, index: docIndex } = documentation()
 const script = await bundle('app.mjs', { WORKER_SOURCE: worker, EXAMPLES: examples,
-  CONTRACTS: contracts, DOC_PAGES: docPages })
+  CONTRACTS: contracts, DOC_PAGES: docPages, DOC_INDEX: docIndex })
 const lock = JSON.parse(read('package-lock.json'))
 const licenses = ['Cobra\nhttps://github.com/g-r-a-n-t/cobra\n' + read('../LICENSE')]
 for (const name of [...packages].sort()) {

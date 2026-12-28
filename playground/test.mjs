@@ -6,12 +6,13 @@ import { run } from './runtime.mjs'
 import { runLive, encodeEval, decodeOutput, stateOverrides, caller, blockTag } from './live.mjs'
 import { shareURL, readShare, HOSTED_PLAYGROUND } from './share.mjs'
 import { documentation } from './documentation.mjs'
+import { searchDocumentation } from './search.mjs'
 import { readdirSync } from 'node:fs'
 
 const execute = (source, args = '') => run(contracts, source, args)
 
 test('offline documentation includes every guide, example and working internal section link', () => {
-  const { menu, pages } = documentation()
+  const { menu, pages, index } = documentation()
   const guides = readdirSync('../docs').filter(name => name.endsWith('.md'))
   const sources = readdirSync('../examples').filter(name => name.endsWith('.cobra'))
   assert.deepEqual(menu.map(([, path]) => path).sort(), guides.map(name => 'docs/' + name).sort())
@@ -28,8 +29,29 @@ test('offline documentation includes every guide, example and working internal s
     }
   }
   assert.ok(links > 100)
+  for (const entry of index) {
+    assert.ok(pages[entry.path], 'Search result points to missing page: ' + entry.path)
+    if (entry.section) assert.ok(pages[entry.path].includes('id="' + entry.section + '"'),
+      'Search result points to missing section: ' + entry.path + '#' + entry.section)
+  }
   assert.match(pages['docs/language.md'], /The Cobra language/)
   assert.doesNotMatch(Object.values(pages).join('\n'), /ethereum foundation|foundationtipjar|ef holdings/i)
+})
+
+test('documentation search finds headings, prose and code in guides and examples', () => {
+  const { index } = documentation()
+  const limits = searchDocumentation(index, 'RESOURCE LIMITS')
+  assert.equal(limits.results[0].path, 'docs/errors.md')
+  assert.equal(limits.results[0].section, 'resource-limits')
+  assert.ok(searchDocumentation(index, 'raw_staticcall').total > 0)
+  const source = searchDocumentation(index, 'exactInput')
+  assert.ok(source.results.some(result => result.path === 'examples/v3_multihop_trade.cobra'))
+  assert.match(source.results[0].snippet, /exactInput/)
+  assert.equal(searchDocumentation(index, 'no such concept').total, 0)
+  assert.equal(searchDocumentation(index, ' ').total, 0)
+  const bounded = searchDocumentation(index, 'state', 3)
+  assert.ok(bounded.total > 3)
+  assert.equal(bounded.results.length, 3)
 })
 
 const answers = {

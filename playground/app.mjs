@@ -1,6 +1,7 @@
 import { editor } from './editor.mjs'
 import { runLive, DEFAULT_RPC, caller, blockTag } from './live.mjs'
 import { readShare, shareURL } from './share.mjs'
+import { searchDocumentation } from './search.mjs'
 
 const $ = id => document.getElementById(id)
 const format = n => n == null ? '—' : n.toLocaleString('en-US')
@@ -100,14 +101,59 @@ let currentDoc = 'docs/README.md'
 function showDoc(page = currentDoc, section = '') {
   if (!Object.hasOwn(DOC_PAGES, page)) return
   currentDoc = page
+  $('docs-search').value = ''
   $('docs-content').innerHTML = DOC_PAGES[page]
   for (const button of document.querySelectorAll('.docs-menu button')) {
     button.setAttribute('aria-current', String(button.dataset.doc === page))
   }
   $('docs-content').scrollTop = 0
-  if (!$('documentation').open) $('documentation').showModal()
+  if (!$('documentation').open) {
+    $('documentation').showModal()
+    $('docs-search').focus()
+  }
   if (section) $('docs-content').querySelector('[id="' + CSS.escape(section) + '"]')?.scrollIntoView()
   menu(false)
+}
+function renderDocSearch(query) {
+  if (!query.trim()) return showDoc()
+  const { total, results } = searchDocumentation(DOC_INDEX, query)
+  const content = $('docs-content')
+  const heading = document.createElement('h1')
+  heading.textContent = 'Search results'
+  const status = document.createElement('p')
+  status.setAttribute('role', 'status')
+  status.textContent = total ? total + (total === 1 ? ' result' : ' results')
+    + (total > results.length ? ' · showing first ' + results.length : '') : 'No matches'
+  content.replaceChildren(heading, status)
+  for (const entry of results) {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'docs-result'
+    button.dataset.doc = entry.path
+    button.dataset.section = entry.section
+    const location = document.createElement('span')
+    location.className = 'docs-result-location'
+    location.textContent = entry.pageTitle
+    const title = document.createElement('strong')
+    title.textContent = entry.title
+    const snippet = document.createElement('span')
+    snippet.className = 'docs-result-snippet'
+    snippet.textContent = entry.snippet
+    button.append(location, title, snippet)
+    content.append(button)
+  }
+  content.scrollTop = 0
+}
+$('docs-search').oninput = event => renderDocSearch(event.target.value)
+$('docs-search').onkeydown = event => {
+  if (event.key === 'Enter' && $('docs-search').value.trim()) {
+    event.preventDefault()
+    $('docs-content').querySelector('.docs-result')?.click()
+  } else if (event.key === 'Escape' && $('docs-search').value) {
+    event.preventDefault()
+    event.stopPropagation()
+    showDoc()
+  }
 }
 $('documentation').addEventListener('click', event => {
   const link = event.target.closest('[data-doc]')

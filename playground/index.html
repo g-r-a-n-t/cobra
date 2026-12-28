@@ -161,7 +161,11 @@
   <p>Chain 31337, block 1, timestamp 1700000000. Base fee 1 gwei, gas price 2 gwei. The sender is <code>0xcafe</code> with 3 ETH. Cobra runs at <code>0xc002</code>.</p>
 </dialog>
 <dialog id="documentation" aria-label="Cobra documentation">
-  <form method="dialog" class="docs-header"><h2>Documentation</h2><button class="icon" aria-label="Close">{{X}}</button></form>
+  <div class="docs-header">
+    <h2>Documentation</h2>
+    <div class="docs-search-box">{{Search}}<input id="docs-search" type="search" placeholder="Search guides and examples" aria-label="Search documentation" autocomplete="off" spellcheck="false"></div>
+    <form method="dialog"><button class="icon" aria-label="Close">{{X}}</button></form>
+  </div>
   <div class="docs-layout">
     <div class="docs-menu" aria-label="Documentation sections">{{docmenu}}</div>
     <article id="docs-content" class="docs-content"></article>

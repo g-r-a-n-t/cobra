@@ -4,6 +4,8 @@
 
 Open the [GitHub Pages playground](https://g-r-a-n-t.github.io/cobra/) or `cobra-playground.html` in a browser. The page includes the Cobra compiler, interpreter, editor and sample contracts. Local examples run offline without a wallet, RPC endpoint or local Fe installation. **Live Ethereum** reads real mainnet state through an RPC endpoint. If you have the repository instead of the HTML file, [build it once](#build-the-file).
 
+Open **Documentation** in the header to read the bundled guides and example sources. Search by topic, function name or code identifier; selecting a result opens the matching section. The search works offline.
+
 This is the [read-only execution mode](modes.md#available-today). A live run returns an answer and cannot persist Cobra fields or make `raw_call` actions. The current reader does accept `state.name` syntax, but those fields start at zero on each call and are not saved.
 
 ## Read Ethereum now
