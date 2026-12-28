@@ -58,7 +58,7 @@ function runtime(name) {
 }
 const contracts = { compiler: runtime('CobraCompiler'), reader: runtime('CobraReader') }
 const { runLive } = await import('../playground/live.mjs')
-const source = readFileSync(resolve(root, 'examples/ef_tracked_holdings.cobra'), 'utf8')
+const source = readFileSync(resolve(root, 'tools/ef_tracked_holdings.cobra'), 'utf8')
 const result = await runLive(contracts, source, String(stakeGwei * 1_000_000_000n),
   { block: String(executionBlock) })
 if (result.error) throw Error(`Cobra ${result.error.code} at ${result.error.line}:${result.error.column}: ${result.error.message}`)

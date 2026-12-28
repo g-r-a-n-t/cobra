@@ -1,0 +1,52 @@
+# Read-only preview using three local V2 pair fixtures. Replace the pairs
+# and verify that they belong to the chosen router's factory before signing.
+router, amount, tolerance, recipient = msg.args
+router = address(router)
+recipient = address(recipient)
+sell, via, buy = 0x1002, 0x1004, 0x1001
+direct, first, second = 0x2001, 0x2002, 0x2003
+assert chain.id == 31337 and router != 0 and recipient != 0
+assert amount > 0 and 0 <= tolerance < 10_000
+
+def ordered_reserves(pair, token_in, token_out):
+    token0, token1 = uniswap_v2.token0(pair), uniswap_v2.token1(pair)
+    reserve0, reserve1, _ = uniswap_v2.reserves(pair)
+    assert reserve0 > 0 and reserve1 > 0
+    if (token_in, token_out) == (token0, token1):
+        return reserve0, reserve1
+    assert (token_in, token_out) == (token1, token0)
+    return reserve1, reserve0
+
+direct_in, direct_out = ordered_reserves(direct, sell, buy)
+first_in, first_out = ordered_reserves(first, sell, via)
+second_in, second_out = ordered_reserves(second, via, buy)
+direct_quote = uniswap_v2.quote(amount, direct_in, direct_out)
+middle_quote = uniswap_v2.quote(amount, first_in, first_out)
+via_quote = uniswap_v2.quote(middle_quote, second_in, second_out) if middle_quote else 0
+direct_spot = muldiv(amount, direct_out, direct_in)
+via_spot = muldiv(muldiv(amount, first_out, first_in), second_out, second_in)
+
+use_direct = direct_quote >= via_quote
+quote = direct_quote if use_direct else via_quote
+spot = direct_spot if use_direct else via_spot
+assert quote > 0 and spot > 0
+minimum = min_out(quote, tolerance)
+assert minimum > 0
+path = abi.word(sell) + (abi.word(buy) if use_direct else abi.word(via) + abi.word(buy))
+path_length = 2 if use_direct else 3
+deadline = block.timestamp + 5 minutes
+calldata = (
+    abi.selector('swapExactTokensForTokens(uint256,uint256,address[],address,uint256)')
+    + abi.word(amount) + abi.word(minimum) + abi.word(160)
+    + abi.word(recipient) + abi.word(deadline)
+    + abi.word(path_length) + path
+)
+{
+    'route': 'direct' if use_direct else 'via',
+    'quoted_output': quote,
+    'minimum_output': minimum,
+    'quote_vs_spot_bps': price_impact(spot, quote),
+    'to': hex_address(router),
+    'value_wei': 0,
+    'calldata': calldata,
+}

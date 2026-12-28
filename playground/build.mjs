@@ -52,8 +52,9 @@ const fields = {
   logo: url('../assets/cobra-dark.svg', 'image/svg+xml'),
   styles: read('style.css').replace('{{inter}}', font('inter')).replace('{{mono}}', font('jetbrains-mono')),
   live: examples.filter(item => item.network === 'live').map(button).join(''),
-  defi: examples.slice(0, 7).map(button).join(''),
-  language: examples.slice(7).filter(item => item.network !== 'live').map(button).join(''),
+  read: examples.filter(item => item.network !== 'live' && item.section === 'read').map(button).join(''),
+  markets: examples.filter(item => item.network !== 'live' && item.section === 'markets').map(button).join(''),
+  language: examples.filter(item => item.network !== 'live' && item.section === 'language').map(button).join(''),
   licenses: escape(licenses.join('\n\n')),
   script: script.replace(/<\/script/gi, '<\\/script'),
 }

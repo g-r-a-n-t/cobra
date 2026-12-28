@@ -17,7 +17,7 @@ The compiler and EVM contracts are written in Fe. No public Cobra contract is de
 
 ## Results are separate from authority
 
-A script can return a scalar or a display representation of a string, collection or bytes. The raw-call host can construct ABI calldata as bytes. **Constructing bytes does not execute a transaction.** The owned executor's `raw_call` does execute a call from its own address. There is no structured unsigned transaction or atomic batch result type yet.
+A script can return a scalar or a display representation of a string, collection or bytes. The raw-call host can construct ABI calldata as bytes. **Constructing bytes does not execute a transaction.** The [call plan preview](examples.md#preview-an-unsigned-call) returns a dictionary with a router address, zero ETH value and calldata, but it is not a typed unsigned transaction. The owned executor's `raw_call` does execute a call from its own address. There is no structured unsigned transaction or atomic batch result type yet.
 
 `eth_call` simulates an EVM call without committing its state. A real `STATICCALL` also prevents writes by the callee. The live reader uses static calls for arbitrary methods and has no `raw_call`; the playground's `eth_call` is a simulation, not authorization to act as the chosen `from` address. Built-in reads also use static calls. See [Ethereum context](ethereum.md#context-and-inputs) and [raw calls](raw-calls.md).
 

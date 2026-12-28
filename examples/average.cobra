@@ -1,0 +1,4 @@
+# A whole-number average of the supplied integers.
+values = msg.args
+assert len(values) > 0
+sum(values) // len(values)

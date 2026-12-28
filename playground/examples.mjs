@@ -1,11 +1,14 @@
 import { readFileSync } from 'node:fs'
 
-function sample(name, title, icon, args = '', hint = '', network = 'local') {
+function sample(name, title, icon, args = '', hint = '', network = 'local', section = 'language') {
   const source = readFileSync('../examples/' + name + '.cobra', 'utf8').trimEnd()
-  return { name, title, icon, source, args, hint, network }
+  return { name, title, icon, source, args, hint, network, section }
 }
 
 export const examples = [
+  sample('account_snapshot', 'Inspect an account', 'ScanSearch', '0x1001',
+    'Try 0xcafe to see the local caller with 3 ETH and no contract code.', 'local', 'read'),
+  sample('portfolio', 'Token balances', 'Wallet', '', '', 'local', 'read'),
   {
     name: 'swap_quote', title: 'Swap quote', icon: 'ArrowLeftRight',
     source: [
@@ -25,11 +28,14 @@ export const examples = [
       '}',
     ].join('\n'),
     args: '50', hint: 'Slippage tolerance in basis points. Try 100 for 1%.',
+    section: 'markets',
   },
-  sample('compare_routes', 'Compare routes', 'Route'),
-  sample('portfolio', 'Token balances', 'Wallet'),
-  sample('swap_check', 'Swap approval', 'ShieldCheck'),
-  sample('fees', 'Trading fees', 'Percent'),
+  sample('compare_routes', 'Compare routes', 'Route', '', '', 'local', 'markets'),
+  sample('route_call_plan', 'Call plan preview', 'FileCode2',
+    '0x4001, 1000000000000000000, 50, 0xcafe',
+    'Local fixture pools. Returns an unsigned calldata preview; it never trades.', 'local', 'markets'),
+  sample('swap_check', 'Swap approval', 'ShieldCheck', '', '', 'local', 'markets'),
+  sample('fees', 'Trading fees', 'Percent', '', '', 'local', 'markets'),
   sample('split', 'Split a payment', 'Split'),
   {
     name: 'price_feed', title: 'Price feed', icon: 'ChartNoAxesCombined',
@@ -41,13 +47,12 @@ export const examples = [
       '',
       "{'eth_usd': format_units(price, 8), 'age_seconds': age}",
     ].join('\n'),
-    args: '', hint: '',
+    args: '', hint: '', section: 'markets',
   },
   sample('squares', 'Comprehensions', 'Brackets'),
   sample('scores', 'Dictionaries', 'Braces'),
   sample('factorial', 'Recursion', 'Repeat2'),
-  sample('check_in', 'State fields', 'Database'),
-  sample('minimum', 'Arguments', 'ListOrdered', '2000, 50', 'Quote in base units, then tolerance in basis points.'),
+  sample('average', 'Arguments', 'ListOrdered', '12, 19, 16', 'Three integer readings; try changing their values.'),
   sample('live_usdc', 'USDC supply now', 'Radio', '',
     'The block and USDC supply update when you run on latest.', 'live'),
   sample('live_usdc_v3_pools', 'USDC in V3 pools', 'Layers3', '',
@@ -61,6 +66,4 @@ export const examples = [
     'Reads name, symbol and decimals from mainnet USDC; text is shown as escaped bytes.', 'live'),
   sample('revert_inspector', 'Revert inspector', 'ScanSearch', '0',
     'Set the target address and edit fail() to the method you want to inspect.', 'live'),
-  sample('ef_tracked_holdings', 'EF tracked holdings', 'Wallet', '',
-    'One USD total. Empty arguments exclude staking; supply the 34 tracked validators’ balance in wei to include it.', 'live'),
 ]

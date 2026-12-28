@@ -30,10 +30,12 @@
     <div class="groups">
       <h3>Live Ethereum</h3>
       <div id="live-examples">{{live}}</div>
-      <h3>DeFi</h3>
-      <div id="defi">{{defi}}</div>
-      <h3>Language</h3>
+      <h3>Local reads</h3>
+      <div id="read">{{read}}</div>
+      <h3>Language and calculations</h3>
       <div id="language">{{language}}</div>
+      <h3>Market analysis</h3>
+      <div id="markets">{{markets}}</div>
       <h3>Workspace</h3>
       <button data-script="scratch" class="example">{{SquarePen}}Scratchpad</button>
     </div>
@@ -101,12 +103,12 @@
         <p>Cobra runs in an RPC simulation against real chain state. No transaction is sent.</p>
       </section>
       <section id="data">
-        <div class="row"><h2>{{Database}}Sample market</h2>
+        <div class="row"><h2>{{Database}}Local fixtures</h2>
           <button data-open="market" class="icon" title="View sample contracts" aria-label="View sample contracts">{{Info}}</button>
         </div>
-        <div class="pair"><span class="token eth">♦</span><span class="token usd">$</span> WETH / USDC <code>0x2001</code></div>
-        <div class="reserve">WETH reserve <span>1,000</span></div>
-        <div class="reserve">USDC reserve <span>2,500,000</span></div>
+        <div class="pair">Account <code>0x1001</code> · sample token contract</div>
+        <div class="reserve">Local caller <span>0xcafe · 3 ETH</span></div>
+        <div class="reserve">Block <span>1 · chain 31337</span></div>
         <button data-open="market" class="link">All sample contracts {{ArrowRight}}</button>
       </section>
     </div>
@@ -146,9 +148,14 @@
   <p>Each run starts with a fresh simulated chain in this tab. Prices and balances are fixed examples. No wallet, live RPC requests or real transactions.</p>
   <h3>Sample contracts</h3>
   <dl>
+    <dt>0xcafe · caller</dt><dd>3 ETH and no contract code.</dd>
     <dt>0x1001 · USDC</dt><dd>6 decimals, balance 2,500 and allowance 1,000.</dd>
     <dt>0x1002 · WETH</dt><dd>18 decimals, balance 2 and zero allowance.</dd>
+    <dt>0x1004 · DAI</dt><dd>18 decimals, sample token for the two-hop route.</dd>
     <dt>0x2001 · V2 pool</dt><dd>Token 0 is USDC (2,500,000). Token 1 is WETH (1,000). Use raw units for quotes.</dd>
+    <dt>0x2002 · V2 pool</dt><dd>WETH / DAI reserves for the route preview.</dd>
+    <dt>0x2003 · V2 pool</dt><dd>USDC / DAI reserves for the route preview.</dd>
+    <dt>0x4001 · router placeholder</dt><dd>Appears only in the unsigned call preview. No router code is installed.</dd>
     <dt>0x3001 · ETH / USD feed</dt><dd>2,500 USD, 8 decimals. Updated 30 seconds before the sample block.</dd>
   </dl>
   <p>Tokens return the same sample values for every owner and spender. Only the methods above are available. Try <code>erc20.try_balance_of</code> for an unknown address.</p>
@@ -158,31 +165,29 @@
 <dialog id="guide">
   <form method="dialog"><h2>Quick reference</h2><button class="icon" aria-label="Close">{{X}}</button></form>
   <p>The last expression is the result. Use spaces to indent blocks. Ctrl or ⌘ + Enter runs your code. Every run starts with empty state.</p>
-  <h3>Amounts and rounding</h3>
-  <pre>amount = units('12.50', 6)
-format_units(amount, 6)  # '12.500000'
-min_out(2_000, 50)       # 1990
-muldiv(5, 3, 2)          # 7
-ceildiv(7, 2)            # 4</pre>
   <h3>Collections and functions</h3>
   <pre>def double(x):
     return 2 * x
 
 [double(i) for i in range(3)]</pre>
   <h3>Arguments and checks</h3>
-  <p>Enter <code>2000, 50</code> in Arguments and try this script.</p>
-  <pre>quote, bps_limit = msg.args
-assert quote &gt; 0
-min_out(quote, bps_limit)</pre>
-  <h3>Read the sample market</h3>
-  <pre>raw = erc20.balance_of(0x1001, msg.sender)
-format_units(raw, 6)</pre>
+  <p>Enter <code>12, 19, 16</code> in Arguments and try this script.</p>
+  <pre>values = msg.args
+assert len(values) &gt; 0
+sum(values) // len(values)</pre>
+  <h3>Read an account</h3>
+  <pre>account = address(msg.args[0])
+account.balance, account.has_code</pre>
+  <h3>Exact amounts</h3>
+  <pre>amount = units('12.50', 6)
+format_units(amount, 6)  # '12.500000'
+min_out(2_000, 50)       # 1990</pre>
   <p>Numbers are signed 256-bit integers. Use <code>//</code> for division. Each script has 4,096 source bytes and 10,000 VM steps.</p>
   <a href="https://github.com/g-r-a-n-t/cobra/blob/main/docs/language.md" target="_blank" rel="noopener noreferrer">Full language reference {{ArrowUpRight}}</a>
 </dialog>
 <dialog id="about">
   <form method="dialog"><h2>About Cobra</h2><button class="icon" aria-label="Close">{{X}}</button></form>
-  <p>Cobra is a Python-like scripting language for the EVM. Both contracts are written in Fe. This file bundles the compiler and interpreter. Local mode runs them inside EthereumJS with sample contracts. Live mode asks an Ethereum RPC to simulate them against the selected block.</p>
+  <p>Cobra is a bounded Python-like scripting language. Its compiler and read-only EVM interpreter are written in Fe and bundled in this file. Local mode runs them inside EthereumJS with sample contracts. Live mode asks an Ethereum RPC to simulate them against the selected block.</p>
   <p>The gas chart describes local execution only. Live mode reads real chain state without sending a transaction. Its RPC provider can see the source and arguments and may limit expensive calls.</p>
   <p>Edits stay in this tab until you close it. Download your script to keep it.</p>
   <a href="https://github.com/g-r-a-n-t/cobra" target="_blank" rel="noopener noreferrer">Cobra on GitHub {{ArrowUpRight}}</a>

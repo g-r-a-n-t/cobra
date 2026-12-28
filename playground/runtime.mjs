@@ -39,9 +39,18 @@ function fixture(methods) {
 const sample = new Map([
   [0x1001n, fixture({ '313ce567': [6], '70a08231': [2500_000000], 'dd62ed3e': [1000_000000] })],
   [0x1002n, fixture({ '313ce567': [18], '70a08231': [2n * 10n ** 18n], 'dd62ed3e': [0] })],
+  [0x1004n, fixture({ '313ce567': [18], '70a08231': [0], 'dd62ed3e': [0] })],
   [0x2001n, fixture({
     '0dfe1681': [0x1001], 'd21220a7': [0x1002],
     '0902f1ac': [2_500_000_000000n, 1000n * 10n ** 18n, 1699999990],
+  })],
+  [0x2002n, fixture({
+    '0dfe1681': [0x1002], 'd21220a7': [0x1004],
+    '0902f1ac': [1000n * 10n ** 18n, 2_600_000n * 10n ** 18n, 1699999990],
+  })],
+  [0x2003n, fixture({
+    '0dfe1681': [0x1001], 'd21220a7': [0x1004],
+    '0902f1ac': [2_500_000_000000n, 2_500_000n * 10n ** 18n, 1699999990],
   })],
   [0x3001n, fixture({ '313ce567': [8], 'feaf968c': [17, 2500_00000000n, 1699999970, 1699999970, 17] })],
 ])
@@ -92,7 +101,7 @@ export async function run(contracts, source, inputs) {
   const state = evm.stateManager
   await state.putAccount(sender, new Account(0n, 3n * 10n ** 18n))
   await state.putCode(compiler, hexToBytes(contracts.compiler))
-  await state.putCode(interpreter, hexToBytes(contracts.interpreter))
+  await state.putCode(interpreter, hexToBytes(contracts.reader))
   for (const [id, code] of sample) await state.putCode(address(id), code)
 
   async function call(to, data) {

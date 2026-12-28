@@ -41,7 +41,7 @@ The trailing comma is allowed. The braces form a dictionary. A `Repr` call displ
 
 ## Make it reusable
 
-Separate the changing inputs from the program. Save this as `average.cobra`:
+Separate the changing inputs from the program. Save this as `average.cobra` or use the [sample file](../examples/average.cobra):
 
 ```python
 numbers = msg.args
@@ -52,8 +52,8 @@ sum(numbers) // len(numbers)
 `msg.args` contains the integers passed by the caller. The assertion stops execution for an empty input.
 
 ```sh
-./out/cobra average.cobra -- 12 19 16
-./out/cobra average.cobra -- 7 14 21
+./out/cobra examples/average.cobra -- 12 19 16
+./out/cobra examples/average.cobra -- 7 14 21
 ```
 
 The results are `15` and `14`. To evaluate the same source on the EVM, use `evalWithArgs` with an integer array. To reuse bytecode, call [`compile` once and `executeWithArgs` repeatedly](contracts.md#reuse-a-program).

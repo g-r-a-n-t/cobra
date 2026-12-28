@@ -9,6 +9,7 @@ import { shareURL, readShare, HOSTED_PLAYGROUND } from './share.mjs'
 const execute = (source, args = '') => run(contracts, source, args)
 
 const answers = {
+  account_snapshot: "{'address': '0x0000000000000000000000000000000000001001', 'ether': '0.000000000000000000', 'has_code': True, 'block': 1}",
   swap_quote: "{'expected_usdc': '2490.017452', 'minimum_usdc': '2477.567365', 'slippage_bps': 50}",
   compare_routes: "['two hops', 'direct', 'direct']",
   portfolio: "{'0x0000000000000000000000000000000000001001': '2500.000000', '0x0000000000000000000000000000000000001002': '2.000000000000000000'}",
@@ -19,11 +20,10 @@ const answers = {
   squares: '165',
   scores: "['Ada', 'Sol']",
   factorial: '3628800',
-  check_in: '1',
-  minimum: '1990',
+  average: '15',
 }
 
-for (const { name, source, args } of examples.filter(item => item.network !== 'live')) {
+for (const { name, source, args } of examples.filter(item => item.network !== 'live' && item.name !== 'route_call_plan')) {
   test(name, async () => {
     const result = await execute(source, args)
     assert.equal(result.error, undefined)
@@ -32,6 +32,40 @@ for (const { name, source, args } of examples.filter(item => item.network !== 'l
     assert.ok(result.compileGas > 0 && result.runGas > 0)
   })
 }
+
+test('read-only route plan compares pools and encodes unsigned router calldata', async () => {
+  const plan = examples.find(item => item.name === 'route_call_plan')
+  const result = await execute(plan.source, plan.args)
+  assert.equal(result.error, undefined)
+  const summary = result.output.split("'calldata': ")[0]
+  assert.match(summary, /'route': 'via', 'quoted_output': 2579185668, 'minimum_output': 2566289740, 'quote_vs_spot_bps': 81/)
+  assert.match(summary, /'to': '0x0000000000000000000000000000000000004001', 'value_wei': 0/)
+
+  const displayedBytes = output => Buffer.from([...output.matchAll(/\\x([0-9a-f]{2})/g)]
+    .map(match => parseInt(match[1], 16)))
+  const encoded = displayedBytes(result.output)
+  const word = offset => BigInt('0x' + encoded.subarray(offset, offset + 32).toString('hex'))
+  assert.equal(encoded.subarray(0, 4).toString('hex'), '38ed1739')
+  assert.equal(encoded.length, 4 + 5 * 32 + 4 * 32)
+  assert.deepEqual([word(4), word(36), word(68), word(100), word(132)],
+    [10n ** 18n, 2566289740n, 160n, 0xcafen, 1700000300n])
+  assert.deepEqual([word(164), word(196), word(228), word(260)],
+    [3n, 0x1002n, 0x1004n, 0x1001n])
+
+  const large = await execute(plan.source, '0x4001, 100000000000000000000, 50, 0xcafe')
+  assert.equal(large.error, undefined)
+  assert.match(large.output.split("'calldata': ")[0], /'route': 'direct'/)
+  const direct = displayedBytes(large.output)
+  const directWord = offset => BigInt('0x' + direct.subarray(offset, offset + 32).toString('hex'))
+  assert.equal(direct.length, 4 + 5 * 32 + 3 * 32)
+  assert.deepEqual([directWord(164), directWord(196), directWord(228)],
+    [2n, 0x1002n, 0x1001n])
+})
+
+test('local reader forbids state-changing raw calls', async () => {
+  const result = await execute("raw_call(0x1001, abi.selector('transfer(address,uint256)'))")
+  assert.equal(result.error?.code, 26)
+})
 
 test('share links preserve source, arguments and live context', () => {
   const payload = { source: "# café\nchain.id, block.number", args: '1, 0xabc',

@@ -4,12 +4,13 @@
 
 Choose a program and open the source. The examples are grouped by [execution mode](modes.md), because the host determines what a script can do. Each file stands alone. Run local examples with `./out/cobra examples/NAME.cobra` after `make native`. For live reads, use the [browser playground](playground.md#read-ethereum-now), [a fork](quickstart.md#read-a-real-vault) or send the file contents to a [deployed interpreter](rpc.md). Addresses such as `0x1001` belong to local test fixtures. Replace them when using a real network.
 
-[Live routes](#compare-live-pools) · [Portfolio](#read-a-defi-position) · [Gas](#which-swap-route-wins-after-gas) · [Token selection](#find-the-first-token-with-a-full-unit-available) · [Balances](#check-several-token-balances-in-one-call) · [Fees](#compare-two-quotes-after-fees) · [Splits](#split-a-payment-down-to-the-last-unit)
+[Account](#inspect-an-account) · [ABI reads](#inspect-token-metadata-bytes) · [Call plan](#preview-an-unsigned-call) · [Markets](#compare-live-pools) · [Saved fields](#save-fields) · [Calculations](#which-swap-route-wins-after-gas)
 
 ## Run offline
 
 | Script | What to try |
 | --- | --- |
+| [Average readings](../examples/average.cobra) | Run with `-- 12 19 16` to return 15 |
 | [Minimum output](../examples/minimum.cobra) | Run with `-- 2000 50` for a 50 bp tolerance |
 | [Compare routes after gas](../examples/compare_routes.cobra) | Find the gas price where the better route changes |
 | [Net quotes](../examples/net_quotes.cobra) | Rank venues after their percentage fees |
@@ -23,26 +24,38 @@ Choose a program and open the source. The examples are grouped by [execution mod
 
 ## Read the EVM
 
-| Script | Inputs |
+### Accounts, tokens and ABI replies
+
+| Script | What to supply |
 | --- | --- |
+| [Account snapshot](../examples/account_snapshot.cobra) | One address. Read its ETH, code presence and block number |
 | [USDC supply now](../examples/live_usdc.cobra) | None. The browser playground reads real mainnet supply and block number |
-| [USDC in selected V3 pools](../examples/live_usdc_v3_pools.cobra) | None. Looks up USDC pools for WETH, DAI, USDT and WBTC across four fee tiers, then sums their USDC balances |
-| [V3 pool raw read](../examples/live_pool_tick_spacing.cobra) | None. Uses `abi.selector` and `raw_staticcall` to read a pool method outside the built-in helpers |
 | [Contract wallet signature](../examples/erc1271_signature.cobra) | Wallet address as one argument; replace the sample digest and signature in the file. Checks ERC-1271 at the selected block |
 | [ERC-20 metadata bytes](../examples/erc20_metadata_bytes.cobra) | Token address as one argument. Reads dynamic `name()` and `symbol()` replies plus decimals |
 | [Revert inspector](../examples/revert_inspector.cobra) | Target address as one argument; edit the selector. Shows returned data, an ABI error reason or a panic code |
-| [EF tracked holdings](../examples/ef_tracked_holdings.cobra) | One USD total; optional tracked validator balance in wei. See the [valuation guide](ef-holdings.md) |
-| [Vault to WETH](../examples/vault_to_weth.cobra) | Mainnet addresses are in the file. Change the holder to explore |
-| [DeFi portfolio](../examples/defi_portfolio.cobra) | Owner, token, vault, feed, Aave pool, maximum feed age |
-| [Best V2 route](../examples/best_route.cobra) | Input, intermediate and output tokens, three pairs and a raw amount |
-| [V2 quote](../examples/pool_quote.cobra) | Pair, input token, output token, amount, tolerance in basis points |
-| [V3 spot range](../examples/v3_spot.cobra) | Pool, input token, raw amount. Returns bounds before fees or price impact |
 | [Token watchlist](../examples/token_watch.cobra) | An owner followed by the token addresses to query |
 | [Portfolio](../examples/portfolio.cobra) | Caller and two tokens configured in source |
 | [Allowance](../examples/check_allowance.cobra) | Caller, example token and spender |
-| [Swap check](../examples/swap_check.cobra) | Caller, example token, router, input amount and supplied quote |
 | [First funded token](../examples/first_funded.cobra) | Caller and an ordered list in source |
 | [Token mask](../examples/token_mask.cobra) | Caller and a watchlist in source |
+
+### Markets and portfolios
+
+| Script | What to supply |
+| --- | --- |
+| [USDC in selected V3 pools](../examples/live_usdc_v3_pools.cobra) | None. Sums USDC balances at selected pools, not all V3 liquidity |
+| [V3 pool raw read](../examples/live_pool_tick_spacing.cobra) | None. Uses `raw_staticcall` for a method outside the built-in helpers |
+| [Vault to WETH](../examples/vault_to_weth.cobra) | Mainnet addresses are in the file. Change the holder to explore |
+| [DeFi portfolio](../examples/defi_portfolio.cobra) | Owner, token, vault, feed, Aave pool, maximum feed age |
+| [Best V2 route](../examples/best_route.cobra) | Input, intermediate and output tokens, three pairs and a raw amount |
+| [Call plan preview](../examples/route_call_plan.cobra) | Router, raw input, tolerance and recipient. Local pair fixtures produce unsigned ABI calldata |
+| [V2 quote](../examples/pool_quote.cobra) | Pair, input token, output token, amount, tolerance in basis points |
+| [V3 spot range](../examples/v3_spot.cobra) | Pool, input token, raw amount. Returns bounds before fees or price impact |
+| [Swap check](../examples/swap_check.cobra) | Caller, example token, router, input amount and supplied quote |
+
+### Inspect an account
+
+The [account snapshot](../examples/account_snapshot.cobra) is the default playground example. Local address `0x1001` has sample contract code and no ETH; changing the argument to `0xcafe` shows the local caller with 3 ETH and no code. In Live Ethereum mode, supply an address on that chain and read its state at the selected block. The script only reads; it does not act for the address.
 
 ### USDC held by selected V3 pools
 
@@ -61,6 +74,12 @@ The result covers ERC-20 balances at these selected pools. It excludes other V3 
 ### Inspect a failed call
 
 [revert_inspector.cobra](../examples/revert_inspector.cobra) makes one `raw_staticcall` and inspects its returned bytes. Edit `fail()` to the method you want to probe, then enter the target address. It recognizes standard `Error(string)` and `Panic(uint256)` revert payloads and otherwise returns the raw bytes. This is a read-only diagnostic script; a method that needs to change state may fail under `STATICCALL` for that reason alone.
+
+### Preview an unsigned call
+
+[route_call_plan.cobra](../examples/route_call_plan.cobra) compares direct and two-hop V2 routes for one exact input. It reads three local pair fixtures, chooses the larger quoted output, estimates the chosen route's loss against the reserve-ratio spot value in basis points, and applies a separate 50 basis point minimum-output tolerance. With the playground defaults, it chooses the route through DAI: the quote is 2,579.185668 sample USDC, the minimum is 2,566.289740, and the quote is 81 basis points below the no-fee spot estimate. The comparison includes swap fees and price impact; the 50 basis points are an additional limit for a later execution.
+
+The result includes a router `to` address, zero ETH value and ABI calldata for [`swapExactTokensForTokens`](https://github.com/Uniswap/v2-periphery/blob/master/contracts/UniswapV2Router02.sol). This is a **read-only call preview**. Cobra displays the calldata as escaped bytes, not a wallet-ready unsigned transaction, and the local router address `0x4001` is a placeholder. The script requires local chain ID 31337. To adapt it to live pools, replace the fixture addresses and chain ID, then verify that all selected pairs belong to the router's factory, that the signing account has the input token and allowance, and that the recipient and deadline are correct. The quote can change before a transaction executes. The playground never signs or broadcasts this plan.
 
 ## Save fields
 

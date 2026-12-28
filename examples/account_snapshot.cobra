@@ -1,0 +1,8 @@
+# Inspect one account at the selected block. No transaction is sent.
+account = address(msg.args[0])
+{
+    'address': hex_address(account),
+    'ether': format_units(account.balance, 18),
+    'has_code': account.has_code,
+    'block': block.number,
+}

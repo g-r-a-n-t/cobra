@@ -42,6 +42,7 @@ def snippets():
 
 def main():
     examples = sorted((ROOT / "examples").glob("*.cobra"))
+    tools = sorted((ROOT / "tools").glob("*.cobra"))
     index = (ROOT / "docs/examples.md").read_text()
 
     links = check_links()
@@ -49,6 +50,9 @@ def main():
     with TemporaryDirectory() as tmp:
         for path in examples:
             assert f"../examples/{path.name})" in index, f"Missing from example index: {path}"
+            invoke("compile", path, Path(tmp) / (path.stem + ".cob"))
+
+        for path in tools:
             invoke("compile", path, Path(tmp) / (path.stem + ".cob"))
 
         for where, source, expected in snippets():
@@ -63,7 +67,7 @@ def main():
             except AssertionError as err:
                 raise AssertionError(f"{where}: {err}") from err
 
-    print(f"Checked {links} local links, {len(examples)} example files and {blocks} Cobra blocks")
+    print(f"Checked {links} local links, {len(examples)} examples, {len(tools)} tool scripts and {blocks} Cobra blocks")
     print(f"{checked} documented results match native source and replay")
 
 

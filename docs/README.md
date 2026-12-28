@@ -26,4 +26,4 @@ There is no public Cobra deployment yet. The hosted playground reads Ethereum th
 - [Errors and limits](errors.md) lists error codes and resource bounds.
 - [Gas measurements](gas.md) compares complete source and bytecode executions.
 - [Local development](development.md) covers builds, tests and the Fe workspace.
-- [EF tracked holdings](ef-holdings.md) explains one application of read-only scripts.
+- [EF holdings tool](ef-holdings.md) documents a specialized read-only valuation runner outside the example set.
