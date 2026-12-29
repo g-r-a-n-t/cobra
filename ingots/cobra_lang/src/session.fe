@@ -59,7 +59,7 @@ impl Session {
             }
         }
         let mark = self.heap.checkpoint()
-        let result = ingot::vm::run_image<true, _>(
+        let result = ingot::vm::run_image<true, true, _>(
             mut prepared,
             Context::empty(),
             DEFAULT_FUEL,

@@ -58,7 +58,10 @@ fn inputs(_ args: DynArray<i256>) -> ref MemSpan {
     args.encoded_span().tail(32)
 }
 
-fn mapped(_ packet: MemSpan, _ e: Fault) -> CobraError {
+pub(ingot) fn mapped(_ packet: MemSpan, _ e: Fault) -> CobraError {
+    if packet.len() == 0 {
+        return CobraError { code: e.code, at: e.at as u256 }
+    }
     let index = 2 + (packet.read_be<u16>(0) as usize) + 2 * e.at
     let at = if index + 2 <= packet.len() {
         packet.read_be<u16>(index) as u256

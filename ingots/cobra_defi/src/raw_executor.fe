@@ -12,7 +12,7 @@ pub msg RawScript {
     Execute { image: Bytes, args: DynArray<i256> } -> Bytes,
 }
 
-fn query(_ q: Query) -> Result<Fault, MemBuffer>
+pub(ingot) fn query(_ q: Query) -> Result<Fault, MemBuffer>
 uses (ctx: Ctx, call: mut Call)
 {
     if q.id < RAW_STATICCALL {
@@ -45,16 +45,12 @@ uses (ctx: Ctx, call: mut Call)
     Ok(answer)
 }
 
-fn run(_ image: MemSpan, _ args: MemSpan, _ sender: Address, _ address: Address) -> Bytes
+fn run(work: mut Prepared, args: MemSpan) -> Bytes
 uses (ctx: Ctx, call: mut Call)
 {
-    var work: Prepared = match cobra_lang::prepare(image) {
-        Ok(prepared) => prepared,
-        Err(e) => revert_error(CobraRawError { code: e.code, at: e.at as u256 }),
-    }
     let context = Context {
-        sender: sender.word().downcast_unchecked(),
-        address: address.word().downcast_unchecked(),
+        sender: ctx.caller().word().downcast_unchecked(),
+        address: ctx.address().word().downcast_unchecked(),
     }
     match cobra_lang::interpret_raw(mut work, context, DEFAULT_FUEL, args, query) {
         Ok(output) => {
@@ -68,25 +64,50 @@ uses (ctx: Ctx, call: mut Call)
 // The deployer owns this executor. Raw calls are zero-value EVM calls made
 // from its address; tokens must be transferred to the executor explicitly.
 pub contract CobraExecutor uses (ctx: Ctx, call: mut Call) {
-    mut owner: Address,
+    owner: Address,
+    deployment: Address,
     mut busy: bool,
+    mut records: StorageMap<u256, i256>,
 
-    init() uses (ctx, mut owner) { owner = ctx.caller() }
+    init()
+    uses (ctx, mut owner, mut deployment)
+    {
+        owner = ctx.caller()
+        deployment = ctx.address()
+    }
 
     recv RawScript {
-        Execute { image, args } -> Bytes uses (ctx, mut call, owner, mut busy) {
+        Execute { image, args } -> Bytes uses (
+            ctx,
+            mut call,
+            owner,
+            deployment,
+            mut busy,
+            mut records,
+        ) {
             assert!(
-                ctx.caller().word() == owner.word() && !busy,
+                ctx.address().word() == deployment.word()
+                    && ctx.caller().word() == owner.word()
+                    && !busy,
                 "unauthorized",
             )
             assert!(args.len() <= MAX_ARGS, "too many args")
+            var work = match cobra_lang::prepare(image.span()) {
+                Ok(prepared) => prepared,
+                Err(e) => revert_error(CobraRawError { code: e.code, at: e.at as u256 }),
+            }
+            for i in 0 .. work.field_count() {
+                let value = records.get(key: work.field(i).key)
+                work.load_field(i, value)
+            }
             busy = true
-            let answer = run(
-                image.span(),
-                args.encoded_span().tail(32),
-                owner,
-                ctx.address(),
-            )
+            let answer = run(work: mut work, args: args.encoded_span().tail(32))
+            for i in 0 .. work.field_count() {
+                let field = work.field(i)
+                if field.value != field.original {
+                    records.set(key: field.key, value: field.value)
+                }
+            }
             busy = false
             answer
         }

@@ -51,6 +51,16 @@ fn valid_text(_ image: MemSpan, _ pos: usize, _ start: usize) -> bool {
 // Check all operands, including unreachable instructions, before execution.
 // All jumps are instruction indices, so none can land inside an operand.
 pub fn prepare(_ image: MemSpan) -> Result<Fault, Prepared> {
+    checked_image<false>(image: image, allow_calls: true)
+}
+
+/// The shared interpreter never loads fields. Check even unreachable
+/// instructions before allowing the first external effect.
+pub fn prepare_shared(image: MemSpan, allow_calls: bool) -> Result<Fault, Prepared> {
+    checked_image<true>(image: image, allow_calls: allow_calls)
+}
+
+fn checked_image<const SHARED: bool>(image: MemSpan, allow_calls: bool) -> Result<Fault, Prepared> {
     let malformed = Fault { code: BYTECODE, at: 0 }
     if image.len() < 4 || image[0] != 67 || image[1] != 66 || image[2] != 1 {
         return Err(malformed)
@@ -83,6 +93,9 @@ pub fn prepare(_ image: MemSpan) -> Result<Fault, Prepared> {
         } else if tag <= op::OR {
             arg <= count
         } else if tag == op::STATE_LOAD || tag == op::STATE_STORE {
+            if SHARED {
+                return Err(Fault { code: ingot::STATE_FORBIDDEN, at })
+            }
             if arg >= constants {
                 return Err(Fault { code: BYTECODE, at })
             }
@@ -103,6 +116,9 @@ pub fn prepare(_ image: MemSpan) -> Result<Fault, Prepared> {
             checked_text |= bit
             ok
         } else if tag == op::BUILTIN {
+            if !allow_calls && arg == ethereum::RAW_CALL {
+                return Err(Fault { code: ingot::CALL_FORBIDDEN, at })
+            }
             arg <= ethereum::LAST_BUILTIN
         } else if tag == op::ENTRY {
             arg % 256 <= MAX_SLOTS && arg / 256 <= arg % 256

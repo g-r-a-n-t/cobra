@@ -3,3 +3,4 @@ pub use vault::CobraVaultAdapter
 pub use trader::{CobraTrader, Trade}
 pub use raw_executor::{CobraExecutor, RawScript}
 pub use raw_reader::{CobraReader, ReadScript}
+pub use shared::{CobraShared, BuildScript}

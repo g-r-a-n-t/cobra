@@ -2,6 +2,7 @@
 use std::abi::{Bytes, Bytes32, Bytes4, DynArray, dyn_array_from}
 use std::evm::{Address, Call, Ctx, Wei, erc20}
 use ingot::{CobraTrader, Trade, CobraExecutor, RawScript, CobraReader, ReadScript}
+use ingot::{CobraShared, BuildScript}
 use ingot::pair::{Factory, Exchange}
 use cobra_evm::{Cobra, CobraCompiler, Script}
 use cobra_lang::ethereum::TokenRead
@@ -520,6 +521,53 @@ fn raw_return_limit() uses (evm: mut std::evm::Evm) {
     assert!(
         outcome.returndata().read_be<u256>(4) == cobra_lang::LIMIT as u256,
     )
+}
+
+// A host can inspect the destination and payload before spending authority.
+#[test]
+fn shared_build_and_consume() uses (evm: mut std::evm::Evm) {
+    let compiler = evm.create2<CobraCompiler>(value: Wei::zero(), args: (), salt: 71)
+    let shared = evm.create2<CobraShared>(value: Wei::zero(), args: (compiler,), salt: 72)
+    let target = evm.create2<RawTarget>(value: Wei::zero(), args: (), salt: 73)
+    let program = raw_image(
+        "(msg.args[0], 0, abi.selector('set(uint256)') + abi.word(7))",
+    )
+    let (to, value, data): (Address, u256, Bytes) = evm
+        .static(
+            addr: shared,
+            gas: 12000000,
+            message: BuildScript::BuildCall {
+                image: program,
+                args: dyn_array_from([target.word().downcast_unchecked()]),
+            },
+        )
+    let before: u256 = evm.static(
+            addr: target,
+            gas: 100000,
+            message: RawTargetMessage::Get {},
+        )
+    assert!(before == 0 && to.word() == target.word() && value == 0)
+    let payload = data.span()
+    assert!(
+        payload.len() == 36 && payload.read_be<u32>(0) == 0x60fe47b1,
+    )
+    assert!(payload.read_be<u256>(4) == 7)
+    var reply = MemBuffer::with_capacity(32)
+    let sent = evm
+        .raw_call(
+            addr: to,
+            gas: 100000,
+            value: Wei::zero(),
+            args: payload,
+            ret: mut reply,
+        )
+    assert!(sent.success())
+    let after: u256 = evm.static(
+            addr: target,
+            gas: 100000,
+            message: RawTargetMessage::Get {},
+        )
+    assert!(after == 7)
 }
 
 #[test]

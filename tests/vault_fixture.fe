@@ -1,0 +1,103 @@
+// Test only. Install separate instances as the underlying token and three
+// vaults. Each test sets the initial balances and redemption rate explicitly.
+use std::evm::{Address, Call, Ctx, erc20}
+
+msg Fixture {
+    #[selector = sol("seed(address,address,uint256,uint256,uint256)")]
+    Seed { token: Address, holder: Address, amount: u256, rate: u256, limit: u256 },
+    #[selector = sol("balanceOf(address)")]
+    Balance { holder: Address } -> u256,
+    #[selector = sol("transfer(address,uint256)")]
+    Transfer { receiver: Address, amount: u256 } -> bool,
+    #[selector = sol("transferFrom(address,address,uint256)")]
+    Spend { holder: Address, receiver: Address, amount: u256 } -> bool,
+    #[selector = sol("approve(address,uint256)")]
+    Approve { spender: Address, amount: u256 } -> bool,
+    #[selector = sol("allowance(address,address)")]
+    Allowance { holder: Address, spender: Address } -> u256,
+    #[selector = sol("asset()")]
+    Asset -> Address,
+    #[selector = sol("maxDeposit(address)")]
+    Capacity { receiver: Address } -> u256,
+    #[selector = sol("redeem(uint256,address,address)")]
+    Redeem { shares: u256, receiver: Address, owner: Address } -> u256,
+    #[selector = sol("deposit(uint256,address)")]
+    Deposit { assets: u256, receiver: Address } -> u256,
+}
+
+contract VaultFixture uses (ctx: Ctx, call: mut Call) {
+    mut underlying: Address,
+    mut payout: u256,
+    mut cap: u256,
+    mut balances: StorageMap<Address, u256>,
+    mut limits: StorageMap<(Address, Address), u256>,
+
+    recv Fixture {
+        Seed { token, holder, amount, rate, limit }
+        uses (mut underlying, mut payout, mut balances, mut cap)
+        {
+            underlying = token
+            payout = rate
+            cap = limit
+            balances.set(key: holder, value: amount)
+        }
+        Balance { holder } -> u256 uses (balances) {
+            balances.get(key: holder)
+        }
+        Transfer { receiver, amount } -> bool uses (mut balances, ctx) {
+            let sender = ctx.caller()
+            let debit = balances.get(key: sender) - amount
+            balances.set(key: sender, value: debit)
+            let credit = balances.get(key: receiver) + amount
+            balances.set(key: receiver, value: credit)
+            true
+        }
+        Spend { holder, receiver, amount } -> bool
+        uses (mut balances, mut limits, ctx)
+        {
+            let key = (holder, ctx.caller())
+            let remaining = limits.get(key) - amount
+            limits.set(key, value: remaining)
+            let debit = balances.get(key: holder) - amount
+            balances.set(key: holder, value: debit)
+            let credit = balances.get(key: receiver) + amount
+            balances.set(key: receiver, value: credit)
+            true
+        }
+        Approve { spender, amount } -> bool uses (mut limits, ctx) {
+            limits.set(key: (ctx.caller(), spender), value: amount)
+            true
+        }
+        Allowance { holder, spender } -> u256 uses (limits) {
+            limits.get(key: (holder, spender))
+        }
+        Asset -> Address uses (underlying) {
+            underlying
+        }
+        Capacity { receiver } -> u256 uses (cap) {
+            cap
+        }
+        Redeem { shares, receiver, owner } -> u256
+        uses (underlying, ctx, payout, mut balances, mut call)
+        {
+            assert!(owner == ctx.caller())
+            let remaining = balances.get(key: owner) - shares
+            balances.set(key: owner, value: remaining)
+            let assets = shares * payout
+            erc20::safe_transfer(token: underlying, receiver, amount: assets)
+            assets
+        }
+        Deposit { assets, receiver } -> u256 uses (underlying, cap, ctx, mut balances, mut call) {
+            assert!(assets <= cap)
+            erc20::safe_transfer_from(
+                token: underlying,
+                owner: ctx.caller(),
+                receiver: ctx.address(),
+                amount: assets,
+            )
+            let credit = balances.get(key: receiver) + assets
+            balances.set(key: receiver, value: credit)
+            assets
+        }
+    }
+}

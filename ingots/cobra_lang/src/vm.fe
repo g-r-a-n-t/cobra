@@ -18,7 +18,7 @@ use ingot::{
 use core::ops::{CheckedAdd, CheckedSub}
 use ingot::vm::arithmetic::{number, binary}
 
-pub use image::{Prepared, Field, prepare}
+pub use image::{Prepared, Field, prepare, prepare_shared}
 use image::lookup
 
 struct Frame { resume: usize, base: usize, floor: usize, builders: usize }
@@ -58,6 +58,33 @@ pub fn execute_repr_with_args(
 pub struct Output { value: Value, heap: Heap }
 
 impl Output {
+    /// A builder returns (target, wei, calldata). Keep binary values intact
+    /// and reject booleans even though they can participate in arithmetic.
+    pub fn call_plan(self) -> Result<Fault, (u256, u256, MemBuffer)> {
+        let bad = Fault { code: TYPE_ERROR, at: 0 }
+        if self.value.kind != ingot::TUPLE || self.heap.size(self.value) != 3 {
+            return Err(bad)
+        }
+        let target = self.heap.element(self.value, 0)
+        let amount = self.heap.element(self.value, 1)
+        if target.kind != ingot::INTEGER || amount.kind != ingot::INTEGER {
+            return Err(bad)
+        }
+        if target.number <= 0 || target.number > 0xffffffffffffffffffffffffffffffffffffffff {
+            return Err(Fault { code: ingot::BAD_ADDRESS, at: 0 })
+        }
+        if amount.number < 0 {
+            return Err(Fault { code: ingot::DOMAIN, at: 0 })
+        }
+        let data = self.heap.buffer(self.heap.element(self.value, 2), ingot::BYTES, 0)?
+        if data.len() > ethereum::MAX_RAW_DATA {
+            return Err(Fault { code: ingot::LIMIT, at: 0 })
+        }
+        Ok(
+            (target.number.downcast_unchecked(), amount.number.downcast_unchecked(), data),
+        )
+    }
+
     pub fn scalar(self) -> Result<Fault, Value> {
         if self.value.kind >= TEXT {
             return Err(Fault { code: TYPE_ERROR, at: 0 })
@@ -86,7 +113,7 @@ pub fn interpret<F: Fn(Query) -> Result<Fault, MemBuffer>>(
 ) -> Result<Fault, Output>
 uses F::E
 {
-    interpret_mode<false, F>(mut prepared, ctx, fuel, inputs, read)
+    interpret_mode<false, true, F>(mut prepared, ctx, fuel, inputs, read)
 }
 
 #[cfg(target = "native")]
@@ -99,7 +126,7 @@ pub fn interpret<F: Fn(Query) -> Result<Fault, MemBuffer>>(
 ) -> Result<Fault, Output>
 uses F::E
 {
-    interpret_mode<true, F>(mut prepared, ctx, fuel, inputs, read)
+    interpret_mode<true, true, F>(mut prepared, ctx, fuel, inputs, read)
 }
 
 pub fn interpret_raw<F: Fn(Query) -> Result<Fault, MemBuffer>>(
@@ -111,10 +138,24 @@ pub fn interpret_raw<F: Fn(Query) -> Result<Fault, MemBuffer>>(
 ) -> Result<Fault, Output>
 uses F::E
 {
-    interpret_mode<true, F>(mut prepared, ctx, fuel, inputs, read)
+    interpret_mode<true, true, F>(mut prepared, ctx, fuel, inputs, read)
 }
 
-fn interpret_mode<const RAW: bool, F: Fn(Query) -> Result<Fault, MemBuffer>>(
+/// Validate all instructions before running even the first external call.
+pub fn interpret_shared<F: Fn(Query) -> Result<Fault, MemBuffer>>(
+    image: MemSpan,
+    ctx: Context,
+    inputs: MemSpan,
+    allow_calls: bool,
+    read: F,
+) -> Result<Fault, Output>
+uses F::E
+{
+    var work = prepare_shared(image: image, allow_calls: allow_calls)?
+    interpret_mode<true, false, F>(mut work, ctx, ingot::DEFAULT_FUEL, inputs, read)
+}
+
+fn interpret_mode<const RAW: bool, const STATE: bool, F: Fn(Query) -> Result<Fault, MemBuffer>>(
     _ prepared: mut Prepared,
     _ ctx: Context,
     _ fuel: usize,
@@ -125,7 +166,7 @@ uses F::E
 {
     var vars = slots()
     var heap = Heap::new()
-    let value = run_image<RAW, F>(
+    let value = run_image<RAW, STATE, F>(
         mut prepared,
         ctx,
         fuel,
@@ -155,7 +196,11 @@ fn pop(_ stack: mut MemVec<Value>, _ floor: usize, _ at: usize) -> Result<Fault,
 
 // The native shell reuses a private copy of the previous globals. Contract
 // entry points always start at instruction zero with fresh slots.
-pub(ingot) fn run_image<const RAW: bool, F: Fn(Query) -> Result<Fault, MemBuffer>>(
+pub(ingot) fn run_image<
+    const RAW: bool,
+    const STATE: bool,
+    F: Fn(Query) -> Result<Fault, MemBuffer>,
+>(
     _ prepared: mut Prepared,
     _ ctx: Context,
     _ fuel: usize,
@@ -181,7 +226,7 @@ uses F::E
     }
     // Stage at most 16 fields until the final stack and frame checks pass.
     var fields: MemVec<Field> = MemVec::new()
-    if !prepared.fields.is_empty() {
+    if STATE && !prepared.fields.is_empty() {
         fields.extend_from_slice(prepared.fields.as_slice())
     }
     var stack: MemVec<Value> = MemVec::with_capacity(8)
@@ -326,7 +371,7 @@ uses F::E
             base = saved.base
             floor = saved.floor
             continue
-        } else if tag == op::STATE_LOAD || tag == op::STATE_STORE {
+        } else if STATE && (tag == op::STATE_LOAD || tag == op::STATE_STORE) {
             let key = image.read_be<u256>(4 + arg * 32)
             let Some(index) = lookup(fields, key) else {
                 return Err(bad)
@@ -473,6 +518,8 @@ uses F::E
     if !frames.is_empty() || !stack.is_empty() || !builders.is_empty() {
         return Err(Fault { code: BYTECODE, at: pc })
     }
-    prepared.fields = fields
+    if STATE {
+        prepared.fields = fields
+    }
     Ok(result)
 }

@@ -209,13 +209,13 @@ def simulate_v3(rpc, state, timestamp):
         return {"to": account(to), "from": SENDER, "gas": "0x600000",
                 "data": "0x" + data.hex(), "value": hex(value)}
 
-    executor = 0x7010
     image = compile_example("v3_multihop_trade")
     create = {"from": SENDER, "data": artifact("CobraExecutor")}
     init = rpc("debug_traceCall", create, "latest", {"tracer": "callTracer", "stateOverrides": state})
-    assert init["output"] == artifact("CobraExecutor.runtime")
-    state[account(executor)] = {"code": init["output"], "state": {
-        "0x" + word(0).hex(): "0x" + word(int(SENDER, 16)).hex()}}
+    # The owner and deployment address are immutable constructor data.
+    executor = int(init["to"], 16)
+    assert init["output"].startswith(artifact("CobraExecutor.runtime"))
+    state[account(executor)] = {"code": init["output"], "state": {}}
 
     amount = 10**17
     minimum = 140 * 10**18

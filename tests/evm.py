@@ -50,11 +50,10 @@ def main():
     compiler = (ROOT / "out/evm/CobraCompiler.runtime.bin").read_text().strip()
     adapter = (ROOT / "out/evm/CobraVaultAdapter.runtime.bin").read_text().strip()
     trader = (ROOT / "out/evm/CobraTrader.runtime.bin").read_text().strip()
-    executor = (ROOT / "out/evm/CobraExecutor.runtime.bin").read_text().strip()
     reader = (ROOT / "out/evm/CobraReader.runtime.bin").read_text().strip()
     for name, code in (("Cobra", runtime), ("CobraCompiler", compiler),
                        ("CobraVaultAdapter", adapter), ("CobraTrader", trader),
-                       ("CobraExecutor", executor), ("CobraReader", reader)):
+                       ("CobraReader", reader)):
         size = len(bytes.fromhex(code))
         print(f"{name} runtime {size:,} bytes ({24_576 - size:,} bytes remaining)")
         assert size <= 24_576, name

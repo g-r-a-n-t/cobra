@@ -1,0 +1,143 @@
+#![cfg(target = "evm")]
+use std::abi::{Bytes, DynArray}
+use std::evm::{Address, Call, Ctx}
+use cobra_evm::{CobraError, CompilerApi}
+use cobra_lang::{Context, Output, MAX_ARGS}
+use ingot::raw_reader::{ReadScript, mapped}
+use ingot::raw_executor::query
+
+// Both builders consume the same ABI result. A wallet client adds chain
+// and transaction details. On-chain consumers can validate and call directly.
+pub msg BuildScript {
+    #[selector = sol("buildCall(bytes,int256[])")]
+    BuildCall { image: Bytes, args: DynArray<i256> } -> (Address, u256, Bytes),
+    #[selector = sol("buildCallFromSource(bytes,int256[])")]
+    BuildCallFromSource { source: Bytes, args: DynArray<i256> } -> (Address, u256, Bytes),
+}
+
+fn run(image: MemSpan, args: DynArray<i256>, allow_calls: bool, packet: MemSpan) -> Output
+uses (ctx: Ctx, call: mut Call)
+{
+    if args.len() > MAX_ARGS {
+        revert_error(CobraError { code: cobra_lang::LIMIT, at: 0 })
+    }
+    let context = Context {
+        sender: ctx.caller().word().downcast_unchecked(),
+        address: ctx.address().word().downcast_unchecked(),
+    }
+    match cobra_lang::interpret_shared(
+        image: image,
+        ctx: context,
+        inputs: args.encoded_span().tail(32),
+        allow_calls: allow_calls,
+        read: query,
+    ) {
+        Ok(output) => output,
+        Err(e) => revert_error(mapped(packet, e)),
+    }
+}
+
+fn assemble(compiler: Address, source: own Bytes) -> Bytes
+uses (ctx: Ctx, call: Call)
+{
+    call.static(
+        addr: compiler,
+        gas: ctx.gas(),
+        message: CompilerApi::Assemble { source },
+    )
+}
+
+fn image_of(packet: MemSpan) -> ref MemSpan {
+    packet.slice(offset: 2, len: packet.read_be<u16>(0) as usize)
+}
+
+fn plan(output: Output) -> (Address, u256, Bytes) {
+    match output.call_plan() {
+        Ok((to, value, data)) => (
+            Address::new(to),
+            value,
+            Bytes::from_payload(source: data.span()),
+        ),
+        Err(e) => revert_error(CobraError { code: e.code, at: 0 }),
+    }
+}
+
+fn display(output: Output) -> Bytes {
+    let text = output.display()
+    Bytes::from_payload(source: text.span())
+}
+
+fn delegated(deployment: Address) -> bool uses (ctx: Ctx) {
+    deployment.word() != 0 && ctx.address().word() != deployment.word()
+}
+
+// Both fields are embedded in runtime code. No SLOAD, SSTORE or transient
+// fields: a delegating host keeps its own storage layout and callback policy.
+pub contract CobraShared uses (ctx: Ctx, call: mut Call) {
+    compiler: Address,
+    deployment: Address,
+
+    init(target: Address)
+    uses (ctx, mut compiler, mut deployment)
+    {
+        assert!(ctx.extcodesize(target) > 0, "missing compiler")
+        compiler = target
+        deployment = ctx.address()
+    }
+
+    recv ReadScript {
+        EvalReprWithArgs { source, args } -> Bytes
+        uses (compiler, deployment, ctx, mut call)
+        {
+            let packet = assemble(compiler: compiler, source: source)
+            display(
+                output: run(
+                    image: image_of(packet: packet.span()),
+                    args: args,
+                    allow_calls: delegated(deployment: deployment),
+                    packet: packet.span(),
+                ),
+            )
+        }
+        ExecuteReprWithArgs { image, args } -> Bytes
+        uses (deployment, ctx, mut call)
+        {
+            display(
+                output: run(
+                    image: image.span(),
+                    args: args,
+                    allow_calls: delegated(deployment: deployment),
+                    packet: MemSpan::empty(),
+                ),
+            )
+        }
+    }
+
+    recv BuildScript {
+        BuildCall { image, args } -> (Address, u256, Bytes)
+        uses (ctx, mut call)
+        {
+            plan(
+                output: run(
+                    image: image.span(),
+                    args: args,
+                    allow_calls: false,
+                    packet: MemSpan::empty(),
+                ),
+            )
+        }
+        BuildCallFromSource { source, args } -> (Address, u256, Bytes)
+        uses (compiler, ctx, mut call)
+        {
+            let packet = assemble(compiler: compiler, source: source)
+            plan(
+                output: run(
+                    image: image_of(packet: packet.span()),
+                    args: args,
+                    allow_calls: false,
+                    packet: packet.span(),
+                ),
+            )
+        }
+    }
+}

@@ -14,13 +14,13 @@ evm:
 	$(FE) build -O s --contract Cobra --emit bytecode,runtime-bytecode,abi,sizes --out-dir out/evm cobra_evm
 
 # Independent, optional contracts. The core interpreter only reads.
-defi:
+defi: reader
 	$(FE) build -O s --contract CobraVaultAdapter --emit bytecode,runtime-bytecode,abi,sizes --out-dir out/evm cobra_defi
 	$(FE) build -O s --contract CobraTrader --emit bytecode,runtime-bytecode,abi,sizes --out-dir out/evm cobra_defi
 	$(FE) build -O s --contract CobraExecutor --emit bytecode,runtime-bytecode,abi,sizes --out-dir out/evm cobra_defi
-	$(FE) build -O s --contract CobraReader --emit bytecode,runtime-bytecode,abi,sizes --out-dir out/evm cobra_defi
 
 reader:
+	$(FE) build -O s --contract CobraShared --emit bytecode,runtime-bytecode,abi,sizes --out-dir out/evm cobra_defi
 	$(FE) build -O s --contract CobraReader --emit bytecode,runtime-bytecode,abi,sizes --out-dir out/evm cobra_defi
 
 check:
@@ -36,7 +36,12 @@ test: check native
 	python3 -B tests/differential.py
 	python3 -B tests/docs.py
 
-compare: all
+.PHONY: fixtures
+fixtures:
+	$(FE) build -O s --standalone --emit runtime-bytecode --out-dir out/fixtures tests/vault_fixture.fe
+
+compare: all fixtures
+	ANVIL="$(ANVIL)" python3 -B tests/modes.py
 	ANVIL="$(ANVIL)" python3 -B tests/evm.py
 
 fork: all

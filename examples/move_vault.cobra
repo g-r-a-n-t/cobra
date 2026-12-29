@@ -1,0 +1,39 @@
+# Move an executor's shares between compatible ERC-4626 vaults.
+# Use trusted vaults and an ERC-20 with standard approval semantics.
+source, preferred, backup, shares, min_preferred, min_backup, deadline = msg.args
+assert block.timestamp <= deadline
+assert shares > 0 and min_preferred > 0 and min_backup > 0
+assert source != preferred and source != backup and preferred != backup
+owner = self.address
+asset = erc4626.asset(source)
+
+def invoke(target, signature, words):
+    data = abi.selector(signature)
+    for word in words:
+        data = data + abi.word(word)
+    ok, reply = raw_call(target, data)
+    assert ok and len(reply) == 32
+    return abi.uint(reply, 0)
+
+# Deposit only the increase in the asset balance.
+before = erc20.balance_of(asset, owner)
+invoke(source, 'redeem(uint256,address,address)', (shares, owner, owner))
+received = erc20.balance_of(asset, owner) - before
+assert received > 0
+
+# Check capacity after redemption. Share units can differ between vaults.
+capacity = erc4626.max_deposit(preferred, owner)
+use_preferred = capacity == -1 or capacity >= received
+vault = preferred if use_preferred else backup
+minimum = min_preferred if use_preferred else min_backup
+assert erc4626.asset(vault) == asset
+
+prior = erc20.balance_of(vault, owner)
+assert erc20.allowance(asset, owner, vault) == 0
+assert invoke(asset, 'approve(address,uint256)', (vault, received)) == 1
+invoke(vault, 'deposit(uint256,address)', (received, owner))
+assert erc20.allowance(asset, owner, vault) == 0
+assert erc20.balance_of(asset, owner) == before
+minted = erc20.balance_of(vault, owner) - prior
+assert minted >= minimum
+(vault, received, minted)
