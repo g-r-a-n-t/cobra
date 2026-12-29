@@ -1,4 +1,4 @@
-# Inspect one account at the selected block. No transaction is sent.
+# ETH balance and code status for the supplied address.
 account = address(msg.args[0])
 {
     'address': hex_address(account),

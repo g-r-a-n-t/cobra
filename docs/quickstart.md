@@ -1,28 +1,28 @@
 [Cobra](../README.md) / [Documentation](README.md)
 
-# Your first Cobra script
+# Cobra quickstart
 
-Try your first script in the [playground](playground.md) or the native CLI. Both can run this calculation offline.
+The [Script Runner](playground.md) and native CLI both run this calculation offline.
 
-Start with three measurements and return their whole-number average:
+## Integer division
 
 ```python
 sum([12, 19, 16]) // 3
 # => 15
 ```
 
-That's a complete script. The last expression supplies the answer. Cobra uses checked integers and `//` rounds division down.
+The last expression supplies the result. The `//` operator rounds down.
 
-Paste the line into the playground and press **Run**. With a deployed `Cobra` instance you can also pass the line to `evalRepr(bytes)` through [one RPC call](rpc.md). For the native shell, use a [compatible Fe build](development.md) from the repository root.
+In the Script Runner, select **Examples → Scratchpad**, choose **Local sample EVM**, paste the expression and press **Run**. For the CLI, run these commands from the repository root with a [compatible Fe build](development.md).
 
 ```sh
 make native
 ./out/cobra -c 'sum([12, 19, 16]) // 3'
 ```
 
-## Give the result a name
+## Variables and dictionaries
 
-Bind values with `=`. Return a dictionary when one number would lose useful context.
+Use `=` to bind a value. A dictionary can return the count, sum and average together.
 
 ```python
 samples = [12, 19, 16]
@@ -35,11 +35,11 @@ total = sum(samples)
 # => {'count': 3, 'total': 47, 'average_floor': 15}
 ```
 
-The trailing comma is allowed. The braces form a dictionary. A `Repr` call displays it as text. A scalar call such as `eval` expects a number, a boolean or no result.
+A `Repr` call formats the dictionary as text. A scalar method such as `eval` accepts an integer, a boolean or no result.
 
-## Make it reusable
+## Script arguments
 
-Separate the changing inputs from the program. Save this as `average.cobra` or use the [sample file](../examples/average.cobra):
+[average.cobra](../examples/average.cobra) reads its inputs from `msg.args`.
 
 ```python
 numbers = msg.args
@@ -47,7 +47,7 @@ assert len(numbers) > 0
 sum(numbers) // len(numbers)
 ```
 
-`msg.args` contains the integers passed by the caller. The assertion stops execution for an empty input.
+An empty argument list fails the assertion.
 
 ```sh
 ./out/cobra examples/average.cobra -- 12 19 16
@@ -56,9 +56,9 @@ sum(numbers) // len(numbers)
 
 The results are `15` and `14`. To evaluate the same source on the EVM, use `evalWithArgs` with an integer array. To reuse bytecode, call [`compile` once and `executeWithArgs` repeatedly](contracts.md#reuse-a-program).
 
-## Combine functions and comprehensions
+## Functions and comprehensions
 
-A function takes positional parameters. A comprehension builds one result per input. Use this in a file or in the [interactive shell](development.md#interactive-shell).
+The comprehension calls `count_above` for each threshold and collects the results in a list.
 
 ```python
 def count_above(limit):
@@ -68,28 +68,28 @@ def count_above(limit):
 # => [(10, 3), (15, 2), (20, 0)]
 ```
 
-## Read a real vault
+## Value sDAI shares in WETH
 
-For a chain-dependent example, use a local fork. An EVM host supplies the chain reads.
+The [vault script](../examples/vault_to_weth.cobra) estimates the WETH output from redeeming sDAI for DAI and swapping that DAI. It reads Ethereum block 26,697,252 on a local Anvil fork. No balances change.
 
-The [vault script](../examples/vault_to_weth.cobra) asks how much WETH an sDAI position could buy. Use an Ethereum archive RPC endpoint in `FORK_RPC_URL`. This example runs on a local Anvil fork at a fixed block, with the compiler and interpreter loaded into the simulation. It needs no private key.
+Set `FORK_RPC_URL` to an Ethereum archive RPC endpoint.
 
 ```sh
 make evm
 python3 -B read.py --block 26697252 examples/vault_to_weth.cobra
 ```
 
-The result at that block includes all 18 WETH decimal places.
+The result is denominated in WETH.
 
 ```text
 '32.496511905696160367'
 ```
 
-1. The script selects a holder, the sDAI vault and a DAI/WETH pair on Ethereum. It checks that the vault's asset is the pair's first token.
-2. `max_redeem` asks how many shares the holder can redeem. `preview_redeem` estimates the DAI those shares would return. At this block the preview was 50,723.694102204356732939 DAI.
-3. `reserves` reads the two pool balances in token order. `quote` applies the V2 formula with DAI as input. The second asset of this specific pair is WETH, with 18 decimal places.
-4. `format_units` turns the raw result into a string. This calculation neither redeems shares nor executes a trade. A different block, owner or pool can give a different answer.
+1. Verify that the vault’s underlying token is token 0 in the DAI/WETH pair.
+2. Read the holder’s redeemable shares with `max_redeem`. At this block `preview_redeem` returns the equivalent of 50,723.694102204356732939 DAI.
+3. Read the reserves in token order and use `uniswap_v2.quote` to calculate the WETH output.
+4. Convert the output from base units with `format_units`.
 
-Try changing `owner` in a copy of the file. For a holder with no redeemable shares, the two conditional expressions avoid asking for a zero-size quote. When changing pools verify the chain, both tokens, token order and decimals. [The general pair example](../examples/pool_quote.cobra) checks both directions.
+If the holder cannot redeem any shares, the script returns zero without requesting a quote. For pairs with a different token order, see [pool_quote.cobra](../examples/pool_quote.cobra).
 
-Next, [compare two routes](examples.md#compare-live-pools), [learn the language](language.md) or [call the interpreter directly](rpc.md).
+[Swap routes](examples.md#compare-swap-routes) · [Language reference](language.md) · [RPC interface](rpc.md)

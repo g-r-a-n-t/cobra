@@ -1,5 +1,5 @@
-# One wallet, one token, one vault denominated in that token, one
-# configured price feed, and one Aave V3 pool. Keep pool units separate.
+# The vault and price feed must use the same underlying token.
+# Aave reports lending balances in the pool's base currency.
 owner, token, vault, feed, pool, max_age = msg.args
 assert erc4626.asset(vault) == token and vault != token
 price, updated = chainlink.latest(feed)

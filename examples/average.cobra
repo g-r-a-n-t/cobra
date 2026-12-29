@@ -1,4 +1,4 @@
-# A whole-number average of the supplied integers.
+# Integer mean rounded toward negative infinity.
 values = msg.args
 assert len(values) > 0
 sum(values) // len(values)

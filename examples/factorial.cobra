@@ -1,4 +1,4 @@
-# Keep the base case close to the definition.
+# Factorial for nonnegative integers.
 def factorial(n):
     assert n >= 0
     if n <= 1:

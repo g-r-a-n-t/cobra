@@ -1,4 +1,4 @@
-# Read real Ethereum state at the selected block.
+# USDC supply at the selected block, in six-decimal units.
 usdc = 0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48
 supply = erc20.total_supply(usdc)
 {'block': block.number, 'usdc_supply': format_units(supply, 6)}

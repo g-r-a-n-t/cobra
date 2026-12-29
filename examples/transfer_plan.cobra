@@ -1,0 +1,7 @@
+# Return a single ERC-20 transfer for a wallet or a contract to review.
+# The amount is in token base units. The sample addresses are local fixtures.
+token, recipient, amount = msg.args
+assert chain.id == 31337
+assert address(token) != 0 and address(recipient) != 0 and amount > 0
+data = abi.selector('transfer(address,uint256)') + abi.word(recipient) + abi.word(amount)
+(token, 0, data)

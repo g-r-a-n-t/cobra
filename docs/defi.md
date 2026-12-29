@@ -1,10 +1,10 @@
 [Cobra](../README.md) / [Documentation](README.md)
 
-# DeFi scripts in Cobra
+# DeFi reference
 
-Start with [a portfolio](../examples/defi_portfolio.cobra), [a pool quote](../examples/pool_quote.cobra) or [a trade policy](../examples/oracle_policy.cobra). Each script fits in one file. The same bytecode runs against different accounts or amounts through `msg.args`.
+The [portfolio](../examples/defi_portfolio.cobra), [pool quote](../examples/pool_quote.cobra) and [trade policy](../examples/oracle_policy.cobra) scripts accept accounts or amounts through `msg.args`. Changing those inputs leaves the compiled image unchanged.
 
-[Compare the five modes](modes.md#one-swap-in-five-modes) for a swap. The core `Cobra` contract reads protocols through built-in methods. The playground’s `CobraReader` can also make arbitrary static calls and [preview router calldata](examples.md#preview-an-unsigned-call). To execute a trade today, the optional [trader](#trade-policies) runs V2 swaps and an [owned executor](raw-calls.md) can send zero-value calls from its own address. **All contracts are experimental and unaudited. Use a local fork for experiments.**
+The [execution mode](modes.md#swap-execution-by-mode) determines which account can trade. The shared interpreter reads protocols and [builds router calldata](examples.md#preview-an-unsigned-call). A host can validate a call or [delegate execution](modes.md#delegatecall). An [owned executor](raw-calls.md) trades with its own funds. The [trader](#trade-policies) handles V2 swaps.
 
 ## Quote a trade on a local fork
 
@@ -23,11 +23,11 @@ The result is `(651310173521890, 648053622654281, 31)`. The first two numbers ar
 
 [read.py](../read.py) starts Anvil on loopback, loads [`Cobra` and `CobraCompiler`](contracts.md) through local state overrides and calls `evalReprWithArgs`. Only the fork needs remote state. The provider can see its state queries. Use `--sender 0x…` to change the simulated caller from zero, and omit `--block` to use the current tip. The helper prints the chain and block on stderr and the script result on stdout. It never signs or submits transactions.
 
-Try [comparing two routes](examples.md#compare-live-pools) with the same input and block.
+[Route comparison](examples.md#compare-swap-routes) uses a fixed input and block for both routes.
 
 ## Read protocol data
 
-Pass the target contract first. Addresses are unsigned 160-bit integers. Amounts are raw token or share units. Know which chain, market and feed each address represents. ABI validation cannot establish that a contract tells the truth.
+Protocol reads take the target contract as their first argument. Addresses are unsigned 160-bit integers. Amounts use token or share base units. Verify the chain, market and feed addresses separately. A valid ABI response does not establish the source of the data.
 
 ### Vaults
 
@@ -86,7 +86,7 @@ Collateral, debt and available borrowing capacity use the pool's base currency a
 | `uniswap_v3.slot0(pool)` | `(sqrtPriceX96, tick)` with a signed tick |
 | `uniswap_v3.liquidity(pool)`, `uniswap_v3.fee(pool)` | Active liquidity and pool fee in millionths, respectively |
 
-The V2 quote is pure arithmetic and works offline. It requires a positive amount and reserves, with each reserve and the new input reserve fitting in 112 bits. A tiny trade can round to zero. V3 support currently covers [pool state](https://github.com/Uniswap/v3-core/blob/main/contracts/interfaces/pool/IUniswapV3PoolState.sol). A V3 swap may cross ticks, so the V2 formula does not apply.
+The V2 quote is pure arithmetic and works offline. It requires a positive amount and reserves, with each reserve and the new input reserve fitting in 112 bits. A tiny trade can round to zero. The V3 helpers read [pool state](https://github.com/Uniswap/v3-core/blob/main/contracts/interfaces/pool/IUniswapV3PoolState.sol). A V3 swap may cross ticks, so the V2 formula does not apply.
 
 [v3_spot.cobra](../examples/v3_spot.cobra) bounds the spot value of a raw input amount. It preserves both rounding directions when the square of the 160-bit price would overflow. At the pinned block, the USDC/WETH pool at `0x88e6a0c2ddd26feeb64f039a2c41296fcb3f5640` values 1 WETH between **1,530.819090 and 1,530.819091 USDC** before fees and price impact. The fork test compares both directions with the exact fraction computed from the raw pool response.
 
@@ -140,7 +140,7 @@ scale(debt, 18, 6), scale_up(debt, 18, 6)
 
 ### Apply a fixed-point index
 
-A lending index of 1.025 means 100 units of principal correspond to 102.5 units at this index. Here both numbers have 27 decimals. Use `wad_mul` for the same operation with 18 decimals. Verify the target protocol's rounding rules before comparing balances.
+At a lending index of 1.025, 100 units of principal represent 102.5 units. This calculation uses 27 decimals. For 18 decimals use `wad_mul`. Match the protocol’s rounding rule when comparing balances.
 
 ```python
 principal = units('100', 27)

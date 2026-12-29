@@ -1,5 +1,5 @@
 # Check an ERC-1271 contract wallet signature at the selected block.
-# Replace the wallet argument, digest and signature with real values.
+# Pass the wallet as an argument and set the signed digest and signature below.
 wallet = msg.args[0]
 digest = bytes.from_hex('1111111111111111111111111111111111111111111111111111111111111111')
 signature = bytes.from_hex('0102')

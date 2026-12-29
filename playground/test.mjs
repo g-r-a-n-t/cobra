@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { createCustomCommon, Mainnet, Hardfork } from '@ethereumjs/common'
+import { createEVM } from '@ethereumjs/evm'
+import { createAddressFromBigInt as address, bytesToHex, hexToBytes } from '@ethereumjs/util'
 import { contracts } from './contracts.mjs'
 import { examples } from './examples.mjs'
 import { run } from './runtime.mjs'
+import { formatPlan } from './plans.mjs'
 import { runLive, encodeEval, decodeOutput, stateOverrides, caller, blockTag } from './live.mjs'
-import { shareURL, readShare, HOSTED_PLAYGROUND } from './share.mjs'
+import { shareURL, readShare, HOSTED_RUNNER } from './share.mjs'
+import { pageURL, documentPath } from './navigation.mjs'
 import { documentation } from './documentation.mjs'
 import { searchDocumentation } from './search.mjs'
 import { readdirSync } from 'node:fs'
@@ -69,7 +74,7 @@ const answers = {
   average: '15',
 }
 
-for (const { name, source, args } of examples.filter(item => item.network !== 'live' && item.name !== 'route_call_plan')) {
+for (const { name, source, args } of examples.filter(item => item.network !== 'live' && !item.format && item.name !== 'route_call_plan')) {
   test(name, async () => {
     const result = await execute(source, args)
     assert.equal(result.error, undefined)
@@ -108,6 +113,144 @@ test('read-only route plan compares pools and encodes unsigned router calldata',
     [2n, 0x1002n, 0x1001n])
 })
 
+test('a transfer exports the same calldata for the caller and the signing wallet', async () => {
+  const example = examples.find(item => item.name === 'transfer_plan')
+  const { source, args, format } = example
+  const call = await run(contracts, source, args, 'call')
+  const tx = await run(contracts, source, args, format)
+  const word = n => BigInt(n).toString(16).padStart(64, '0')
+  const expected = { to: '0x' + '1001'.padStart(40, '0'), value: '0x0',
+    data: '0xa9059cbb' + word(0xcafe) + word(1250000) }
+  assert.deepEqual(JSON.parse(call.output), expected)
+  assert.deepEqual(JSON.parse(tx.output), { chainId: '0x7a69', ...expected })
+  assert.deepEqual(tx.image, call.image)
+  const address = (1n << 160n) - 1n
+  const wei = (1n << 255n) - 1n
+  const big = await run(contracts, "(msg.args[0], msg.args[1], bytes.from_hex(''))", address + ',' + wei, 'call')
+  assert.deepEqual(big.plan, { to: '0x' + 'f'.repeat(40), value: '0x' + wei.toString(16), data: '0x' })
+  const share = shareURL('https://cobra.example/', { source, args, format })
+  assert.equal(readShare(new URL(share).hash).format, 'transaction')
+  assert.throws(() => shareURL('https://cobra.example/', { source, format: 'delegate' }))
+})
+
+test('offline navigation preserves hosted documentation links, examples and script fragments', () => {
+  const local = 'file:///tmp/cobra-script-runner.html'
+  const hosted = 'https://cobra.example/'
+  const path = documentPath('docs/modes.md', 'delegatecall')
+  assert.equal(path, '?doc=docs%2Fmodes.md#delegatecall')
+  for (const route of [path, '?examples', '?script=live_quotes', '?']) {
+    const url = pageURL(local + '#' + route)
+    assert.equal(url.search, pageURL(hosted + route).search)
+    assert.equal(url.hash, pageURL(hosted + route).hash)
+  }
+  assert.equal(pageURL(local + '#cobra=xyz').hash, '#cobra=xyz')
+})
+
+test('runner starts with live WETH quotes and indexes both new examples', () => {
+  const { pages } = documentation()
+  assert.equal(examples[0].name, 'live_quotes')
+  assert.equal(examples[0].network, 'live')
+  for (const name of ['live_quotes', 'move_vault']) {
+    assert.match(pages['docs/playground.md'], new RegExp('examples/' + name + '.cobra'))
+  }
+})
+
+test('executor output encodes an image and signed arguments locally without evaluating actions', async () => {
+  const sample = examples.find(item => item.name === 'move_vault')
+  const args = '0x8002,0x8003,0x8004,50,100,140,4102444800'
+  const { image, output, error, runGas } = await run(contracts, sample.source, args, sample.format)
+  assert.equal(error, undefined)
+  assert.equal(runGas, undefined)
+  const word = n => BigInt.asUintN(256, BigInt(n)).toString(16).padStart(64, '0')
+  const data = bytesToHex(image).slice(2).padEnd(Math.ceil(image.length / 32) * 64, '0')
+  assert.equal(output, '0xa52bfb0b' + word(64) + word(96 + data.length / 2)
+    + word(image.length) + data + word(7) + args.split(',').map(word).join(''))
+  const signed = await run(contracts, 'state.n = msg.args[0]', '-2', 'program')
+  assert.ok(signed.output.endsWith(word(-2)))
+  const link = new URL(shareURL('https://cobra.example/?script=move_vault', { ...sample, args }))
+  assert.equal(link.search, '')
+  assert.equal(readShare(link.hash).format, 'program')
+  assert.throws(() => encodeEval(sample.source, args, 'program'), /Unknown result format/)
+})
+
+test('other executor examples compile and preserve their inputs in share links', async () => {
+  for (const sample of examples.filter(item => item.format === 'program' && item.name !== 'move_vault')) {
+    const args = sample.inputs.map((_, index) => String(index + 1)).join(',')
+    const result = await run(contracts, sample.source, args, 'program')
+    assert.equal(result.error, undefined)
+    assert.ok(result.output.startsWith('0xa52bfb0b'))
+    const link = new URL(shareURL('https://cobra.example/?examples', { ...sample, args }))
+    assert.equal(link.search, '')
+    assert.equal(readShare(link.hash).args, args)
+  }
+})
+
+test('builder validates the final tuple and forbids effects before execution', async () => {
+  const prefix = 'b = abi.word(1)\nfor i in range(5):\n    b = b + b\n'
+  const limit = await run(contracts, prefix + '(1, 0, b)', '', 'call')
+  assert.equal(limit.plan.data, '0x' + '1'.padStart(64, '0').repeat(32))
+  for (const [source, code] of [
+    [prefix + "(1, 0, b + bytes.from_hex('ff'))", 4],
+    ["(1, 2)", 15], ["[1, 0, bytes.from_hex('')]", 15], ["(1, 0, 'text')", 15],
+    ["(True, 0, bytes.from_hex(''))", 15], ["(1, False, bytes.from_hex(''))", 15],
+    ["(0, 0, bytes.from_hex(''))", 20], ["(2**160, 0, bytes.from_hex(''))", 20],
+    ["(1, -1, bytes.from_hex(''))", 19], ["(1, state.n, bytes.from_hex(''))", 28],
+    ["raw_call(1, bytes.from_hex(''))\n(1, 0, bytes.from_hex(''))", 26],
+  ]) {
+    const result = await run(contracts, source, '', 'call')
+    assert.equal(result.error?.code, code, source)
+    assert.equal(result.plan, undefined)
+  }
+})
+
+test('live overrides run source with direct permissions even in a non-static eth_call', async () => {
+  const common = createCustomCommon({ chainId: 1 }, Mainnet, { hardfork: Hardfork.Osaka })
+  const evm = await createEVM({ common })
+  const request = async (method, params) => {
+    if (method === 'eth_chainId') return '0x1'
+    if (method === 'eth_getBlockByNumber') return { number: '0x100', hash: '0x' + '11'.repeat(32) }
+    assert.equal(method, 'eth_call')
+    const [{ to, data, gas, from }, , overrides] = params
+    for (const [addr, { code }] of Object.entries(overrides)) {
+      await evm.stateManager.putCode(address(BigInt(addr)), hexToBytes(code))
+    }
+    const { execResult } = await evm.runCall({
+      to: address(BigInt(to)), caller: address(BigInt(from)), data: hexToBytes(data), gasLimit: BigInt(gas),
+    })
+    const output = bytesToHex(execResult.returnValue)
+    if (execResult.exceptionError) throw Object.assign(Error('reverted'), { data: output })
+    return output
+  }
+  const source = "(msg.sender, chain.id, bytes.from_hex('0001'))"
+  const result = await runLive(contracts, source, '', { request, from: '0xcafe', format: 'call' })
+  assert.deepEqual(result.plan, { to: caller('0xcafe'), value: '0x1', data: '0x0001' })
+  const denied = await runLive(contracts, "raw_call(1, bytes.from_hex(''))", '', { request })
+  assert.equal(denied.error?.code, 26)
+})
+
+test('live transaction export only requests reads and validates the complete ABI result', async () => {
+  const word = n => BigInt(n).toString(16).padStart(64, '0')
+  const raw = '0x' + word(17) + word(1) + word(96) + word(2) + '00ff'.padEnd(64, '0')
+  const calls = []
+  const request = async (method, params) => {
+    calls.push(method)
+    if (method === 'eth_chainId') return '0x1'
+    if (method === 'eth_getBlockByNumber') return { number: '0x100', hash: '0x' + '11'.repeat(32) }
+    assert.equal(method, 'eth_call')
+    assert.equal(params[0].data.slice(0, 10), '0xb3440aba')
+    return raw
+  }
+  const result = await runLive(contracts, "(17, 1, bytes.from_hex('00ff'))", '', { request, format: 'transaction' })
+  assert.deepEqual(calls, ['eth_chainId', 'eth_getBlockByNumber', 'eth_call'])
+  assert.deepEqual(JSON.parse(result.output), {
+    chainId: '0x1', to: '0x' + '11'.padStart(40, '0'), data: '0x00ff', value: '0x1',
+  })
+  for (const bad of [raw.slice(0, -2), raw + '00', raw.slice(0, -1) + '1', raw.replace(word(96), word(64)),
+    raw.replace(word(17), word(1n << 160n)), raw.replace(word(2), word(1025))]) {
+    assert.throws(() => formatPlan(bad, 'call', 1), /Invalid Cobra call plan/)
+  }
+})
+
 test('local reader forbids state-changing raw calls', async () => {
   const result = await execute("raw_call(0x1001, abi.selector('transfer(address,uint256)'))")
   assert.equal(result.error?.code, 26)
@@ -121,7 +264,7 @@ test('share links preserve source, arguments and live context', () => {
   assert.deepEqual(readShare(new URL(link).hash), { v: 1, ...payload })
   assert.equal(new URL(shareURL('https://cobra.example/?doc=docs%2Flanguage.md', payload)).search, '')
   const localLink = shareURL('file:///home/grant/out/cobra-playground.html', payload)
-  assert.equal(localLink.startsWith(HOSTED_PLAYGROUND + '#cobra='), true)
+  assert.equal(localLink.startsWith(HOSTED_RUNNER + '#cobra='), true)
   assert.equal(new URL(localLink).host, 'g-r-a-n-t.github.io')
   assert.equal(new URL(localLink).pathname, '/cobra/')
   assert.deepEqual(readShare(new URL(localLink).hash), { v: 1, ...payload })
@@ -147,7 +290,8 @@ test('live RPC encodes Cobra and pins one block for the result', async () => {
   assert.equal(calls[2][1][0].from, '0x' + '0'.repeat(37) + 'abc')
   assert.equal(calls[2][1][0].data, encodeEval('40 + msg.args[0]', '2'))
   assert.deepEqual(calls[2][1][2], stateOverrides(contracts))
-  assert.equal(calls[2][1][2]['0x' + '12'.repeat(20)].code, contracts.reader)
+  assert.deepEqual(calls[2][1][2][contracts.readerAddress], { code: contracts.reader })
+  assert.equal(calls[2][1][0].to, contracts.readerAddress)
   assert.equal(decodeOutput(response), '42')
   assert.equal(blockTag(''), 'latest')
   assert.equal(caller(''), '0x' + '0'.repeat(40))
@@ -210,8 +354,8 @@ test('sample balances, missing code and local state', async () => {
   assert.equal(context.output, '(31337, 51966, 3000000000000000000, 1700000000)')
   assert.equal((await execute('erc20.try_balance_of(0x1003, 1)')).output, '(False, 0)')
   assert.equal((await execute('erc20.balance_of(0x1003, 1)')).error.code, 22)
-  assert.equal((await execute('state.counter += 1\nstate.counter')).output, '1')
-  assert.equal((await execute('state.counter')).output, '0')
+  assert.equal((await execute('state.counter += 1\nstate.counter')).error.code, 28)
+  assert.equal((await execute('state.counter')).error.code, 28)
 })
 
 test('a stack limit points to the first operand over budget', async () => {

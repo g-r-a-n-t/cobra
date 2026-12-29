@@ -2,11 +2,11 @@
 
 # The Cobra language
 
-A script is a single file. The examples on this page are independent programs. The last comment in each shows its result. Paste a block into the [shell](development.md#interactive-shell) or pass the text to [`evalRepr`](rpc.md).
+Each example is a standalone script. The final comment gives the expected result. Run it in the [shell](development.md#interactive-shell) or through [`evalRepr`](rpc.md).
 
-The [execution mode](modes.md) determines what a script can read, what it can change and whose address it uses. The [current contracts](modes.md#available-today) each support a different set of operations.
+The [execution mode](modes.md) determines the caller’s identity and the [operations available to the script](modes.md#permissions-and-risks).
 
-[Layout](#layout-and-results) · [Values](#values) · [Math](#arithmetic) · [Conditions](#conditions) · [Collections](#collections) · [Unpacking](#unpacking) · [Loops](#loops) · [Comprehensions](#comprehensions) · [Functions](#functions) · [Built-ins](#built-ins) · [Python differences](#coming-from-python)
+[Layout](#layout-and-results) · [Values](#values) · [Math](#arithmetic) · [Conditions](#conditions) · [Collections](#collections) · [Unpacking](#unpacking) · [Loops](#loops) · [Comprehensions](#comprehensions) · [Functions](#functions) · [Built-ins](#built-ins) · [Python differences](#differences-from-python)
 
 ## Layout and results
 
@@ -91,7 +91,7 @@ muldiv(2**200, 2**100, 2**250), muldiv_up(10, 2, 3)
 
 ### Operators
 
-Rows run from tightest to loosest binding. Parentheses make the intended order explicit.
+Operators appear in descending order of precedence.
 
 | Operators | Meaning |
 | --- | --- |
@@ -190,7 +190,7 @@ quotes['B', 'DAI'], quotes.get(('C', 'DAI'), 0)
 
 ## Unpacking
 
-Bind several names at once. In a swap Cobra evaluates both right-hand expressions before writing either name, then assigns left to right. A direct swap uses the operand stack and avoids allocating a tuple.
+Cobra evaluates both right-hand expressions in a swap before assigning either name. Assignment proceeds left to right. A direct swap uses the operand stack without allocating a tuple.
 
 ```python
 x, y = 1, 2
@@ -282,7 +282,7 @@ net, charged
 # => (9970, 30)
 ```
 
-Recursion uses one of 16 nested call slots per call. A loop usually gives more room for large inputs.
+Each recursive call consumes one of 16 nested call slots. Iteration avoids this depth limit.
 
 ```python
 def factorial(n):
@@ -313,7 +313,7 @@ sum([]), any([]), all([]), max(5, -3, 4), abs(-7)
 # => (0, False, True, 5, 7)
 ```
 
-## Coming from Python
+## Differences from Python
 
 | If you normally write… | Use this in Cobra |
 | --- | --- |
@@ -325,4 +325,4 @@ sum([]), any([]), all([]), max(5, -3, 4), abs(-7)
 | `r = range(10)` | Use `range` and `enumerate` in an iteration or reduction |
 | `try / except` for a missing token | Use a [fallible protocol read](defi.md#handling-failures) and check the success flag |
 
-Scripts have no imports, classes, exceptions, filesystem, networking or arbitrary Python execution. External data comes from the [EVM context and built-in reads](ethereum.md) or [raw calls](raw-calls.md). On the EVM, ordinary variables last for one run. To keep an integer across transactions, use [saved fields](contracts.md#saved-fields) on your own `Cobra` deployment. The playground discards fields after each run.
+Scripts have no imports, classes, exceptions, filesystem, networking or arbitrary Python execution. External data comes from the [EVM context and built-in reads](ethereum.md) or [raw calls](raw-calls.md). On the EVM, ordinary variables last for one run. To keep an integer across transactions, use [saved fields](contracts.md#saved-fields) on your own `Cobra` deployment. Direct reads and builders reject field access. The [Script Runner](playground.md) can compile a program with fields for an owned executor.

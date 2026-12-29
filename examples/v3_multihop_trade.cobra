@@ -1,6 +1,6 @@
-# Owner-only CobraExecutor: swap token_in -> via -> token_out through a
-# router implementing exactInput((bytes,address,uint256,uint256)).
-# Fund the executor with token_in first; the recipient gets token_out.
+# The executor holds token_in and routes it through via to token_out.
+# The router must implement exactInput((bytes,address,uint256,uint256)).
+# The recipient receives the output directly from the router.
 router, token_in, via, token_out, fee_a, fee_b, recipient, amount, minimum, deadline = msg.args
 router = address(router)
 token_in = address(token_in)

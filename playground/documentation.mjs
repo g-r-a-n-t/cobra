@@ -6,10 +6,11 @@ const read = path => readFileSync('../' + path, 'utf8')
 const escape = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
   .replaceAll('>', '&gt;').replaceAll('"', '&quot;')
 const menu = [
-  ['Overview', 'docs/README.md'], ['Start here', 'docs/quickstart.md'],
-  ['Execution modes', 'docs/modes.md'], ['Language', 'docs/language.md'],
+  ['Overview', 'docs/README.md'], ['Quickstart', 'docs/quickstart.md'],
+  ['Script Runner', 'docs/playground.md'], ['Execution modes', 'docs/modes.md'],
+  ['Programmable transactions', 'docs/transactions.md'], ['Language', 'docs/language.md'],
   ['Ethereum', 'docs/ethereum.md'], ['DeFi', 'docs/defi.md'],
-  ['Examples', 'docs/examples.md'], ['Playground', 'docs/playground.md'],
+  ['Example index', 'docs/examples.md'],
   ['RPC', 'docs/rpc.md'], ['Contracts', 'docs/contracts.md'],
   ['Raw calls', 'docs/raw-calls.md'], ['Errors and limits', 'docs/errors.md'],
   ['Gas usage', 'docs/gas.md'], ['Development', 'docs/development.md'],
@@ -65,6 +66,9 @@ function pageHtml(path) {
     link(token) {
       const label = this.parser.parseInline(token.tokens)
       const href = token.href
+      if (href === 'https://g-r-a-n-t.github.io/cobra/') {
+        return '<a href="?" data-page="workspace">' + label + '</a>'
+      }
       if (/^https?:\/\//.test(href)) return '<a href="' + escape(href)
         + '" target="_blank" rel="noopener noreferrer">' + label + '</a>'
       const [target, fragment = ''] = href.split('#', 2)

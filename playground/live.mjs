@@ -1,11 +1,9 @@
 import { argumentsFor } from './inputs.mjs'
 import { messages } from './errors.mjs'
+import { isBuilder, formatPlan } from './plans.mjs'
 
 export const DEFAULT_RPC = 'https://ethereum-rpc.publicnode.com'
-const INTERPRETER = '0x' + '12'.repeat(20)
-const COMPILER = '0x' + '56'.repeat(20)
 const ZERO = '0x' + '00'.repeat(20)
-const SLOT_ZERO = '0x' + '0'.repeat(64)
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true })
 
@@ -28,12 +26,13 @@ export function blockTag(text) {
   return '0x' + n.toString(16)
 }
 
-export function encodeEval(source, inputText) {
+export function encodeEval(source, inputText, format = 'read') {
   const bytes = encoder.encode(source)
   if (bytes.length > 4096) throw Error('Cobra scripts are limited to 4,096 bytes.')
   const args = argumentsFor(inputText)
   const payload = word(bytes.length) + hex(bytes).padEnd(Math.ceil(bytes.length / 32) * 64, '0')
-  return '0xe373d3de' + word(64) + word(64 + payload.length / 2)
+  const selector = isBuilder(format) ? '0xb3440aba' : '0xe373d3de' // buildCallFromSource or evalReprWithArgs
+  return selector + word(64) + word(64 + payload.length / 2)
     + payload + word(args.length) + args.map(word).join('')
 }
 
@@ -71,8 +70,8 @@ export function stateOverrides(contracts) {
     if (!/^0x(?:[0-9a-f]{2})+$/i.test(code)) throw Error('Invalid bundled Cobra runtime.')
   }
   return {
-    [INTERPRETER]: { code: contracts.reader, stateDiff: { [SLOT_ZERO]: '0x' + word(BigInt(COMPILER)) } },
-    [COMPILER]: { code: contracts.compiler },
+    [contracts.readerAddress]: { code: contracts.reader },
+    [contracts.compilerAddress]: { code: contracts.compiler },
   }
 }
 
@@ -106,16 +105,16 @@ export function walletRpc(provider) {
 export async function runLive(contracts, source, inputs, options = {}) {
   const request = options.request || (options.provider
     ? walletRpc(options.provider) : httpRpc(options.rpc || DEFAULT_RPC, options.signal))
-  const data = encodeEval(source, inputs)
+  const data = encodeEval(source, inputs, options.format)
   const from = caller(options.from || '')
   const [chain, block] = await Promise.all([
     request('eth_chainId', []), request('eth_getBlockByNumber', [blockTag(options.block || ''), false]),
   ])
-  if (BigInt(chain) !== 1n) throw Error('Live preview currently requires Ethereum mainnet.')
+  if (BigInt(chain) !== 1n) throw Error('RPC queries require Ethereum mainnet.')
   if (!block?.number || !/^0x[0-9a-f]{64}$/i.test(block.hash || '')) {
     throw Error('RPC did not return a block and hash.')
   }
-  const params = [{ to: INTERPRETER, from, gas: '0x1e84800', data }, { blockHash: block.hash },
+  const params = [{ to: contracts.readerAddress, from, gas: '0x1e84800', data }, { blockHash: block.hash },
     stateOverrides(contracts)]
   let result
   try { result = await request('eth_call', params) }
@@ -126,6 +125,7 @@ export async function runLive(contracts, source, inputs, options = {}) {
     throw Error((err.message || 'RPC call failed.') +
       ' This RPC must support eth_call state overrides and block-hash selection.')
   }
-  return { output: decodeOutput(result), chainId: 1,
+  const response = isBuilder(options.format) ? formatPlan(result, options.format, 1) : { output: decodeOutput(result) }
+  return { ...response, chainId: 1,
     blockNumber: Number(BigInt(block.number)), blockHash: block.hash }
 }

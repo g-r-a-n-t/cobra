@@ -3,11 +3,10 @@ import { createEVM } from '@ethereumjs/evm'
 import { Account, createAddressFromBigInt as address, bytesToHex, hexToBytes } from '@ethereumjs/util'
 import { argumentsFor } from './inputs.mjs'
 import { messages } from './errors.mjs'
+import { isBuilder, formatPlan } from './plans.mjs'
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
-const compiler = address(0xc001n)
-const interpreter = address(0xc002n)
 const sender = address(0xcafen)
 const block = {
   header: {
@@ -58,11 +57,13 @@ const sample = new Map([
 export { argumentsFor } from './inputs.mjs'
 
 // The compiler accepts bytes. The interpreter takes the image and an int256[].
-function calldata(bytes, args) {
+function calldata(bytes, args, format) {
   const data = word(bytes.length) + bytesToHex(bytes).slice(2).padEnd(Math.ceil(bytes.length / 32) * 64, '0')
   if (!args) return hexToBytes('0xdc1bb0af' + word(32) + data) // assemble(bytes)
-  return hexToBytes('0x14de69e2' + word(64) + word(64 + data.length / 2)
-    + data + word(args.length) + args.map(word).join('')) // executeReprWithArgs(bytes,int256[])
+  // Program output carries the image and arguments into CobraExecutor.execute(bytes,int256[]).
+  const selector = format === 'program' ? '0xa52bfb0b' : isBuilder(format) ? '0x87847b44' : '0x14de69e2' // buildCall or executeReprWithArgs
+  return hexToBytes(selector + word(64) + word(64 + data.length / 2)
+    + data + word(args.length) + args.map(word).join(''))
 }
 
 function uint(bytes) {
@@ -92,7 +93,9 @@ function failure(result, source, offsets) {
     message: messages[code] || 'Unknown Cobra error.' }
 }
 
-export async function run(contracts, source, inputs) {
+export async function run(contracts, source, inputs, format = 'read') {
+  const compiler = address(BigInt(contracts.compilerAddress))
+  const interpreter = address(BigInt(contracts.readerAddress))
   const bytes = encoder.encode(source)
   if (bytes.length > 4096) throw Error('Cobra scripts are limited to 4,096 bytes.')
   const args = argumentsFor(inputs)
@@ -101,8 +104,10 @@ export async function run(contracts, source, inputs) {
   const state = evm.stateManager
   await state.putAccount(sender, new Account(0n, 3n * 10n ** 18n))
   await state.putCode(compiler, hexToBytes(contracts.compiler))
-  await state.putCode(interpreter, hexToBytes(contracts.reader))
-  for (const [id, code] of sample) await state.putCode(address(id), code)
+  if (format !== 'program') {
+    await state.putCode(interpreter, hexToBytes(contracts.reader))
+    for (const [id, code] of sample) await state.putCode(address(id), code)
+  }
 
   async function call(to, data) {
     const result = await evm.runCall({
@@ -117,10 +122,12 @@ export async function run(contracts, source, inputs) {
   const packet = payload(compiled.returnValue)
   const size = uint(packet.subarray(0, 2))
   const image = packet.slice(2, 2 + size)
+  if (format === 'program') return { ...stats, image, output: bytesToHex(calldata(image, args, format)) }
   const offsets = new DataView(packet.buffer, packet.byteOffset + 2 + size, packet.length - 2 - size)
-  const result = await call(interpreter, calldata(image, args))
+  const result = await call(interpreter, calldata(image, args, format))
   stats.image = image
   stats.runGas = Number(result.executionGasUsed)
   if (result.exceptionError) return { ...stats, error: failure(result, bytes, offsets) }
+  if (isBuilder(format)) return { ...stats, ...formatPlan(bytesToHex(result.returnValue), format, 31337) }
   return { ...stats, output: decoder.decode(payload(result.returnValue)) }
 }

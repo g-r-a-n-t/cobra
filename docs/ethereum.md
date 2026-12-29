@@ -4,7 +4,7 @@
 
 ## Context and inputs
 
-In a direct call, `msg.sender` is the immediate caller and `self.address` is the contract running Cobra. Both are integers. If a vault calls the reader, the script sees the vault as `msg.sender`. A pool queried by the reader sees the reader’s address. Under the proposed [delegatecall mode](modes.md#delegatecall), the pool would see the vault instead.
+`msg.sender` and `self.address` are integers. If Alice calls a vault and it calls `CobraShared`, the script sees the vault as `msg.sender` and the interpreter as `self.address`. A pool sees the interpreter. With [delegatecall](modes.md#delegatecall) the script sees Alice as `msg.sender`, the vault as `self.address` and the pool sees the vault as caller.
 
 During an `eth_call` simulation, set `from` to model a particular caller. A simulated address grants no authority to sign or spend.
 
@@ -26,7 +26,7 @@ The program returns a dictionary. Choose `evalReprWithArgs` to display it. Chain
 
 | Read | Result |
 | --- | --- |
-| `account.balance`, `account.has_code` | Balance in wei and whether the address has nonempty code. Try `msg.sender.balance` or `self.address.has_code`. |
+| `account.balance`, `account.has_code` | Balance in wei and whether the address has nonempty code. Examples include `msg.sender.balance` and `self.address.has_code`. |
 | `block.number`, `block.timestamp`, `chain.id` | Block height, Unix time in seconds and chain ID. |
 | `block.basefee`, `block.gaslimit`, `tx.gasprice` | Base fee per gas, block gas limit and effective transaction gas price. Prices are in wei per gas. |
 | `erc20.balance_of(token, owner)`, `erc20.total_supply(token)` | Amounts in the token's smallest unit. |
@@ -41,7 +41,7 @@ The standard token reads use fixed selectors and `STATICCALL`, including during 
 
 Every token method in the table has a fallible `try_` form. For example, `ok, balance = erc20.try_balance_of(token, owner)` gives `(True, 0)` for a successful zero balance. Missing code, a reverted call, an invalid reply or a result above the signed range gives `(False, 0)`. The fallback for `try_approved` is `(False, False)`. Bad input addresses, invalid argument types and the absence of an EVM host still stop execution. Check `ok` before relying on the value.
 
-## Watch a portfolio
+## Portfolio balances
 
 Compile [token_watch.cobra](../examples/token_watch.cobra) once. The first argument is the owner address. The remaining arguments are ERC-20 contract addresses. Each read returns a success flag and a raw token balance.
 
@@ -75,11 +75,11 @@ format_units(amount - fee, 18)
 - `units('25.50', 6)` returns `25500000`. `format_units(25500000, 6)` returns `'25.500000'`. Both accept 0 through 76 decimal places. Parsing rejects any loss of precision.
 - `bps(amount, rate)` and `percent(amount, rate)` round down after multiplying by the rate and dividing by 10,000 or 100 respectively. `muldiv(a, b, d)` rounds down and `muldiv_up(a, b, d)` rounds up. Both keep the full 512-bit product until division. `ceildiv(a, b)` rounds the quotient up. These helpers take nonnegative integers and reject division by zero.
 
-The [DeFi arithmetic reference](defi.md#arithmetic) covers token scaling, slippage bounds, price impact, fixed-point math and pool quotes. Try [fees.cobra](../examples/fees.cobra) locally with `./out/cobra examples/fees.cobra`.
+The [DeFi arithmetic reference](defi.md#arithmetic) covers token scaling, slippage bounds, price impact, fixed-point math and pool quotes. Run [fees.cobra](../examples/fees.cobra) locally with `./out/cobra examples/fees.cobra`.
 
-## Check an allowance for a particular input
+## Swap balance and allowance
 
-Suppose a router quotes 0.5 ETH for 25.50 tokens. [Check the balance and allowance](../examples/swap_check.cobra), then calculate the minimum output for a 50 basis point (0.5%) tolerance.
+[swap_check.cobra](../examples/swap_check.cobra) checks the balance and allowance for 25.50 tokens. It applies a 50 basis point tolerance to a quote of 0.5 ETH.
 
 ```python
 token = 0x1001
@@ -95,11 +95,11 @@ muldiv_up(quote, 10_000 - tolerance_bps, 10_000)
 
 Replace the token and router addresses and supply your own quote. When simulating `eval` with `eth_call`, set `from` to the wallet you want to check. Each run reads the token's decimals, balance and allowance. Either failed assertion stops execution. With the sample quote, success returns **497,500,000,000,000,000 wei** (0.4975 ETH). If the calculation falls between two whole wei, `muldiv_up` rounds up to preserve the minimum.
 
-The result is a number you can pass to a router separately. The quote can go stale. For just the yes/no allowance check, see [check_allowance.cobra](../examples/check_allowance.cobra).
+The returned minimum can serve as a router argument. Quotes may change before execution. [check_allowance.cobra](../examples/check_allowance.cobra) returns only the allowance check.
 
 ## NFTs and multi-token contracts
 
-Check ownership of one ERC-721 token and count units of an ERC-1155 token. The two standards have different ideas of a balance. Pass the owner, collection, NFT ID, multi-token contract and item ID in that order.
+The ERC-721 lookup returns the owner of a token ID. The ERC-1155 lookup returns the owner’s balance of an item ID. Supply the owner, collection, NFT ID, multi-token contract and item ID in that order.
 
 ```python
 owner, collection, nft_id, items, item_id = msg.args

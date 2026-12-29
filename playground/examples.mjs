@@ -5,10 +5,24 @@ function sample(name, title, icon, args = '', hint = '', network = 'local', sect
   return { name, title, icon, source, args, hint, network, section }
 }
 
+function program(name, title, icon, hint, inputs = []) {
+  return { ...sample(name, title, icon, '', hint, 'offline', 'program'), format: 'program', inputs }
+}
+
 export const examples = [
+  sample('live_quotes', 'WETH quotes', 'ArrowLeftRight', '',
+    'Compare USDC output for 1 WETH on Uniswap and SushiSwap.', 'live'),
+  program('move_vault', 'Vault migration', 'Route',
+    'Route redemption proceeds by vault capacity and enforce a minimum share amount.',
+    ['source vault', 'preferred vault', 'backup vault', 'shares', 'preferred minimum', 'backup minimum', 'Unix deadline']),
+  program('eth_drawdown', 'ETH drawdown', 'ChartNoAxesCombined',
+    'Measure the drop in basis points from the highest ETH/USD price recorded by the executor.'),
+  program('v3_multihop_trade', 'Two-hop V3 swap', 'ArrowLeftRight',
+    'Approve the input, execute the swap and verify the recipient’s balance increase.',
+    ['router', 'input token', 'middle token', 'output token', 'first fee', 'second fee', 'recipient', 'amount in', 'minimum out', 'Unix deadline']),
   sample('account_snapshot', 'Inspect an account', 'ScanSearch', '0x1001',
-    'Try 0xcafe to see the local caller with 3 ETH and no contract code.', 'local', 'read'),
-  sample('portfolio', 'Token balances', 'Wallet', '', '', 'local', 'read'),
+    'Read the balance, contract code flag and block number for an address.', 'local', 'read'),
+  sample('portfolio', 'Token balances', 'Wallet', '', 'Format each token balance with its own decimals.', 'local', 'read'),
   {
     name: 'swap_quote', title: 'Swap quote', icon: 'ArrowLeftRight',
     source: [
@@ -27,16 +41,19 @@ export const examples = [
       "    'slippage_bps': tolerance,",
       '}',
     ].join('\n'),
-    args: '50', hint: 'Slippage tolerance in basis points. Try 100 for 1%.',
+    args: '50', hint: 'Slippage tolerance in basis points (100 = 1%).',
     section: 'markets',
   },
-  sample('compare_routes', 'Compare routes', 'Route', '', '', 'local', 'markets'),
+  sample('compare_routes', 'Compare routes', 'Route', '', 'Compare net output at three gas prices.', 'local', 'markets'),
+  { ...sample('transfer_plan', 'Build a transfer', 'FileCode2', '0x1001, 0xcafe, 1250000',
+    'Encode a transfer from the token address, recipient and amount in base units.', 'local', 'markets'),
+    format: 'transaction' },
   sample('route_call_plan', 'Call plan preview', 'FileCode2',
     '0x4001, 1000000000000000000, 50, 0xcafe',
-    'Local pools only. Preview the route and calldata without sending a swap.', 'local', 'markets'),
-  sample('swap_check', 'Swap approval', 'ShieldCheck', '', '', 'local', 'markets'),
+    'Compare direct and two-hop quotes and encode the router call.', 'local', 'markets'),
+  sample('swap_check', 'Swap approval', 'ShieldCheck', '', 'Check balance and allowance before setting a minimum output.', 'local', 'markets'),
   sample('fees', 'Trading fees', 'Percent', '', '', 'local', 'markets'),
-  sample('split', 'Split a payment', 'Split'),
+  sample('split', 'Split a payment', 'Split', '', 'Distribute the remainder of an equal split in token base units.'),
   {
     name: 'price_feed', title: 'Price feed', icon: 'ChartNoAxesCombined',
     source: [
@@ -50,20 +67,20 @@ export const examples = [
     args: '', hint: '', section: 'markets',
   },
   sample('squares', 'Comprehensions', 'Brackets'),
-  sample('scores', 'Dictionaries', 'Braces'),
-  sample('factorial', 'Recursion', 'Repeat2'),
-  sample('average', 'Arguments', 'ListOrdered', '12, 19, 16', 'Three integer readings; try changing their values.'),
-  sample('live_usdc', 'USDC supply now', 'Radio', '',
-    'The block and USDC supply update when you run on latest.', 'live'),
+  sample('scores', 'Dictionaries', 'Braces', '', 'Total scores by name and filter the results.'),
+  sample('factorial', 'Recursion', 'Repeat2', '', 'Compute a factorial with a recursive function.'),
+  sample('average', 'Arguments', 'ListOrdered', '12, 19, 16', 'Compute the integer average of the supplied values.'),
+  sample('live_usdc', 'USDC supply', 'Radio', '',
+    'Read total supply and format the result with six decimal places.', 'live'),
   sample('live_usdc_v3_pools', 'USDC in V3 pools', 'Layers3', '',
-    'WETH, DAI, USDT and WBTC pools across four fee tiers; a selected-pool total.', 'live'),
-  sample('live_pool_tick_spacing', 'V3 pool raw read', 'ListFilter', '',
-    'Calls tickSpacing() with ABI calldata on a mainnet V3 pool.', 'live'),
+    'Sum balances across four token pairs and four Uniswap fee tiers.', 'live'),
+  sample('live_pool_tick_spacing', 'V3 tick spacing', 'ListFilter', '',
+    'Call tickSpacing() and decode the signed ABI result.', 'live'),
   sample('erc1271_signature', 'Wallet signature', 'ShieldCheck', '0',
     'Set the contract wallet address, then replace the sample digest and signature.', 'live'),
   sample('erc20_metadata_bytes', 'Token metadata bytes', 'FileCode2',
     '0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48',
-    'Reads name, symbol and decimals from mainnet USDC; text is shown as escaped bytes.', 'live'),
+    'Inspect raw name and symbol bytes alongside token decimals.', 'live'),
   sample('revert_inspector', 'Revert inspector', 'ScanSearch', '0',
-    'Set the target address and edit fail() to the method you want to inspect.', 'live'),
+    'Decode Error(string), Panic(uint256) or raw revert bytes. Replace fail() with the target method.', 'live'),
 ]

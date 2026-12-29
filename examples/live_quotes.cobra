@@ -1,0 +1,17 @@
+# Compare USDC quotes for 1 WETH on Uniswap and SushiSwap.
+uniswap = 0xb4e16d0168e52d35cacd2c6185b44281ec28c9dc
+sushiswap = 0x397ff1542f962076d0bfe58ea045ffa2d347aca0
+amount = 1 ether
+
+def quote(pool, amount_in):
+    usdc, weth, _ = uniswap_v2.reserves(pool)
+    return uniswap_v2.quote(amount_in, weth, usdc)
+
+uni = quote(uniswap, amount)
+sushi = quote(sushiswap, amount)
+
+{
+    'best_pool': 'Uniswap' if uni >= sushi else 'SushiSwap',
+    'uniswap_usdc': format_units(uni, 6),
+    'sushiswap_usdc': format_units(sushi, 6),
+}

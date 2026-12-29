@@ -1,4 +1,4 @@
-# ETH/USD on Ethereum, in basis points below my saved high.
+# ETH/USD drawdown in basis points from the highest recorded price.
 assert chain.id == 1
 price, updated = chainlink.latest(0x5f4ec3df9cbd43714fe2740f5e3616155c5b8419)
 assert price > 0 and 0 < updated <= block.timestamp

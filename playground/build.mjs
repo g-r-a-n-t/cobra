@@ -20,7 +20,10 @@ function icon(name) {
 }
 
 function button(item) {
-  return '<button class="example" data-script="' + item.name + '">' + icon(item.icon) + escape(item.title) + '</button>'
+  const description = item.hint || item.source.match(/^# (.+)/)?.[1] || item.name + '.cobra'
+  return '<a class="example" href="?script=' + item.name + '" data-script="' + item.name + '">'
+    + icon(item.icon) + '<span><strong>' + escape(item.title) + '</strong><small>'
+    + escape(description) + '</small></span>' + icon('ArrowUpRight') + '</a>'
 }
 
 async function bundle(entry, values) {
@@ -54,14 +57,17 @@ const fields = {
   favicon: url('../assets/favicon.svg', 'image/svg+xml'),
   logo: url('../assets/cobra-dark.svg', 'image/svg+xml'),
   styles: read('style.css').replace('{{inter}}', font('inter')).replace('{{mono}}', font('jetbrains-mono')),
+  program: examples.filter(item => item.format === 'program').map(button).join(''),
   live: examples.filter(item => item.network === 'live').map(button).join(''),
   read: examples.filter(item => item.network !== 'live' && item.section === 'read').map(button).join(''),
   markets: examples.filter(item => item.network !== 'live' && item.section === 'markets').map(button).join(''),
   language: examples.filter(item => item.network !== 'live' && item.section === 'language').map(button).join(''),
-  docmenu: docMenu.map(([title, path]) => '<button type="button" data-doc="' + path + '">' + escape(title) + '</button>').join(''),
+  docmenu: docMenu.map(([title, path]) => '<a href="?doc=' + encodeURIComponent(path) + '" data-doc="' + path + '">' + escape(title) + '</a>').join(''),
   licenses: escape(licenses.join('\n\n')),
   script: script.replace(/<\/script/gi, '<\\/script'),
 }
 const page = read('index.html').replace(/\{\{(\w+)\}\}/g, (_, name) => fields[name] ?? icon(name))
+writeFileSync('../out/cobra-script-runner.html', page)
+// Keep the original local path working for bookmarked builds.
 writeFileSync('../out/cobra-playground.html', page)
-console.log('Wrote out/cobra-playground.html (' + Buffer.byteLength(page) + ' bytes)')
+console.log('Wrote out/cobra-script-runner.html (' + Buffer.byteLength(page) + ' bytes)')

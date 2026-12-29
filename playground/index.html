@@ -5,66 +5,60 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; worker-src blob:; connect-src https: http://localhost:* http://127.0.0.1:*; base-uri 'none'; form-action 'none'">
-<title>Cobra Playground</title>
+<title>Cobra Script Runner</title>
 <link rel="icon" href="{{favicon}}">
 <style>{{styles}}</style>
 </head>
 <body>
 <header>
-  <button class="icon" id="menu" aria-label="Open examples" aria-expanded="false">{{Menu}}</button>
-  <img class="logo" src="{{logo}}" alt="Cobra">
-  <h1>Playground</h1>
-  <div class="fill"></div>
-  <button id="network" aria-label="Choose data source" class="subtle" data-open="connection"><i class="light"></i><span id="network-label">Local EVM</span> {{ChevronDown}}</button>
-  <span class="divider"></span>
-  <button data-open="documentation" class="subtle" aria-label="Documentation">{{BookOpen}}<span>Documentation</span></button>
-  <button id="run" class="run">{{Play}}<span>Run</span><kbd>Ctrl ↵</kbd></button>
-</header>
-
-<div id="workspace">
-  <div id="scrim"></div>
-  <nav id="sidebar" aria-label="Examples">
-    <div class="nav-heading"><h2>Examples</h2>
-      <button id="close-menu" class="icon" aria-label="Close examples">{{X}}</button>
-    </div>
-    <div class="groups">
-      <h3>Live Ethereum</h3>
-      <div id="live-examples">{{live}}</div>
-      <h3>Local reads</h3>
-      <div id="read">{{read}}</div>
-      <h3>Language and calculations</h3>
-      <div id="language">{{language}}</div>
-      <h3>Market analysis</h3>
-      <div id="markets">{{markets}}</div>
-      <h3>Workspace</h3>
-      <button data-script="scratch" class="example">{{SquarePen}}Scratchpad</button>
-    </div>
-    <div class="nav-bottom">
-      <button data-open="documentation" type="button">{{BookOpenText}} Documentation {{ArrowRight}}</button>
-    </div>
+  <a class="brand" href="?" data-page="workspace"><picture><source media="(max-width:600px)" srcset="{{favicon}}"><img class="logo" src="{{logo}}" alt="Cobra"></picture></a>
+  <nav aria-label="Main">
+    <a id="runner-link" href="?" data-page="workspace" aria-current="page">Script Runner</a>
+    <a href="?examples" data-page="examples">Examples</a>
+    <a id="docs-link" href="?doc=docs%2FREADME.md" data-page="documentation">Documentation</a>
   </nav>
-
-  <main>
+  <div class="fill"></div>
+  <button data-open="about" class="icon" title="About Cobra" aria-label="About Cobra">{{Info}}</button>
+</header>
+<main id="workspace">
+  <div class="editor-pane">
     <div class="file-bar bar">
       {{FileCode2}}<h2 id="filename"></h2><i id="dirty" title="Modified" hidden></i>
       <div class="fill"></div>
-      <button id="copy-link" class="icon" title="Copy share link" aria-label="Copy share link">{{Link2}}</button>
-      <button id="tiny-link" class="icon" title="Create tiny link" aria-label="Create tiny link">{{Share2}}</button>
-      <button id="reset" class="icon" title="Reset this example" aria-label="Reset this example">{{RotateCcw}}</button>
-      <button id="copy-code" class="icon" title="Copy code" aria-label="Copy code">{{Copy}}</button>
-      <button id="save" class="icon" title="Download script" aria-label="Download script">{{Download}}</button>
+      <button id="copy-link" class="subtle" title="Copy share link" aria-label="Copy share link">{{Link2}}Share</button>
+      <details class="actions">
+        <summary class="icon" aria-label="More script actions" title="More script actions">{{Ellipsis}}</summary>
+        <div>
+          <a href="?script=scratch" data-script="scratch">{{SquarePen}}Scratchpad</a>
+          <button id="copy-code">{{Copy}}Copy code</button>
+          <button id="save">{{Download}}Download script</button>
+          <button id="tiny-link">{{Share2}}Create tiny link</button>
+          <button id="reset">{{RotateCcw}}Reset script</button>
+        </div>
+      </details>
     </div>
     <div id="editor"></div>
     <div id="arguments">
-      <div>
-        <label for="args">{{SlidersHorizontal}}Arguments</label>
-        <code>msg.args</code>
+      <div class="controls">
+        <button id="network" aria-label="Choose data source" class="subtle" data-open="connection"><i class="light"></i><span id="network-label">Ethereum</span>{{ChevronDown}}</button>
+        <select id="result-format" aria-label="Output format">
+          <option value="read">Value</option>
+          <option value="call">Call</option>
+          <option value="transaction">Transaction</option>
+          <option value="program">Executor calldata</option>
+        </select>
+        <button id="toggle-args" class="subtle" aria-label="Arguments" aria-controls="inputs" aria-expanded="false" title="Arguments">{{SlidersHorizontal}}<span>Arguments</span></button>
+        <div class="fill"></div>
+        <button id="run" class="run">{{Play}}<span>Run</span><kbd>Ctrl ↵</kbd></button>
       </div>
-      <input id="args" type="text" placeholder="Comma-separated integers or addresses" spellcheck="false"
-        autocapitalize="off" autocomplete="off" aria-describedby="hint" maxlength="6600">
-      <div id="hint"></div>
+      <div id="inputs" hidden>
+        <label for="args">Arguments <code>msg.args</code></label>
+        <input id="args" type="text" placeholder="Comma-separated integers or addresses" spellcheck="false"
+          autocapitalize="off" autocomplete="off" aria-describedby="hint" maxlength="6600">
+        <div id="hint"></div>
+      </div>
     </div>
-  </main>
+  </div>
 
   <aside aria-label="Results">
     <div class="bar results-bar">
@@ -81,7 +75,12 @@
           <span id="waiting">{{Clock3}}</span>
           <span id="state">Running</span>
         </div>
+        <p id="guidance"></p>
         <pre id="value"></pre>
+        <div id="plan" hidden>
+          <p id="plan-note"></p>
+          <button id="download-plan">{{Download}}Save JSON</button>
+        </div>
         <button id="location" class="link" hidden></button>
       </section>
       <section id="bytecode" hidden>
@@ -96,41 +95,60 @@
         <p>Local EVM calls, excluding transaction overhead.</p>
       </section>
       <section id="live-context" hidden>
-        <div class="row"><h2>{{Radio}}Live Ethereum</h2><strong id="live-block">—</strong></div>
-        <code id="live-hash">Run a script to select a block.</code>
-        <p>Cobra runs in an RPC simulation against real chain state. No transaction is sent.</p>
+        <details>
+          <summary>Ethereum mainnet <strong id="live-block">Latest</strong></summary>
+          <code id="live-hash"></code>
+          <p>The selected RPC receives the script and arguments in a read-only simulation. No transaction is sent.</p>
+        </details>
       </section>
-      <section id="data">
-        <div class="row"><h2>{{Database}}Local fixtures</h2>
-          <button data-open="market" class="icon" title="View sample contracts" aria-label="View sample contracts">{{Info}}</button>
-        </div>
-        <div class="pair">Account <code>0x1001</code> · sample token contract</div>
-        <div class="reserve">Local caller <span>0xcafe · 3 ETH</span></div>
-        <div class="reserve">Block <span>1 · chain 31337</span></div>
-        <button data-open="market" class="link">All sample contracts {{ArrowRight}}</button>
+      <section id="data" hidden>
+        <button data-open="market" class="subtle">{{Database}}Local sample contracts {{ArrowRight}}</button>
       </section>
     </div>
   </aside>
-</div>
-<footer>
-  <span>{{Cpu}}Osaka</span><span id="footer-chain">Chain 31337</span>
-  <div class="fill"></div><span id="cursor"></span><span id="bytes"></span>
-  <button data-open="about">About Cobra</button>
-</footer>
+  <footer><span id="cursor"></span><span id="bytes"></span><div class="fill"></div><span id="footer-chain"></span></footer>
+</main>
+
+<main id="examples" hidden>
+  <div class="catalog">
+    <div class="row">
+      <h1>Examples</h1>
+      <a class="subtle" href="?script=scratch" data-script="scratch">{{SquarePen}}Scratchpad</a>
+    </div>
+    <h2>Ethereum mainnet</h2>
+    <p>Each query reads all contracts at the same block.</p>
+    <div class="cards">{{live}}</div>
+    <h2>Programmable transactions</h2>
+    <p>Compile calldata for an owned executor. The script runs when the transaction executes.</p>
+    <div class="cards">{{program}}</div>
+    <a class="link" href="?doc=docs%2Ftransactions.md" data-doc="docs/transactions.md">Vault routing and rollback {{ArrowRight}}</a>
+    <h2>Offline examples</h2>
+    <p>Local runs use fixed balances, allowances and pool reserves.</p>
+    <div class="cards">{{read}}{{markets}}{{language}}</div>
+  </div>
+</main>
+
+<main id="documentation" hidden>
+  <div class="docs-nav">
+    <label class="docs-search-box">{{Search}}<input id="docs-search" type="search" placeholder="Search documentation" aria-label="Search documentation" autocomplete="off" spellcheck="false"></label>
+    <nav class="docs-menu" aria-label="Documentation sections">{{docmenu}}</nav>
+  </div>
+  <div id="reader"><article id="docs-content" class="docs-content"></article></div>
+</main>
 <div id="notice" role="status" hidden></div>
 
 <dialog id="connection">
   <form method="dialog"><h2>Data source</h2><button class="icon" aria-label="Close">{{X}}</button></form>
-  <p>Run a read-only script against local sample contracts or live Ethereum data. Live reads use <code>eth_call</code>. The playground never signs or sends transactions.</p>
+  <p>Ethereum queries use <code>eth_call</code>. Local examples run in this tab. Neither mode signs or sends transactions.</p>
   <label for="execution-mode">Read from</label>
   <select id="execution-mode">
-    <option value="local">Local sample EVM</option>
     <option value="public">Public Ethereum RPC</option>
     <option value="wallet">Browser wallet RPC</option>
     <option value="custom">Custom Ethereum RPC</option>
+    <option value="local">Local sample EVM</option>
   </select>
   <div id="live-options" hidden>
-    <p>The RPC must support state overrides and block-hash selection. Public Ethereum RPC is provided by PublicNode. Your script and arguments are sent to the selected RPC.</p>
+    <p>The selected RPC receives the script and arguments. It must support state overrides and block-hash selection. The default provider is PublicNode.</p>
     <div id="wallet-options" hidden><label for="wallet-provider">Wallet provider</label><select id="wallet-provider"></select>
       <button id="use-wallet-address" class="subtle" type="button">Use wallet address as caller</button></div>
     <div id="custom-options" hidden><label for="rpc-url">RPC URL</label><input id="rpc-url" type="url" placeholder="https://…" spellcheck="false" autocomplete="off"></div>
@@ -143,7 +161,7 @@
 </dialog>
 <dialog id="market">
   <form method="dialog"><h2>Local EVM</h2><button class="icon" aria-label="Close">{{X}}</button></form>
-  <p>Each run starts with a fresh simulated chain in this tab. Prices and balances are fixed examples. No wallet, live RPC requests or real transactions.</p>
+  <p>Each run resets the local chain to the balances and reserves below. It makes no RPC requests.</p>
   <h3>Sample contracts</h3>
   <dl>
     <dt>0xcafe · caller</dt><dd>3 ETH and no contract code.</dd>
@@ -156,26 +174,15 @@
     <dt>0x4001 · router placeholder</dt><dd>Appears only in the unsigned call preview. No router code is installed.</dd>
     <dt>0x3001 · ETH / USD feed</dt><dd>2,500 USD, 8 decimals. Updated 30 seconds before the sample block.</dd>
   </dl>
-  <p>Tokens return the same sample values for every owner and spender. Only the methods above are available. Try <code>erc20.try_balance_of</code> for an unknown address.</p>
+  <p>Token balances and allowances are identical for all owners and spenders. Unknown selectors revert.</p>
   <h3>Context</h3>
-  <p>Chain 31337, block 1, timestamp 1700000000. Base fee 1 gwei, gas price 2 gwei. The sender is <code>0xcafe</code> with 3 ETH. Cobra runs at <code>0xc002</code>.</p>
-</dialog>
-<dialog id="documentation" aria-label="Cobra documentation">
-  <div class="docs-header">
-    <h2>Documentation</h2>
-    <div class="docs-search-box">{{Search}}<input id="docs-search" type="search" placeholder="Search guides and examples" aria-label="Search documentation" autocomplete="off" spellcheck="false"></div>
-    <form method="dialog"><button class="icon" aria-label="Close">{{X}}</button></form>
-  </div>
-  <div class="docs-layout">
-    <div class="docs-menu" aria-label="Documentation sections">{{docmenu}}</div>
-    <article id="docs-content" class="docs-content"></article>
-  </div>
+  <p>Chain 31337, block 1, timestamp 1700000000. Base fee 1 gwei, gas price 2 gwei. The caller is <code>0xcafe</code>. The interpreter address is <code>self.address</code>.</p>
 </dialog>
 <dialog id="about">
   <form method="dialog"><h2>About Cobra</h2><button class="icon" aria-label="Close">{{X}}</button></form>
-  <p>Cobra is a bounded Python-like scripting language for Ethereum. The playground bundles its compiler and read-only interpreter, both written in Fe. You can query contracts and preview calldata here.</p>
-  <p>Local EVM uses sample contracts in EthereumJS and shows a gas breakdown. Live Ethereum reads a selected block through an RPC provider. The provider can see your source and arguments and may limit expensive calls.</p>
-  <p>Edits stay in this tab until you close it. Download your script to keep it.</p>
+  <p>Cobra is a Python-like scripting language for Ethereum. The runner includes the compiler and shared interpreter, both written in Fe.</p>
+  <p>Local runs use EthereumJS. Ethereum queries send the source and arguments to the selected RPC provider, which may limit gas per call.</p>
+  <p>Reloading or closing this tab discards edits. Download the script to save it.</p>
   <a href="https://github.com/g-r-a-n-t/cobra" target="_blank" rel="noopener noreferrer">Cobra on GitHub {{ArrowUpRight}}</a>
   <details><summary>Licenses and sources</summary><p>Source archives for the included packages are listed with each license.</p><pre>{{licenses}}</pre></details>
 </dialog>

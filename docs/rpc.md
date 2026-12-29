@@ -1,24 +1,24 @@
 [Cobra](../README.md) / [Documentation](README.md)
 
-# Call Cobra without a local compiler
+# Cobra over JSON-RPC
 
-Use this walkthrough with a deployed [core `Cobra` contract](contracts.md) and an Ethereum RPC endpoint on the same chain. The interpreter asks its compiler contract to translate the source, runs the bytecode and returns a result. You pay no network fee for [`eth_call`](https://ethereum.org/developers/docs/apis/json-rpc/#eth_call). Your RPC provider can still impose gas or request limits and see the source and arguments.
+These examples use a deployed [core `Cobra` contract](contracts.md) and an RPC endpoint on the same chain. The interpreter calls its compiler, executes the bytecode and returns a result. [`eth_call`](https://ethereum.org/developers/docs/apis/json-rpc/#eth_call) incurs no network fee. The provider sees the source and arguments and can impose request and gas limits.
 
-**There is no public Cobra address yet.** To read without deploying, use the [live playground](playground.md#read-ethereum-now) or [local fork](quickstart.md#read-a-real-vault). The playground uses [`CobraReader`](raw-calls.md#read-an-arbitrary-method), which also supports arbitrary read-only ABI calls. The [execution guide](modes.md#available-today) compares the current interfaces.
+There is no public Cobra deployment. The [Script Runner](playground.md#compare-weth-quotes) and [local fork](quickstart.md#value-sdai-shares-in-weth) simulate the contracts. The runner uses [`CobraShared`](raw-calls.md#read-an-arbitrary-method), which supports arbitrary read-only ABI calls. See [permissions and risks](modes.md#permissions-and-risks).
 
-## With a contract reader
+## Contract reader
 
-If you have a contract UI with the [Cobra ABI](contracts.md), try one call first. Use the example on the chain where the interpreter is deployed.
+Load the [Cobra ABI](contracts.md) for the deployed interpreter.
 
-1. Select the interpreter on the correct chain. Choose `evalRepr(bytes)` in read mode.
-2. Enter the source `6 * 7` as the bytes `0x36202a2037`. There is no Solidity wrapper, filename or trailing zero.
-3. Read the result. A UI that decodes the ABI will show `0x3432`, the text `42`. A UI that shows the full RPC response includes the ABI offset, length and padding too.
+1. Select `evalRepr(bytes)` in read mode.
+2. Encode `6 * 7` as `0x36202a2037`, with no trailing zero.
+3. Decode the response as ABI `bytes`. The payload is `0x3432`, the text `42`. The raw response also includes the ABI offset, length and padding.
 
-Use `eval(bytes)` with the same input if you want two numbers, `(1, 42)`. The first is the integer type tag. `evalRepr` works for any result, including strings, tuples and dictionaries. Its output uses Cobra notation. Treat it as display text.
+`eval(bytes)` returns `(1, 42)` for the same expression. The first number is the integer type tag. `evalRepr` returns display text for any result, including strings, tuples and dictionaries.
 
-## With curl
+## curl
 
-This is the same `evalRepr(bytes)` call, encoded for an ordinary JSON-RPC endpoint. Set `RPC_URL` and `COBRA` to your endpoint and interpreter address. You need no wallet, private key or language tooling.
+Set `RPC_URL` to the endpoint and `COBRA` to the interpreter address.
 
 ```sh
 selector=91150cb5
@@ -40,9 +40,9 @@ The [ABI encoding](https://docs.soliditylang.org/en/latest/abi-spec.html) starts
 3432000000000000000000000000000000000000000000000000000000000000
 ```
 
-## With a browser
+## JavaScript
 
-The helper below accepts a script of any supported length and optional integer arguments. It uses standard JavaScript and `fetch`. Run it in a trusted page with access to your RPC endpoint or in a JavaScript runtime with `fetch`. A browser needs the endpoint to permit cross-origin requests. The only RPC method used is `eth_call`.
+This helper encodes a script and optional integer arguments for `eth_call`. It requires `fetch`. In a browser, the RPC endpoint must permit cross-origin requests from the page.
 
 ```js
 async function cobra(rpc, interpreter, source, args = [], from) {
@@ -103,7 +103,7 @@ format_units(amount, erc20.decimals(token))
 
 The last example uses the DAI/WETH pair as an account and reads its DAI balance on Ethereum. It changes with the block. The optional fifth argument sets the simulated `msg.sender` address. A simulated sender is not proof of account ownership. Use the [contract interface](contracts.md#saved-fields) for caller-specific state. The helper never submits a transaction.
 
-## If the call fails
+## RPC errors
 
 - An empty RPC result (`0x`) usually means you called an address without code. Check `eth_chainId` and `eth_getCode` for the same block. A valid empty Cobra result is still ABI encoded.
 - A revert beginning with `0xfc5ec2c0` carries [a Cobra error number and location](errors.md). Other reverts can originate outside the interpreter.

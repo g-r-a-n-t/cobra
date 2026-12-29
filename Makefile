@@ -48,18 +48,19 @@ fork: all
 	ANVIL="$(ANVIL)" python3 -B tests/mainnet.py
 
 # Build a single, offline browser file. Node is only needed to package it.
-.PHONY: playground
-playground: private export PATH := $(PATH):$(HOME)/.local/bin
-playground: evm reader
+.PHONY: runner playground
+playground: runner
+runner: private export PATH := $(PATH):$(HOME)/.local/bin
+runner: evm reader
 	npm --prefix playground ci --ignore-scripts --no-fund --no-audit
 	npm --prefix playground test
 	npm --prefix playground run build
 
 # Copy the self-contained page to a root suitable for the gh-pages branch.
 .PHONY: pages
-pages: playground
+pages: runner
 	mkdir -p out/pages
-	cp out/cobra-playground.html out/pages/index.html
+	cp out/cobra-script-runner.html out/pages/index.html
 	touch out/pages/.nojekyll
 
 # Explicit, deterministic stress checks. Keep them outside the quick test gate.

@@ -2,13 +2,13 @@
 
 # Contract interface
 
-This page describes the **core `Cobra` contract**. Deploy your own instance for [saved fields](#saved-fields). You can also use its read methods from [JavaScript](rpc.md) or [a local fork](quickstart.md#read-a-real-vault). Send zero ETH. Only `commit` and `commitWithArgs` write fields.
+The core `Cobra` contract evaluates scripts, executes compiled images and stores [integer fields](#saved-fields) per caller. Calls take zero ETH. Only `commit` and `commitWithArgs` persist changes. See [JavaScript RPC calls](rpc.md) and [a local fork](quickstart.md#value-sdai-shares-in-weth).
 
-The playground runs [`CobraReader`](raw-calls.md#read-an-arbitrary-method), which can build calldata and make arbitrary static calls. [`CobraExecutor`](raw-calls.md#build-and-invoke) runs actions from its own address. These contracts have different interfaces. None implements the planned [delegatecall mode](modes.md#delegatecall).
+[`CobraShared`](modes.md#shared-interpreter) supports display results, `(address,uint256,bytes)` call plans and [delegatecall](modes.md#delegatecall). [`CobraExecutor`](raw-calls.md#build-and-invoke) combines saved fields and external actions for one owner. Only `CobraShared` supports delegation.
 
-## Pick a method
+## Core methods
 
-For a one-off query, start with `evalRepr`. If a contract will consume a scalar number, choose `eval`. Use `execute` for repeated calls with cached bytecode. Only `preview` and `commit` and their argument variants read the caller’s stored fields.
+`eval` and `execute` return scalars. Their `Repr` variants format any result as bytes. `preview` and `commit` load the caller’s stored fields.
 
 | Solidity call | Result |
 | --- | --- |
@@ -30,7 +30,7 @@ Each execution method also accepts arguments through a `WithArgs` variant. Appen
 | Bytecode | `executeWithArgs` | `executeReprWithArgs` |
 | Bytecode with saved fields | `previewWithArgs`, `commitWithArgs` | — |
 
-The read-only tuple `msg.args` holds up to 64 signed integers for the current call. Addresses fit in one argument. The original methods and the interactive shell supply `()`. Missing positions raise an index error. The argument count limit applies even if a program never reads `msg.args`. The [ABI tests](../tests/evm_host.py) show how to encode both dynamic parameters.
+`msg.args` is a read-only tuple of up to 64 signed integers. An address occupies one position. Calls without arguments and the interactive shell supply `()`. Out-of-range indices raise error 16. The [ABI tests](../tests/evm_host.py) encode both dynamic parameters.
 
 The scalar methods report a type error for a string, list, tuple or dictionary result. Kind 0 means no result, 1 an integer and 2 a boolean encoded as 0 or 1. `CobraError(uint8 code, uint256 at)` reports a zero-based source byte offset for source methods or an instruction index for bytecode methods. See [errors and limits](errors.md) for every code and how to find the failing expression.
 
@@ -40,7 +40,7 @@ The core contract queries tokens, protocols and adapters through fixed read meth
 
 ## Reuse a program
 
-Suppose you want to check dozens of different quotes against the same tolerance. You can ask the interpreter for bytecode over RPC. No compiler needs to run on your machine.
+Compile [minimum.cobra](../examples/minimum.cobra) once and pass each quote and tolerance to `executeWithArgs`.
 
 ```python
 quote, tolerance = msg.args
@@ -48,7 +48,7 @@ assert 0 <= tolerance <= 10_000
 min_out(quote, tolerance)
 ```
 
-Here `source` is the text of [minimum.cobra](../examples/minimum.cobra) encoded as bytes. Each row represents an independent read-only call to the same interpreter. Decode the returned `bytes` once before passing the image back. Keep the image itself, without the ABI offset, length or padding.
+`source` contains the script encoded as bytes. Each row is an independent RPC call. Decode the `bytes` result from `compile` before passing the image to the interpreter. Remove the ABI offset, length and padding.
 
 | Call | Decoded result |
 | --- | --- |
@@ -64,11 +64,11 @@ Compilation does not register a script on-chain. Send the image on every replay.
 
 [The counter example](../examples/counter.cobra) adds the number of nonzero scores in a list to the caller's running total.
 
-Each field belongs to the **immediate EVM caller**. All scripts run by that caller on the same interpreter share a namespace. A forwarding contract is itself the caller. Fields are visible on-chain, and any program the caller commits can change its fields. Only run code you trust against your saved data. A caller can write signed 256-bit integers, including negative values, to fields with identifiers up to 31 ASCII bytes. Strings, lists, tuples, dictionaries and booleans cannot be stored. One bytecode image may reference up to 16 distinct field keys, including in skipped code. This also bounds the shell history until reset.
+The interpreter address, immediate EVM caller and field name identify a field. If a contract forwards a call, its address determines the namespace. All scripts committed by the same caller can change that caller’s fields. Field values are public. Use separate names or deployments for independent applications.
 
-The effective key is the interpreter address, immediate caller and field name. Deploying your own instance separates your application’s records from other deployments. The core contract accepts calls from anyone, and each caller can update its own fields. Give independent scripts from the same caller distinct field names or instances.
+Fields store signed 256-bit integers. Names can contain up to 31 ASCII bytes. Each image can reference 16 distinct fields, including references in skipped branches. This limit also applies to shell history until reset.
 
-### Track a personal high
+### ETH price drawdown
 
 [eth_drawdown.cobra](../examples/eth_drawdown.cobra) reads the ETH/USD feed on Ethereum and uses `state.eth_high` for the highest price the caller has recorded. The feed and one-hour age limit belong to this example. Compare prices only when their currency and scale agree.
 
@@ -103,13 +103,13 @@ Compile the file once. Pass the bytecode to `preview` to see what would happen, 
 | Bob | 1 second | `commit` | 1 | 1 |
 | Alice | 24 hours | `commit` | 2 | 2 |
 
-Use this as a personal log. Any other script the caller commits can also change these fields. An `eth_call` to `commit` discards changes. Only a successful transaction persists fields. A transaction receipt does not expose the function return directly. Use `preview` to inspect a prospective result. The chain can change between simulation and inclusion.
+Only a successful `commit` transaction persists changes. An `eth_call` to `commit` discards them. Transaction receipts omit the function result. Use `preview` to inspect a result at a given block. State can change before inclusion.
 
 ## ABI for integrators
 
 Use `make evm` to generate `out/evm/Cobra.abi.json` and `out/evm/CobraCompiler.abi.json` from [the Fe contracts](../ingots/cobra_evm/src/lib.fe). The interpreter takes the compiler address as its sole constructor argument. It uses a static call for source input. A bytecode call runs entirely in the interpreter apart from any script reads.
 
-For a client that only needs human-readable queries, the following two Solidity interface declarations suffice.
+Solidity declarations for display queries follow.
 
 ```solidity
 interface ICobraCoreViews {

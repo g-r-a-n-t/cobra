@@ -1,5 +1,5 @@
 # Read ERC-20 metadata through raw ABI calls at one block.
-# Cobra displays the returned text as escaped bytes for now.
+# Text fields are returned as escaped bytes.
 token = msg.args[0]
 
 def text_bytes(method):

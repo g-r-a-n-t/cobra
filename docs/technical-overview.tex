@@ -19,8 +19,8 @@
 \pagestyle{fancy}
 \fancyhf{}
 \fancyhead[L]{\sffamily\small COBRA \textcolor{copper}{/} TECHNICAL OVERVIEW}
-\fancyhead[R]{\sffamily\small 28 DEC 2026}
-\fancyfoot[L]{\sffamily\small Implementation snapshot \texttt{b08eeeb}}
+\fancyhead[R]{\sffamily\small 29 DEC 2026}
+\fancyfoot[L]{\sffamily\small Cobra execution modes}
 \fancyfoot[R]{\sffamily\small\thepage}
 \renewcommand{\headrulewidth}{0.3pt}
 \renewcommand{\footrulewidth}{0pt}
@@ -53,10 +53,10 @@
 \textcolor{copper}{\rule{0.76\linewidth}{2pt}}
 \vspace{8mm}
 
-{\large Technical model, implemented capabilities, and current shortcomings\par}
+{\large Execution model, contract interfaces and limits\par}
 \vspace{8mm}
-{\sffamily\small Implementation snapshot \texttt{b08eeeb} on \texttt{main}\\
-Updated 28 December 2026\par}
+{\sffamily\small Implementation overview on \texttt{main}\\
+Updated 29 December 2026\par}
 \end{minipage}\hfill
 \begin{minipage}[t]{0.30\linewidth}
 \vspace{-4mm}
@@ -66,25 +66,25 @@ Updated 28 December 2026\par}
 \vfill
 \colorbox{paper}{\parbox{\dimexpr\linewidth-2\fboxsep\relax}{%
 \small
-\key{Five execution modes, two deployment models.} One shared interpreter is designed to support queries, transaction building, call building and delegatecall. Deploy your own interpreter for saved fields or a dedicated account. The playground already supports queries and calldata previews.}}
+\key{Deployment.} The stateless interpreter supports queries, transaction and call builders, and delegated execution. An owned executor provides a dedicated address and persistent fields.}}
 \vspace{10mm}
 \ruleline
 {\sffamily\small\color{iron}
-The execution model includes proposed capabilities. Sections 3 and 4 describe the contracts and workflows available in this snapshot.}
+The Script Runner reads Ethereum, builds calls and compiles executor calldata.}
 \newpage
 
 \tableofcontents
 \vspace{4mm}
 \ruleline
-{\sffamily\bfseries\large Five ways to use Cobra\par}
-A script can compare two routes for a swap. The mode determines who decides to trade and which account the router sees.
+{\sffamily\bfseries\large Swap execution by mode\par}
+The execution mode determines when the script selects a route and which account calls the router.
 
 {\small
 \begin{tabularx}{\linewidth}{>{\bfseries\sffamily}p{36mm}p{21mm}LL}
 \hline
 Mode & Interpreter & Script result or action & Router sees\\
 \hline
-Read-only & Shared & The better quote & No swap\\
+Read-only & Shared & Quoted output & No swap\\
 Transaction builder & Shared & A transaction for review & Signing account\\
 Call builder & Shared & A call for a contract to check & Contract, if accepted\\
 Delegatecall & Shared & A swap as an existing contract & Delegating contract\\
@@ -92,14 +92,14 @@ Owned interpreter & Your own & A swap from a dedicated account & Owned executor\
 \hline
 \end{tabularx}}
 
-\note{Available today}{The playground reads Ethereum and displays a target, value and calldata for either builder. Wallet export, structured call results and delegatecall are planned. Saved fields and external actions currently use separate contracts.}
+\note{Script Runner}{The runner exports unsigned requests, proposed calls and executor calldata. A host contract can delegate to the shared interpreter. The owned executor retains integer fields across successful calls. The contracts are experimental and have no official deployment.}
 \newpage
 
-\section{Purpose and shape}
+\section{Execution model}
 
-Cobra is designed for small Ethereum programs whose author wants to \emph{read chain state, calculate a result, enforce a condition, or assemble a transaction action} without writing a new smart contract for each script. Its syntax is deliberately familiar to Python users, but its semantics and resource model are specific to the EVM.
+Cobra scripts read Ethereum state, evaluate conditions and encode contract calls. An executor can receive the program in calldata. It can use the result of one call to choose the next and revert the transaction if a later check fails. For example, a vault migration can select a destination based on the proceeds of a redemption.
 
-A script is one source file. The compiler produces a versioned Cobra bytecode image; the virtual machine executes that image in a host. The shared language implementation is written in Fe and used by both a native CLI and EVM contracts. The source compiler is also available as an EVM contract, so a client can submit source text through an \term{eth\_call} without installing a local compiler. Replaying a precompiled image avoids compilation work, but the image must still be supplied with the call; compilation does not register it on-chain.
+The compiler translates a single source file into a versioned bytecode image. The native CLI and EVM contracts share the compiler and virtual machine, both written in Fe. A client can submit source through \term{eth\_call} or supply a compiled image to avoid recompilation. Each replay carries the image in calldata.
 
 \begin{center}
 \sffamily\small
@@ -112,17 +112,17 @@ A script is one source file. The compiler produces a versioned Cobra bytecode im
 }}
 \end{center}
 
-The source map is carried separately from the bytecode. Source-entry methods can report a source byte offset; image-entry methods report an instruction index. The native CLI turns source offsets into line and column diagnostics. An image starts with \term{43 42 01}, then a one-byte constant count, 32-byte constant words, and three-byte instructions: one opcode plus a two-byte operand. This v1 format is still experimental. The VM validates image layout and operands, including references in unreachable code, before it runs.
+The compiler produces a separate source map. Source calls report byte offsets. Bytecode calls report instruction indices. The CLI displays line and column numbers. A v1 image begins with \term{43 42 01}, followed by a one-byte constant count, 32-byte constant words and three-byte instructions. Each instruction contains an opcode and a two-byte operand. The VM checks layout and operands before execution, including instructions in unreachable branches.
 
 \section{The language}
 
 \subsection{Values, syntax, and evaluation}
 
-Cobra supports checked signed 256-bit integers, booleans, single-line ASCII strings, bytes, lists, tuples, and dictionaries. Integers range from \(-2^{255}\) to \(2^{255}-1\). Booleans also act as 0 or 1 in ordinary arithmetic. Lists, tuples, dictionaries, strings, and bytes are immutable: code builds a new value and rebinds a name. Dictionary insertion order is preserved.
+Cobra supports checked signed 256-bit integers, booleans, ASCII strings, bytes, lists, tuples and dictionaries. Integers range from \(-2^{255}\) to \(2^{255}-1\). Booleans have numeric values 0 and 1. Collections, strings and bytes are immutable. Updates create new values. Dictionaries preserve insertion order.
 
-Blocks use indentation; \term{\#} starts a comment; \term{if}/\term{elif}/\term{else}, \term{for}, \term{while}, \term{break}, \term{continue}, and loop \term{else} are implemented. There are slices, negative indices, unpacking, conditional expressions, comparison chains, list and dictionary comprehensions, and generator expressions for \term{sum}, \term{any}, and \term{all}. Top-level functions use positional arguments and explicit \term{return}; recursive calls are bounded. A function can read module bindings when it runs, including a binding written after its definition. Assignment inside the function makes that name local to it.
+Indentation delimits blocks. \term{\#} starts a comment. Control flow includes \term{if}, \term{elif}, \term{else}, \term{for}, \term{while}, \term{break}, \term{continue} and loop \term{else}. Expressions support slicing, negative indices, unpacking, chained comparisons and comprehensions. The functions \term{sum}, \term{any} and \term{all} accept generators. Functions take positional arguments and use explicit \term{return}. Module bindings resolve at call time. Assignment within a function declares a local name.
 
-The last executed top-level expression is the result. For example:
+The last top-level expression executed supplies the result.
 \begin{verbatim}
 quote, tolerance = msg.args
 assert 0 <= tolerance <= 10_000
@@ -130,11 +130,11 @@ min_out(quote, tolerance)
 \end{verbatim}
 With arguments \term{[2000, 50]}, this returns \term{1990}. A program containing only assignments returns no value. A failed assertion aborts the invocation.
 
-\subsection{Numerics are explicit}
+\subsection{Integer arithmetic}
 
 Cobra has no general floating-point number or Python \term{/} operator. \term{//} is floor division, including Python-style behavior for negative operands, and \term{\%} follows the divisor's sign. Decimal unit literals such as \term{0.125 ether} become exact integers at compile time. \term{units('12.50', 6)} converts decimal text to token base units without silently rounding. \term{muldiv} and \term{muldiv\_up} use a full 512-bit intermediate product and return a checked signed result rounded down or up.
 
-These choices fit wei, token balances, prices, basis points, and slippage bounds. They do not make arbitrary protocol arithmetic safe automatically: a script still needs to check units, decimal scales, oracle freshness, and input ranges.
+Protocol calculations must account for token units, feed decimals, update timestamps and input ranges.
 
 \newpage
 \subsection{State and effects}
@@ -146,80 +146,80 @@ state.next = block.timestamp + 1 day
 state.visits += 1
 state.visits
 \end{verbatim}
-\term{preview} loads the caller's fields and discards writes. A successful \term{commit} transaction saves changes after checking the scalar result. All scripts committed by one caller on that instance share field names. Values are public. The executor has no saved fields.
+On the core contract, \term{preview} loads the caller's fields and discards writes. A successful \term{commit} transaction saves changes after checking the scalar result. All scripts committed by one caller on that instance share field names. Values are public.
 
 \section{Execution hosts and interfaces}
 
 \subsection{Shared and owned deployments}
 
-The proposed shared interpreter keeps no persistent or transient Cobra fields. Direct calls can read chain state and return values. A transaction builder prepares a destination, ETH value and calldata for a wallet to review and sign. A call builder returns those details to a contract that checks them and decides whether to act. Today the reader displays the plan as text.
+\term{CobraShared} has no persistent or transient fields. Direct calls can read chain state and return values. Both builders require a final tuple of destination, wei and binary calldata. \term{buildCallFromSource} and \term{buildCall} return \term{(address, uint256, bytes)}. A host contract can check those values before acting. For a wallet, the Script Runner includes the current chain ID in an unsigned request.
 
-With \href{https://eips.ethereum.org/EIPS/eip-7}{\term{DELEGATECALL}}, a vault could authorize a script to perform the swap itself. Suppose Alice calls the vault. A normal call to the reader gives the script the vault as \term{msg.sender}, and a pool queried by the script sees the reader. Under delegation, the script would see Alice as \term{msg.sender} and the vault as \term{self.address}. The pool would see the vault. Only delegated execution would permit state-changing calls through the shared interpreter.
+When Alice calls a vault and the vault calls the interpreter, the script sees the vault as \term{msg.sender}. A pool queried by the script sees the interpreter as its caller. If the vault uses \href{https://eips.ethereum.org/EIPS/eip-7}{\term{DELEGATECALL}}, the script sees Alice as \term{msg.sender} and the pool sees the vault.
 
-Delegation gives the script the vault's authority. The vault must authorize the script and its inputs, control callbacks and propagate failures. Delegated code also shares the vault's persistent and transient storage. The current reader loads a compiler address from storage, and the executor stores an owner and lock. Those accesses would use the vault's slots. The current contracts are unsuitable as delegatecall targets.
+The host must authorize the script and its inputs, control callbacks and propagate failures. \term{CobraShared} embeds the compiler and deployment addresses in its runtime. When the executing address differs, the display methods permit zero-ETH \term{raw\_call}. Both builder methods still reject actions. Every shared method rejects \term{state.*}.
 
-Deploy your own instance for fields that survive a call or for a dedicated address with its own balances and permissions. These capabilities currently live in separate contracts. Transaction-local fields shared across calls remain a possible extension for owned instances.
+Deploy \term{CobraExecutor} to keep fields across calls and act from a dedicated address. Only its owner can execute scripts. It rejects delegation and reentry. A script failure rolls back both field writes and external effects.
 
-\subsection{Current hosts}
+\subsection{Execution hosts}
 
 \begin{tabularx}{\linewidth}{>{\bfseries\sffamily}p{31mm} L L}
 \hline
 Host & What it can do & Important boundary\\
 \hline
-Native CLI & Compile, inspect, and run pure scripts; build ABI bytes; interactive shell & EVM-dependent reads and calls raise a missing-context error. Addresses default to zero.\\
-Core \term{Cobra} & Read EVM context, fixed token and protocol interfaces; evaluate source or image; preview/commit caller fields & No arbitrary selector, token transfer, or raw call. Nonpayable.\\
-\term{CobraReader} & Public read-only evaluation with \term{raw\_staticcall} and ABI byte helpers & No state-changing \term{raw\_call}. External call runs under EVM static-call rules.\\
-\term{CobraExecutor} & Owner submits a compiled image; \term{raw\_staticcall} and zero-value \term{raw\_call} & Target sees the executor as caller. The executor must own funds or allowances; no persistent fields.\\
+Native CLI & Script execution, compilation, ABI encoding and interactive shell & EVM-dependent reads and calls raise a missing-context error. Addresses default to zero.\\
+Core \term{Cobra} & Source and image evaluation, protocol reads and per-caller field storage & Fixed selectors. No token transfers or raw calls. Nonpayable.\\
+\term{CobraShared} & Read-only direct execution and typed call plans. Delegated display methods can act as the host. & No saved fields. The host authorizes code and controls callbacks.\\
+\term{CobraExecutor} & Owner submits a compiled image with saved fields and external calls. & Target sees the executor. It must own funds or allowances.\\
 \term{CobraTrader} & Owner-run V2 swap with Cobra policy checks & The trader requests a minimum output from the core interpreter and executes the swap itself.\\
 \hline
 \end{tabularx}
 
-\subsection{Core call surface}
+\subsection{Core contract methods}
 
-Source methods \term{eval} and \term{evalRepr} compile and execute in one call. Image methods \term{execute} and \term{executeRepr} skip compilation. The \term{Repr} methods return a printable byte string for collections as well as scalar results. Scalar methods return \term{(uint8 kind, int256 value)}: no result, integer, or boolean. Each execution method has a \term{WithArgs} variant taking up to 64 signed integers; addresses are passed as integers.
+The methods \term{eval} and \term{evalRepr} compile and run source in one call. The methods \term{execute} and \term{executeRepr} accept compiled images. The \term{Repr} methods return printable bytes. Scalar methods return \term{(uint8 kind, int256 value)}. The kind identifies an integer, a boolean or an absent result. Each \term{WithArgs} variant accepts up to 64 signed integers, including addresses.
 
-The core \term{eval} and \term{execute} paths start with temporary zero-initialized fields. Only \term{preview} and \term{commit} load saved fields. Because a preview can observe one block and the eventual transaction another, callers must not treat its result as an atomic promise about a later commit.
+The core \term{eval} and \term{execute} paths start with temporary zero-initialized fields. Only \term{preview} and \term{commit} load saved fields. The result may change between a preview and a later commit if the chain state changes.
 
 On a direct call, \term{msg.sender} is the immediate caller. In the browser, setting the \term{from} address for \term{eth\_call} changes the simulated caller and confers no signing authority.
 
 \subsection{Read and write paths}
 
-Cobra has fixed built-ins for accounts, ERC-20/721/1155, ERC-4626, Chainlink, Uniswap V2/V3, Aave, and adapters. Many fixed reads have a \term{try\_} form returning a success flag rather than aborting on missing code, revert, malformed reply, or an out-of-range value. A successful response is still only what that contract reported.
+Built-in reads cover accounts, ERC-20/721/1155, ERC-4626, Chainlink, Uniswap V2/V3, Aave and adapters. The \term{try\_} variants report failure for missing code, a revert, malformed data or an out-of-range value. A valid ABI reply provides no evidence of the contract's identity.
 
-The reader extension lets a script build arbitrary calldata:
+This call reads a V3 pool's tick spacing as a signed integer.
 \begin{verbatim}
 pool = msg.args[0]
 ok, data = raw_staticcall(pool, abi.selector('tickSpacing()'))
 assert ok
 abi.int(data, 0)
 \end{verbatim}
-\term{abi.selector}, \term{abi.word}, \term{abi.bytes}, \term{abi.uint}, \term{abi.int}, and \term{bytes.from\_hex} cover common low-level tasks. \term{abi.bytes} builds a dynamic ABI tail, but the programmer must calculate offsets and assemble larger head/tail layouts.
+\term{abi.selector} encodes a method selector. \term{abi.word} encodes a 32-byte word. \term{abi.bytes} builds a dynamic ABI tail. The script calculates offsets and assembles the argument block. \term{abi.uint} and \term{abi.int} decode words. \term{bytes.from\_hex} parses hexadecimal strings.
 
 The owner-controlled executor adds \term{raw\_call}. An example script approves a V3 router, submits an encoded two-hop \term{exactInput} call, checks the recipient's output balance against a minimum, then resets the allowance. A failed assertion reverts the whole EVM transaction, including earlier successful external calls. A failed external call itself returns \term{(False, revert\_data)}, so the script can inspect it before deciding whether to abort. \term{raw\_call} sends zero ETH.
 
-\section{What works today}
+\section{Script Runner and contract operations}
 
 \begin{tabularx}{\linewidth}{>{\bfseries\sffamily}p{42mm} L}
 \hline
-Use case & Current route\\
+Operation & Implementation\\
 \hline
-Explore live state & Browser playground runs \term{CobraReader} and compiler as temporary code in \term{eth\_call}, pinned to a selected block hash. No deployment or paid transaction is required.\\
-Share a query & A URL fragment carries the source, integer arguments, local or live selection, caller and optional block. The RPC URL and wallet stay local.\\
+Query Ethereum & The runner installs \term{CobraShared} and the compiler as temporary code in an \term{eth\_call} pinned to a block hash.\\
+Share a query & A URL fragment carries the source, integer arguments, return format, data source, caller and optional block. The RPC URL and wallet stay local.\\
 Preview a call & The local route example compares two quotes and displays a router address, zero ETH value and escaped calldata.\\
-Inspect unknown methods & \term{raw\_staticcall} with manually assembled ABI data and checked return words. Examples cover V3 pool fields, ERC-1271 signatures, ERC-20 metadata bytes, and revert data.\\
-Model DeFi decisions & Exact integer arithmetic, token and market reads, assertions, fixed-point helpers, quote and slippage calculations.\\
-Persist a personal integer & Compile once, use \term{preview}, then submit \term{commit} from the same caller.\\
+Read a contract method & \term{raw\_staticcall} accepts ABI calldata. Examples decode V3 pool fields, ERC-1271 signatures, ERC-20 metadata and revert data.\\
+Calculate a swap limit & Token and market reads supply the inputs to integer quote and slippage calculations.\\
+Store an integer & The core contract loads fields for the caller with \term{preview} and persists them on successful \term{commit}.\\
 Trade under a policy & Optional owner-controlled trader or executor, funded and invoked through an EVM transaction. Fork simulations cover V2 and V3 paths.\\
 \hline
 \end{tabularx}
 
-\subsection{Implementation and validation evidence}
+\subsection{Implementation and tests}
 
-The workspace has four Fe ingots: \term{cobra\_lang} (compiler and VM), \term{cobra} (native CLI), \term{cobra\_evm} (compiler and core EVM contracts), and \term{cobra\_defi} (optional reader, executor, trader, and adapter). Fe build-time reflection helps derive builtin signatures from message declarations; this is compiler implementation machinery, not runtime Python-style reflection inside a Cobra script.
+The workspace has four Fe ingots. \term{cobra\_lang} holds the compiler and VM, \term{cobra} the native CLI, \term{cobra\_evm} the compiler and core contracts, and \term{cobra\_defi} the shared interpreter, compatibility reader, executor, trader and adapter.
 
-The Fe ingots are unchanged since the previous report on \term{0943a2e}. That report recorded passing native and EVM tests at O0 and O2, Python differential checks and Anvil comparisons. A fork simulation checked a V3 two-hop swap and rollback when the requested minimum was impossible. The playground tests also exercise read-only execution, calldata previews, documentation links and search. Live reads depend on an RPC provider that supports temporary code overrides and block-hash selection.
+Fe tests cover call validation by a host. Anvil tests check constructor output, caller identity, storage restrictions and rollback. The vault migration test verifies both destinations and a failed minimum-share check. Runner tests cover exports, malformed ABI replies, links and search.
 
-\section{Hard limits and costs}
+\section{Resource limits and gas costs}
 
 Cobra's bounds are part of the language contract. The EVM's gas limit is independent and can be reached first.
 
@@ -242,51 +242,52 @@ Raw external calls forward at most 2,000,000 gas. The full source, constant pool
 
 \subsection{Deployed runtime size}
 
-The local \term{-O s} Fe build artifacts at this commit have the following EIP-170 runtime headroom. The 24,576-byte cap applies to the \emph{deployed runtime}, not the creation bytecode.
+EIP-170 limits deployed runtime code to 24,576 bytes. The measurements include immutable values appended during construction. The compiler was built with Fe \term{-O s}.
 
 \begin{tabularx}{0.78\linewidth}{>{\ttfamily}L R R}
 \hline
 Contract & Runtime bytes & Spare bytes\\
 \hline
 CobraCompiler & 24,314 & 262\\
-Cobra & 24,185 & 391\\
-CobraReader & 23,674 & 902\\
-CobraExecutor & 23,085 & 1,491\\
+Cobra & 24,232 & 344\\
+CobraReader & 23,683 & 893\\
+CobraShared & 23,990 & 586\\
+CobraExecutor & 23,227 & 1,349\\
 \hline
 \end{tabularx}
 
-\note{Engineering constraint}{The compiler is close to the EIP-170 ceiling. Even modest feature growth may require further size work or a changed deployment architecture. These figures describe one pinned build; they should be remeasured after Fe or Cobra changes.}
+\note{Compiler size}{The compiler has 262 bytes of remaining runtime space in this build. Recheck deployed size after changes to Fe or Cobra.}
 
-\section{Current shortcomings and design pressure}
+\section{Implementation limits}
 
-\subsection{Language and composition}
+\subsection{Language}
 
-There are no imports, packages, classes, exceptions, filesystem access, networking, or arbitrary Python execution. Functions are top-level and positional. Collections are immutable, which makes simple reasoning easier but can make repeated updates costly. Strings are ASCII source literals; there is no general Unicode text model. There are no floating-point values or bare fractional literals. Programs needing long loops, deep recursion, large data structures, or broad reusable libraries quickly encounter explicit limits.
+Scripts have no imports, classes, exceptions, filesystem or network access. Functions are top-level and positional. Repeated updates to immutable collections consume heap space. String literals use ASCII. Numeric values are integers. The instruction, stack and heap limits bound loops, recursion and collection sizes.
 
-\subsection{ABI and application ergonomics}
+\subsection{ABI encoding}
 
-Inputs are at most 64 signed integers, so binary signatures, arbitrary strings, and nested structures cannot simply arrive as typed call arguments. Scripts can construct bytes internally, but a full type-directed ABI encoder/decoder is not present. Dynamic argument offsets are manual; \term{abi.uint} deliberately cannot expose an unsigned 256-bit word above the signed integer maximum. Returned collections are printable bytes rather than typed ABI structures. The core interpreter lacks arbitrary selectors, while the reader and executor expose different call powers.
+Inputs are at most 64 signed integers. Scripts can construct bytes internally, but dynamic ABI offsets are manual. \term{abi.uint} cannot expose an unsigned word above the signed integer maximum. General collection results are printable bytes. The builders have a dedicated typed return for a single call.
 
 \subsection{Deployment, trust, and diagnostics}
 
-No public Cobra compiler/interpreter deployment is recorded in this checkout. The live browser instead depends on RPC state overrides, which are not universally supported. The contracts are experimental and unaudited. A funded executor can call arbitrary targets under its own authority; its owner must understand scripts, target behavior, approvals, and failure handling. Caller-scoped core fields share a namespace across that caller's scripts, so script authors must coordinate names and trust code they commit.
+The Script Runner requires RPC state overrides for Ethereum queries. A funded executor acts with its own approvals and balances. Its owner authorizes the script, targets and arguments. On the core contract, scripts committed by the same caller share a field namespace.
 
-Errors currently use numeric codes, but bytecode-entry failures report instruction indices rather than source spans. A client needs the matching source/image and source map to present a precise source diagnostic. Some whole-call failures use location zero. Versioning is still early: older interpreters reject new opcodes or builtins, and the v1 image format may change before a stable release.
-
-\subsection{Best next investments}
-
-\begin{enumerate}
-\item \textbf{Reduce the size cliff.} Keep measuring runtime code size while adding functionality; consider splitting or sharing compiler functionality if the small margin becomes the main development bottleneck.
-\item \textbf{Make ABI work safer.} Typed or schema-guided input/output and dynamic ABI assembly would remove hand-calculated offsets from common scripts.
-\item \textbf{Define reusable code.} A compact import/library and versioning story would help scripts grow without turning every snippet into a standalone copy.
-\item \textbf{Strengthen assurance.} Expand adversarial testing of raw calls, state commits, and protocol-specific assumptions before asking users to fund an executor.
-\end{enumerate}
+Failures report a numeric code and location. Mapping a bytecode instruction index to source requires the matching image, source and source map. Some errors apply to the entire call and report location zero. Older interpreters reject unknown opcodes and built-ins. The v1 image format is experimental.
 
 \clearpage
-\section*{Worked example: read and act}
-\addcontentsline{toc}{section}{Worked example: read and act}
+\subsection{Open design questions}
 
-The ERC-1271 example in the tree builds one dynamic ABI argument and asks a contract wallet whether a signature is valid. Its digest and signature bytes are placeholders to be replaced by the caller's actual data:
+\begin{enumerate}
+\item \textbf{Code size.} Measure the deployed size of compiler changes and evaluate splitting the compiler if it exceeds EIP-170.
+\item \textbf{ABI encoding.} Schema-based encoders could calculate dynamic offsets and validate argument types.
+\item \textbf{Imports.} A library mechanism needs rules for resolution, version selection and inclusion in the image.
+\item \textbf{Testing.} Additional cases should cover raw call failures, field commits and protocol assumptions.
+\end{enumerate}
+
+\section*{ERC-1271 signatures and V3 swaps}
+\addcontentsline{toc}{section}{ERC-1271 signatures and V3 swaps}
+
+The ERC-1271 script calls a contract wallet with a 32-byte digest and a dynamic signature argument. Replace the sample values with the signed digest and signature.
 \begin{verbatim}
 wallet = msg.args[0]
 digest = bytes.from_hex(
@@ -300,13 +301,13 @@ call = (
 ok, reply = raw_staticcall(wallet, call)
 ok and len(reply) == 32 and reply[:4] == bytes.from_hex('1626ba7e')
 \end{verbatim}
-The 	erm{64} is the dynamic argument offset after two 32-byte head words. The script executes through the public reader and returns a boolean. It does not approve or move assets. If the wallet reverts, 	erm{ok} is false; the source still needs to decide how to present that outcome.
+The offset \term{64} accounts for the two 32-byte words in the ABI head. The script returns true only when the static call succeeds and the wallet returns the ERC-1271 magic value. A revert sets \term{ok} to false.
 
-The owner-only V3 route example uses a different host and authority. It checks the executor's input balance and zero router allowance, grants an exact allowance, constructs a packed two-hop path, calls 	erm{exactInput}, checks both the router's returned amount and the recipient's observed token balance, then clears the allowance. The fork test also submits an impossible minimum and observes a revert with funds and allowance intact. This is an execution pattern and a test case, not a general guarantee about arbitrary tokens, routers, or future blocks.
+The V3 swap script checks the executor's balance and verifies that the router allowance is zero. It approves the input amount, constructs the two-hop path and calls \term{exactInput}. It checks the returned amount and the recipient's balance increase, then clears the allowance. The fork test sets a minimum above the output and verifies that the revert restores balances and allowances.
 
 \section*{Source and reproducibility}
 \addcontentsline{toc}{section}{Source and reproducibility}
 
-The implementation reference is Cobra commit \term{b08eeeb} on \term{main}. The execution model and current availability are described in \term{docs/modes.md}. See also \term{docs/contracts.md}, \term{docs/raw-calls.md} and \term{docs/playground.md}. The runtime sizes match the local \term{out/evm/*.runtime.bin} artifacts. The original measurements used Fe \term{f343aa324} with \term{-O s}. This report is typeset from \term{docs/technical-overview.tex}.
+See \term{docs/modes.md}, \term{docs/transactions.md}, \term{docs/contracts.md} and \term{docs/playground.md}. Runtime sizes use Fe \term{11b586032} with \term{-O s}. The report source is \term{docs/technical-overview.tex}.
 
 \end{document}

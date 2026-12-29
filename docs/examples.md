@@ -2,17 +2,24 @@
 
 # Example scripts
 
-Each example is a standalone script. Run calculations with `./out/cobra examples/NAME.cobra` after `make native`. Use the [browser playground](playground.md#read-ethereum-now) for live reads and [call previews](#preview-an-unsigned-call). Saved fields and external actions need [your own deployment](modes.md#owned-interpreter). Addresses such as `0x1001` belong to local test fixtures. Replace them when using a real network.
+Run offline scripts with `./out/cobra examples/NAME.cobra` after `make native`. Use the [Script Runner](playground.md#compare-weth-quotes) for Ethereum reads and [call previews](#preview-an-unsigned-call). Use an [authorized host](modes.md#delegatecall) or [owned executor](modes.md#owned-interpreter) for scripts that call other contracts with write access. Addresses such as `0x1001` refer to local fixtures.
 
-[Account](#inspect-an-account) · [ABI reads](#inspect-token-metadata-bytes) · [Call plan](#preview-an-unsigned-call) · [Markets](#compare-live-pools) · [Saved fields](#save-fields) · [Calculations](#which-swap-route-wins-after-gas)
+[Account](#inspect-an-account) · [ABI reads](#inspect-token-metadata-bytes) · [Call plan](#preview-an-unsigned-call) · [Markets](#compare-swap-routes) · [Saved fields](#save-fields) · [Calculations](#swap-output-after-gas)
+
+## Pool quotes and vault migration
+
+| Script | Operation |
+| --- | --- |
+| [WETH quotes](../examples/live_quotes.cobra) | Compare Uniswap and SushiSwap output for the same input and block |
+| [Vault migration](../examples/move_vault.cobra) | [Route a deposit](transactions.md) based on redemption proceeds and enforce a minimum share amount |
 
 ## Run offline
 
-| Script | What to try |
+| Script | Operation |
 | --- | --- |
 | [Average readings](../examples/average.cobra) | Run with `-- 12 19 16` to return 15 |
 | [Minimum output](../examples/minimum.cobra) | Run with `-- 2000 50` for a 50 bp tolerance |
-| [Compare routes after gas](../examples/compare_routes.cobra) | Find the gas price where the better route changes |
+| [Compare routes after gas](../examples/compare_routes.cobra) | Calculate the gas price at which both routes yield the same net output |
 | [Net quotes](../examples/net_quotes.cobra) | Rank venues after their percentage fees |
 | [Fee breakdown](../examples/fees.cobra) | Format fee and net amounts as exact decimal strings |
 | [Split a payment](../examples/split.cobra) | Distribute every base unit between recipients |
@@ -22,14 +29,14 @@ Each example is a standalone script. Run calculations with `./out/cobra examples
 | [Scores](../examples/scores.cobra) | Group, total and filter dictionary entries |
 | [Factorial](../examples/factorial.cobra) | Trace a recursive call and an assertion |
 
-## Read the EVM
+## Contract reads
 
 ### Accounts, tokens and ABI replies
 
-| Script | What to supply |
+| Script | Inputs |
 | --- | --- |
 | [Account snapshot](../examples/account_snapshot.cobra) | One address. Read its ETH, code presence and block number |
-| [USDC supply now](../examples/live_usdc.cobra) | None. The browser playground reads real mainnet supply and block number |
+| [USDC supply](../examples/live_usdc.cobra) | No arguments. Returns the mainnet supply and block number |
 | [Contract wallet signature](../examples/erc1271_signature.cobra) | Wallet address as one argument; replace the sample digest and signature in the file. Checks ERC-1271 at the selected block |
 | [ERC-20 metadata bytes](../examples/erc20_metadata_bytes.cobra) | Token address as one argument. Reads dynamic `name()` and `symbol()` replies plus decimals |
 | [Revert inspector](../examples/revert_inspector.cobra) | Target address as one argument; edit the selector. Shows returned data, an ABI error reason or a panic code |
@@ -41,7 +48,7 @@ Each example is a standalone script. Run calculations with `./out/cobra examples
 
 ### Markets and portfolios
 
-| Script | What to supply |
+| Script | Inputs |
 | --- | --- |
 | [USDC in selected V3 pools](../examples/live_usdc_v3_pools.cobra) | None. Sums USDC balances at selected pools, not all V3 liquidity |
 | [V3 pool raw read](../examples/live_pool_tick_spacing.cobra) | None. Uses `raw_staticcall` for a method outside the built-in helpers |
@@ -55,68 +62,67 @@ Each example is a standalone script. Run calculations with `./out/cobra examples
 
 ### Inspect an account
 
-The [account snapshot](../examples/account_snapshot.cobra) is the default playground example. Local address `0x1001` has sample contract code and no ETH. Changing the argument to `0xcafe` shows the local caller with 3 ETH and no code. On **Live Ethereum**, supply an address on that chain to read its state at the selected block.
+[account_snapshot.cobra](../examples/account_snapshot.cobra) returns an address, ETH balance, code flag and block number. On the local EVM, `0x1001` is a token contract with no ETH and `0xcafe` is the caller with 3 ETH and no code.
 
 ### USDC held by selected V3 pools
 
 [live_usdc_v3_pools.cobra](../examples/live_usdc_v3_pools.cobra) asks the [Ethereum V3 factory](https://developers.uniswap.org/docs/protocols/v3/deployments/v3-ethereum-deployments) for the USDC pools paired with WETH, DAI, USDT and WBTC at fee values 100, 500, 3,000 and 10,000. Those values mean 0.01%, 0.05%, 0.3% and 1%. For each pool found, it reads USDC's `balanceOf(pool)`, returns the balance in six-decimal USDC units, and sums the selected pools at one block.
 
-The result covers ERC-20 balances at these selected pools. It excludes other V3 pools and does not measure active liquidity. V3's factory provides `getPool(tokenA, tokenB, fee)` for known pairs; discovering every USDC pool requires a separate pool index built from factory creation events. Add counterpart addresses to `pairs` to inspect more named pairs. Run the script in the playground's **Live Ethereum** mode to get a current block and result.
+The total measures USDC balances in the selected pools. It excludes other pools and gives no measure of active liquidity. The factory’s `getPool(tokenA, tokenB, fee)` requires a known pair and fee tier. Enumerating all USDC pools requires an index of pool creation events.
 
 ### Check a contract wallet signature
 
-[erc1271_signature.cobra](../examples/erc1271_signature.cobra) calls the standard `isValidSignature(bytes32,bytes)` method through `CobraReader`. Set the wallet address in the playground's **Arguments** field, then replace the sample digest and signature hex in the source. The digest must be the exact 32-byte hash the wallet signed; Cobra does not derive it from a message. The result is `True` only when the call succeeds and returns the ERC-1271 magic value in a 32-byte ABI word. A wallet without a valid signature returns `False`. The chosen block matters because a contract wallet's authorization can change. See [ERC-1271](https://eips.ethereum.org/EIPS/eip-1271).
+[erc1271_signature.cobra](../examples/erc1271_signature.cobra) calls `isValidSignature(bytes32,bytes)` through `CobraShared`. Pass the wallet address in **Arguments** and set the signed 32-byte digest and signature in the source. The result is `True` only if the call succeeds and returns the [ERC-1271](https://eips.ethereum.org/EIPS/eip-1271) magic value in a 32-byte ABI word. Authorization depends on the wallet’s state at the selected block.
 
 ### Inspect token metadata bytes
 
-[erc20_metadata_bytes.cobra](../examples/erc20_metadata_bytes.cobra) follows the ABI offset and length words returned by `name()` and `symbol()`, checks bounds, and returns their raw bytes alongside `decimals()`. Enter a token address as the sole argument. The playground preloads mainnet USDC. Cobra displays the name and symbol as escaped bytes; it does not convert a dynamic ABI string to display text. This makes the script a useful decoder example and a starting point for a future text conversion helper.
+[erc20_metadata_bytes.cobra](../examples/erc20_metadata_bytes.cobra) takes a token address and defaults to mainnet USDC. It checks the offsets and lengths in the `name()` and `symbol()` responses and returns both as escaped bytes alongside `decimals()`.
 
 ### Inspect a failed call
 
-[revert_inspector.cobra](../examples/revert_inspector.cobra) makes one `raw_staticcall` and inspects its returned bytes. Edit `fail()` to the method you want to probe, then enter the target address. It recognizes standard `Error(string)` and `Panic(uint256)` revert payloads and otherwise returns the raw bytes. This is a read-only diagnostic script; a method that needs to change state may fail under `STATICCALL` for that reason alone.
+[revert_inspector.cobra](../examples/revert_inspector.cobra) calls a target with `raw_staticcall`. Replace `fail()` with the method signature and pass the target address. The script decodes `Error(string)` and `Panic(uint256)` and returns other replies as bytes. A method that writes state can fail solely because the call is static.
 
 ### Preview an unsigned call
 
-[route_call_plan.cobra](../examples/route_call_plan.cobra) compares direct and two-hop V2 routes for one exact input. It reads three local pair fixtures, chooses the larger quoted output, estimates the chosen route's loss against the reserve-ratio spot value in basis points, and applies a separate 50 basis point minimum-output tolerance. With the playground defaults, it chooses the route through DAI: the quote is 2,579.185668 sample USDC, the minimum is 2,566.289740, and the quote is 81 basis points below the no-fee spot estimate. The comparison includes swap fees and price impact; the 50 basis points are an additional limit for a later execution.
+[route_call_plan.cobra](../examples/route_call_plan.cobra) compares direct and two-hop V2 routes for one exact input. It reads three local pair fixtures, chooses the larger quoted output, estimates the chosen route's loss against the reserve-ratio spot value in basis points, and applies a separate 50 basis point minimum-output tolerance. With the Script Runner defaults, it chooses the route through DAI: the quote is 2,579.185668 sample USDC, the minimum is 2,566.289740, and the quote is 81 basis points below the no-fee spot estimate. The comparison includes swap fees and price impact; the 50 basis points are an additional limit for a later execution.
 
-The result contains `to`, `value_wei` and `calldata` for [`swapExactTokensForTokens`](https://github.com/Uniswap/v2-periphery/blob/master/contracts/UniswapV2Router02.sol). This **read-only preview** shows the same inputs for both proposed builders.
+The displayed dictionary includes the target, ETH value and calldata for [`swapExactTokensForTokens`](https://github.com/Uniswap/v2-periphery/blob/master/contracts/UniswapV2Router02.sol). To export it, replace the final dictionary with `(router, 0, calldata)` and select **Call** or **Transaction**. For a transaction builder, open [transfer_plan.cobra](../examples/transfer_plan.cobra) as **Build a transfer**.
 
-| Mode | Who would use the result? |
+| Mode | Use of the result |
 | --- | --- |
 | [Transaction builder](modes.md#transaction-builder) | A wallet adds transaction details and asks the user to sign. |
 | [Call builder](modes.md#call-builder) | A contract checks the proposed destination and arguments before calling the router itself. |
 
-Today the playground displays the calldata as escaped bytes. It never signs or submits the swap. The script requires local chain ID 31337 and uses a placeholder router at `0x4001`. To adapt the preview, replace the addresses and chain ID, verify that the pairs belong to the router’s factory and check the recipient and deadline. The account that ultimately calls the router needs the input tokens and the appropriate allowance. The quote can change before execution.
+The Script Runner never signs or submits the swap. The script requires local chain ID 31337 and uses a placeholder router at `0x4001`. To adapt it, replace the addresses and chain ID, verify that the pairs belong to the router’s factory and check the recipient and deadline. The account that calls the router needs the input tokens and the appropriate allowance. The quote can change before execution.
 
 ## Save fields
 
-Run these examples on your own [core `Cobra` contract](contracts.md#saved-fields). In the playground each run starts with empty fields.
+The [core contract](contracts.md#saved-fields) stores fields per caller. The shared interpreter rejects field access.
 
-| Script | How it runs |
+| Script | Execution |
 | --- | --- |
-| [ETH drawdown](../examples/eth_drawdown.cobra) | Compare a recent ETH/USD reading with [your saved high](contracts.md#track-a-personal-high) |
+| [ETH drawdown](../examples/eth_drawdown.cobra) | Compare a recent ETH/USD reading with [your saved high](contracts.md#eth-price-drawdown) |
 | [Counter](../examples/counter.cobra) | Accumulate a count using [saved fields](contracts.md#saved-fields) |
 | [Daily check-in](../examples/check_in.cobra) | Check the timestamp before recording a visit |
 
 ## Run authorized actions
 
-| Script | How it runs |
+| Script | Execution |
 | --- | --- |
 | [Basic trade policy](../examples/trade_policy.cobra) | The [optional trader](defi.md#trade-policies) supplies eight arguments and enforces the returned floor |
 | [Oracle trade policy](../examples/oracle_policy.cobra) | Require a floor based on two independent price feeds for the example routes |
 | [Raw token transfer](../examples/raw_transfer.cobra) | An [owner-controlled executor](raw-calls.md) checks its balance and sends a standard ERC-20 through arbitrary calldata |
-| [Vault migration](../examples/move_vault.cobra) | Route the proceeds of a redemption by vault capacity and check the shares received |
 | [V3 multi-hop trade](../examples/v3_multihop_trade.cobra) | An owner-controlled executor builds a two-pool path, approves its input, checks received output and clears approval |
 
 ### Execute a V3 route through CobraExecutor
 
-[v3_multihop_trade.cobra](../examples/v3_multihop_trade.cobra) targets the four-field `exactInput((bytes,address,uint256,uint256))` interface used by [Uniswap's V3 swap router interface](https://github.com/Uniswap/swap-router-contracts/blob/main/contracts/interfaces/IV3SwapRouter.sol). Its ten integer arguments are router, input token, intermediate token, output token, first fee, second fee, recipient, input amount, minimum output and deadline. The executor must already hold the input tokens. The script checks the deadline, balance and zero starting allowance; approves exactly the input amount; builds the packed path; calls the router; compares the recipient's output balance; then clears the allowance. A failure reverts the entire executor transaction.
+[v3_multihop_trade.cobra](../examples/v3_multihop_trade.cobra) calls [Uniswap V3](https://github.com/Uniswap/swap-router-contracts/blob/main/contracts/interfaces/IV3SwapRouter.sol) through `exactInput((bytes,address,uint256,uint256))`. Its arguments are the router, input token, intermediate token, output token, first fee, second fee, recipient, input amount, minimum output and deadline.
 
-Run this example through your own `CobraExecutor`. The playground reader rejects `raw_call`. The script checks the deadline because this four-field router method has no deadline argument. Test the chosen router, tokens, path, amount and recipient on a fork before a funded execution. The older five-field `exactInput` interface has a different selector and layout.
+The executor must hold the input tokens and have zero allowance for the router. The script enforces the deadline, approves the input amount, encodes the path, calls the router, checks the recipient’s balance increase and clears the allowance. A failed check reverts the transaction. The older five-field `exactInput` has a different selector and layout. Test the route on a fork before funding an executor.
 
-## Compare live pools
+## Compare swap routes
 
-A direct swap from WETH to USDC and a route through DAI both produce USDC. That makes their raw outputs comparable. [best_route.cobra](../examples/best_route.cobra) first figures out which reserve belongs to the input token. Each hop uses the previous hop's output.
+[best_route.cobra](../examples/best_route.cobra) compares WETH → USDC with WETH → DAI → USDC. It orders each pair’s reserves by input token and passes the output of the first hop to the second. Both quotes use USDC base units.
 
 ```python
 # Compare direct and two-hop quotes for the same raw input.
@@ -161,7 +167,7 @@ python3 -B read.py --block 26697252 examples/best_route.cobra \
 
 The direct route quotes **152.655217 USDC**, ahead by 0.850337 USDC before gas. Both routes use the same initial reserves. The [trade simulation](defi.md#fork-measurements) executes two orders in sequence, so the first order changes the reserves for the second.
 
-This example assumes standard 30 bp Uniswap V2 pairs. It compares outputs and makes no trade. Include the gas cost in the output currency before treating the larger quote as the better net result.
+The calculation assumes Uniswap V2 pairs with a 30 basis point fee. It excludes gas. For net output, subtract each route’s gas cost in USDC.
 
 ## Read a DeFi position
 
@@ -179,13 +185,13 @@ python3 -B read.py --block 26697252 examples/defi_portfolio.cobra \
   0x87870bca3f3fd6335c3f4ce8392d69350b4fa4e2 86400
 ```
 
-At this block the example account holds shares worth **50,723.694102204356732939 DAI**. The redemption preview matches that amount. Try changing `86400` to `1` to see the freshness check fail on line 7.
+At this block the shares are worth **50,723.694102204356732939 DAI**. The redemption preview matches that amount. Reducing the maximum feed age from `86400` to `1` second fails the freshness check on line 7.
 
 [read.py](../read.py) runs the EVM contracts on a local fork using `eth_call`. It needs no wallet or key. Omit `--block` for the fork tip. See the [DeFi guide](defi.md) for pool quotes, vault limits, price checks, adapters and simulated trades.
 
-## Which swap route wins after gas?
+## Swap output after gas
 
-Two routes sell the same amount of a token for ETH. A second hop gets you an extra 0.0006 ETH but uses 80,000 more gas. [Compare the quotes](../examples/compare_routes.cobra) at three gas prices.
+The [route comparison](../examples/compare_routes.cobra) uses a second hop that adds 0.0006 ETH to the output and consumes 80,000 more gas.
 
 ```python
 def best_route(gas_price):
@@ -197,11 +203,11 @@ def best_route(gas_price):
 # => ['two hops', 'direct', 'direct']
 ```
 
-The result is `['two hops', 'direct', 'direct']`. At 5 gwei the extra hop costs 0.0004 ETH, so you keep 0.0002 ETH more. At 7.5 gwei the routes tie and the script picks the direct route. At 10 gwei the direct route wins outright.
+The result is `['two hops', 'direct', 'direct']`. At 5 gwei the extra hop costs 0.0004 ETH and increases net output by 0.0002 ETH. At 7.5 gwei the routes tie and the script selects the direct route. At 10 gwei the direct route yields more.
 
-The quotes and swap gas figures are sample inputs. Cobra does the arithmetic in integer wei. For real quotes, [read pool reserves](../examples/pool_quote.cobra) or [check a wallet and vault against a price feed](../examples/defi_portfolio.cobra). The interpreter has no spending authority. An optional [owner-controlled trader](defi.md#trade-policies) can use a script to decide whether to execute a swap.
+The script uses fixed quotes and gas estimates. For block-specific inputs, [read pool reserves](../examples/pool_quote.cobra) or [value a position with a price feed](../examples/defi_portfolio.cobra). The optional [trader](defi.md#trade-policies) can use a script to authorize a swap.
 
-## Find the first token with a full unit available
+## First token with a balance of at least one unit
 
 [Check a list of ERC-20s](../examples/first_funded.cobra) in order of preference. Stop as soon as the caller has at least one whole token.
 
@@ -256,11 +262,11 @@ best, format_units(net, 18), format_units(fee, 18)
 # => ('B', '0.499250250000000000', '0.000249750000000000')
 ```
 
-Venue A offers more ETH up front but leaves only 0.4985 ETH after fees. Venue B wins. The result is `('B', '0.499250250000000000', '0.000249750000000000')`. The script uses sample quotes, excludes gas and places no orders.
+After fees, venue A returns 0.4985 ETH and venue B returns 0.49925025 ETH. The result is `('B', '0.499250250000000000', '0.000249750000000000')`. These figures exclude gas.
 
-## Split a payment down to the last unit
+## Payment splitting and rounding
 
-Suppose a token has six decimal places. If you [split 100 tokens three ways](../examples/split.cobra), paying everyone 33.333333 would leave one unit behind.
+[Splitting 100 tokens three ways](../examples/split.cobra) at six decimals leaves one base unit after integer division.
 
 ```python
 total = units("100", 6)
@@ -273,4 +279,4 @@ assert sum(payouts) == total
 # => ['33.333334', '33.333333', '33.333333']
 ```
 
-The result is `['33.333334', '33.333333', '33.333333']`. The first `extra` recipients each get one additional unit because `True` adds 1 and `False` adds 0. Try `./out/cobra examples/split.cobra` locally.
+The result is `['33.333334', '33.333333', '33.333333']`. The first `extra` recipients receive one additional unit each because `True` adds 1 and `False` adds 0.

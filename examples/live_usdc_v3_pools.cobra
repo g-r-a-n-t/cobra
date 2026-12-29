@@ -1,5 +1,5 @@
-# Ethereum mainnet: USDC held by the selected canonical V3 pools.
-# This is the ERC-20 balance at each pool, not active liquidity or all V3 pools.
+# Sum USDC balances in the selected Ethereum V3 pools.
+# Token balances include liquidity outside the active tick range.
 assert chain.id == 1
 usdc = 0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48
 factory = 0x1f98431c8ad98523631ae4a59f267346ea31f984

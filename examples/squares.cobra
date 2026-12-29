@@ -1,4 +1,4 @@
-# Only the odd values contribute. The generator never allocates a list.
+# Sum odd squares without building an intermediate list.
 def odd_squares(limit):
     return sum(i * i for i in range(limit) if i % 2)
 

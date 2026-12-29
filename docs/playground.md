@@ -1,44 +1,66 @@
 [Cobra](../README.md) / [Documentation](README.md)
 
-# Browser playground
+# Cobra Script Runner
 
-Open the [GitHub Pages playground](https://g-r-a-n-t.github.io/cobra/) or `cobra-playground.html` in a browser. The page includes the Cobra compiler, interpreter, editor and sample contracts. Local examples run offline without a wallet, RPC endpoint or local Fe installation. **Live Ethereum** reads real mainnet state through an RPC endpoint. If you have the repository instead of the HTML file, [build it once](#build-the-file).
+The [Script Runner](https://g-r-a-n-t.github.io/cobra/) reads Ethereum state, builds unsigned calls and compiles executor calldata. It never signs or broadcasts transactions. A [local build](#build-the-file) runs from `cobra-script-runner.html`.
 
-Open **Documentation** in the header to read the bundled guides and example sources. Search by topic, function name or code identifier; selecting a result opens the matching section. The search works offline.
+**Examples** opens editable scripts. **Documentation** searches guides and source code. The `#` beside a heading links to that section. Switching pages preserves the editor, arguments and output until reload.
 
-The playground always runs [read-only](modes.md#read-only). **Local EVM** and **Live Ethereum** select the data source. Both can display a [call preview](#preview-an-unsigned-call). Neither signs transactions, executes `raw_call` or saves fields. The current reader accepts `state.name`, but those fields start at zero on each run.
+## Compare WETH quotes
 
-## Read Ethereum now
+1. Open **WETH quotes** to price 1 WETH in USDC on Uniswap V2 and SushiSwap.
+2. Press **Run** or Ctrl+Enter (⌘+Enter on Mac). Expand **Ethereum mainnet** below the result for the block hash.
+3. To isolate the effect of trade size, enter the displayed block number under **Ethereum**, change `amount` to `10 ether` and run again. Divide each output by 10 to compare the price per WETH.
 
-Choose **USDC supply now** in the Live Ethereum group. The playground runs the source against the latest Ethereum block and shows the block number, hash and current USDC total supply. Run it again to see a newer block. Click **Live Ethereum** to open **Data source**. Choose the default [PublicNode](https://ethereum-rpc.publicnode.com/) endpoint, a browser wallet provider or a custom HTTPS RPC. The provider must support `eth_call` state overrides and block-hash selection. Some wallet RPCs do not.
+The [quote script](../examples/live_quotes.cobra) assumes USDC is token 0, WETH is token 1 and both pairs charge 0.30%. It models a single swap in each pool before gas. A quote does not guarantee execution.
 
-Choose **V3 pool raw read** to see `abi.selector`, `raw_staticcall` and `abi.int` read a method outside Cobra's built-in protocol helpers.
+| Example | Operation |
+| --- | --- |
+| [USDC supply](../examples/live_usdc.cobra) | Read the supply and block number |
+| [V3 tick spacing](../examples/live_pool_tick_spacing.cobra) | Encode a selector, call the pool and decode a signed integer |
+| [USDC in V3 pools](../examples/live_usdc_v3_pools.cobra) | Sum balances for the pairs and fee tiers listed in the script |
+| [Vault migration](../examples/move_vault.cobra) | Compile [executor calldata](transactions.md) locally |
 
-Choose **USDC in V3 pools** to sum USDC held by 16 selected V3 pools at one block. The output lists each pair and fee tier; it does not enumerate every pool on Ethereum.
+## Output formats
 
-The playground sends your source and arguments to the selected RPC in an `eth_call`. It inserts the bundled Cobra reader and compiler runtimes as temporary code for that call; no Cobra deployment, gas payment, signature or transaction is needed. A custom caller address changes `msg.sender` for the simulation; it does not give the script that account's signing authority. Enter a decimal block number to pin a read, or leave it blank for the latest block. The call uses the selected block's hash so its displayed hash identifies the state used, even if a reorganization occurs between the block lookup and the call.
+| Format | Output |
+| --- | --- |
+| Value | Run a read-only script and display its last expression |
+| Call | Evaluate a [call builder](modes.md#call-builder) and export JSON with `to`, `value` and `data` |
+| Transaction | Add the chain ID to the fixed call for a [signing wallet](modes.md#transaction-builder) |
+| Executor calldata | Compile the script and inputs locally into `CobraExecutor.execute(bytes,int256[])` calldata. The executor evaluates the program later. |
 
-**Copy share link** puts the script, arguments, local or live selection, caller and optional block number in the URL fragment. GitHub Pages hosts the playground. The script stays in the link and needs no GitHub file or account. The RPC URL and wallet are excluded. From a downloaded HTML file, the link points to the [hosted playground](https://g-r-a-n-t.github.io/cobra/). A newer local build may support features the hosted version does not yet have. Use **Copy code** or **Download script** to share an exact local-only program.
+[ETH drawdown](../examples/eth_drawdown.cobra) takes no arguments. **Compile** produces a call to the executor. The stored high changes only on successful execution. The [V3 swap](../examples/v3_multihop_trade.cobra) takes ten arguments, encodes a route and verifies the recipient’s balance increase.
 
-A recipient opening a live link uses PublicNode by default and can select another endpoint. **Create tiny link** opens is.gd with the hosted URL ready to shorten. Anyone with a shared link can read its source and arguments. Shortening a link sends its contents to is.gd. Use a trusted RPC for private scripts because the selected RPC receives their contents when you run them.
+Value, Call and Transaction reject `raw_call` and `state.*`. Executor calldata can include both. Compilation does not execute the script.
+
+## Data sources
+
+**Ethereum** sets the provider, caller and block. The default provider is [PublicNode](https://ethereum-rpc.publicnode.com/). A wallet provider or custom HTTPS endpoint must support `eth_call` state overrides and block-hash selection.
+
+The provider receives the source and arguments. The runner installs the compiler and interpreter as temporary code for the simulation. The optional caller sets `msg.sender` without granting signing authority. A blank block selects the latest block. The runner pins the call to its hash.
+
+**Local sample EVM** resets the sample accounts and contracts before each run. **Local sample contracts** lists their balances, prices and supported methods.
+
+## Share a script
+
+**Share** copies a URL whose fragment contains the source, inputs, output format, execution environment, caller and optional block. It excludes the RPC URL and wallet. Anyone with the link can read its contents. Opening an Ethereum link runs the script through PublicNode. Links from a local build open the hosted version, which may differ.
+
+**Create tiny link** sends the full URL to is.gd. To keep a script local, select **… → Download script**.
 
 ## Inspect an account
 
-1. The playground opens with **Inspect an account** on **Local EVM**. Address `0x1001` is a sample token contract with code and no ETH.
-2. Change **Arguments** to `0xcafe` and choose **Run**, or press Ctrl+Enter or ⌘+Enter. That local caller has 3 ETH and no contract code. The script only observes the address; it cannot spend its ETH.
-3. Choose **Bytecode** to inspect or download the compiled `.cob` image. Changing only the argument leaves the image unchanged.
-
-The local fixtures and block are fixed. **Local EVM** lists the sample accounts, tokens and pools. To read a real address, choose Live Ethereum and supply an address on that chain.
+**Examples → Inspect an account** defaults to `0x1001`, a local token contract with no ETH. Set **Arguments** to `0xcafe` to inspect the local caller with 3 ETH and no code. Changing only the arguments leaves the compiled image unchanged.
 
 ## Preview an unsigned call
 
-Choose **Call plan preview** under Market analysis. It reads three local V2 pools, compares direct and two-hop outputs for one input, and displays a route, quote, price impact estimate, minimum output, router placeholder and ABI calldata. Change the input amount or tolerance to see how the plan changes.
+Choose **Examples → Build a transfer** and press **Run**. Switch between **Transaction** and **Call** to compare the payloads. The script ends in `(to, value_wei, calldata)`. Use **Copy exact result** or **Save JSON** to export the proposal. The example is for local chain 31337.
 
-The result shows what a [transaction builder](modes.md#transaction-builder) would pass to a wallet or a [call builder](modes.md#call-builder) would return to a contract. The playground displays escaped bytes for inspection. See the [example guide](examples.md#preview-an-unsigned-call) for the router and pool assumptions.
+**Call plan preview** compares direct and two-hop routes on fixed local pools. It shows the quote, price impact estimate and router calldata. To use a builder, replace the final dictionary with `(router, 0, calldata)`. Review the [router and pool assumptions](examples.md#preview-an-unsigned-call).
 
 ## Write a script
 
-Choose **Scratchpad** in the examples menu. Enter `12, 19, 16` in **Arguments** and run this script.
+Select **Examples → Scratchpad** and **Local sample EVM**. Enter `12, 19, 16` under **Arguments**.
 
 ```python
 values = msg.args
@@ -46,22 +68,22 @@ assert len(values) > 0
 sum(values) // len(values)
 ```
 
-The last expression returns `15`. Try empty Arguments and follow the error location back to the assertion. Arguments accept up to 64 comma-separated signed integers or hexadecimal addresses.
+The result is `15`. An empty argument list fails the assertion. Select the reported location to jump to the failing line. The runner accepts up to 64 comma-separated signed integers or hexadecimal addresses.
 
-Each run starts with fresh state. Edits survive switching examples in the open page. Download your source or copy a share link to keep it across a reload. The output view adds line breaks to long results, and the copy button preserves Cobra’s exact return text.
+The output view wraps long results. **Copy exact result** preserves the original text.
 
-## What runs
+## Runtime and gas
 
-A worker runs the Fe-written compiler and read-only `CobraReader` in [EthereumJS](https://github.com/ethereumjs/ethereumjs-monorepo) for local examples. It calls `assemble(bytes)` to get the v1 image and the source position for each instruction, then `executeReprWithArgs(bytes,int256[])` to evaluate the image. The editor uses the source positions to highlight failures. **Live Ethereum** calls `evalReprWithArgs(bytes,int256[])` through the selected RPC, with temporary code overrides for both contracts. It pins the call to the selected block hash.
+A worker runs `CobraCompiler` and `CobraShared` in [EthereumJS](https://github.com/ethereumjs/ethereumjs-monorepo) for local examples. It calls `assemble(bytes)` for the v1 image and source positions, then `executeReprWithArgs` or `buildCall` for the result. **Ethereum** calls `evalReprWithArgs` or `buildCallFromSource` through the selected RPC, pinned to a block hash. Both environments install the constructor’s output at the same simulated address. No storage overrides are required.
 
-The displayed gas covers the two local EVM calls. The figures exclude deployment and transaction overhead. They differ from the [transaction benchmarks](gas.md), which measure the public methods including calldata. Local calls stop after 15 seconds. Live RPC calls stop after 30 seconds and request up to 32 million gas from the node; providers may impose lower limits. Cobra’s [language limits](errors.md#resource-limits) also apply.
+Local gas figures cover compilation and execution. [Transaction benchmarks](gas.md) include calldata and transaction overhead. Local calls time out after 15 seconds. RPC calls time out after 30 seconds and request up to 32 million gas. Providers may impose lower limits. [Language limits](errors.md#resource-limits) apply in both environments.
 
 ## Build the file
 
-Use the [Fe toolchain](development.md), Node.js 22 or newer and npm. From the repository root run `make playground`. This builds the compiler, core interpreter and read-only reader, installs locked dependencies inside `playground/`, runs the [playground tests](../playground/test.mjs) and generates `out/cobra-playground.html`. The playground bundles the compiler and reader. Packaging needs access to npm or a populated cache.
+Use the [Fe toolchain](development.md), Node.js 22 or newer and npm. Run `make runner` from the repository root to build the contracts, install locked dependencies, run the [runner tests](../playground/test.mjs) and generate `out/cobra-script-runner.html`. The file bundles the compiler and shared interpreter. Packaging needs access to npm or a populated cache.
 
-You can copy the single HTML file to another machine or serve it as a static page. Fonts, artwork, licenses, both runtimes and the complete Cobra guides and example sources are embedded. Open **Documentation** in the header or examples menu to read them offline. The bundled editor keeps scripts in memory. Live reads and links to external sources need internet access.
+The file embeds fonts, artwork, licenses, both runtimes, guides and examples. Ethereum queries and external links require an internet connection.
 
 ## Publish on GitHub Pages
 
-Run `make pages` to build and test the playground and place `index.html` and `.nojekyll` in `out/pages/`. Publish those two files from the root of this repository's `gh-pages` branch, with **Settings → Pages → Deploy from a branch → gh-pages / (root)**. A pushed page opens at `https://g-r-a-n-t.github.io/cobra/`. The script is encoded in the share link's fragment, so publishing a new page never requires uploading individual scripts.
+`make pages` stages `index.html` and `.nojekyll` in `out/pages/` for static hosting.

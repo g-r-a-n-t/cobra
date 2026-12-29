@@ -1,3 +1,5 @@
+import { argumentsFor } from './inputs.mjs'
+import { pageURL, visitPage, documentPath } from './navigation.mjs'
 import { editor } from './editor.mjs'
 import { runLive, DEFAULT_RPC, caller, blockTag } from './live.mjs'
 import { readShare, shareURL } from './share.mjs'
@@ -6,8 +8,11 @@ import { searchDocumentation } from './search.mjs'
 const $ = id => document.getElementById(id)
 const format = n => n == null ? '—' : n.toLocaleString('en-US')
 const exampleButtons = [...document.querySelectorAll('[data-script]')]
-const initial = [...EXAMPLES, { name: 'scratch', source: '', args: '', hint: '' }]
-const scripts = new Map(initial.map(item => [item.name, { ...item, original: item }]))
+const initial = [...EXAMPLES, { name: 'scratch', source: '', args: '', hint: '', network: 'live' }]
+const scripts = new Map(initial.map(item => {
+  const original = { format: 'read', ...item }
+  return [item.name, { ...original, original }]
+}))
 const workerURL = URL.createObjectURL(new Blob([WORKER_SOURCE], { type: 'text/javascript' }))
 let active
 let job
@@ -15,7 +20,7 @@ let timer
 let result
 let noticeTimer
 const wallets = new Map()
-const settings = { mode: 'local', rpc: DEFAULT_RPC, wallet: '', from: '', block: '' }
+const settings = { mode: 'public', rpc: DEFAULT_RPC, wallet: '', from: '', block: '' }
 
 function notice(text) {
   $('notice').textContent = text
@@ -47,12 +52,14 @@ $('execution-mode').onchange = modeFields
 
 function updateMode() {
   const live = settings.mode !== 'local'
-  $('network-label').textContent = live ? 'Live Ethereum' : 'Local EVM'
+  const program = active.format === 'program'
+  $('network').hidden = program
+  $('network-label').textContent = live ? 'Ethereum' : 'Local EVM'
   $('network').dataset.mode = live ? 'live' : 'local'
-  $('gas').hidden = live
-  $('data').hidden = live
-  $('live-context').hidden = !live
-  $('footer-chain').textContent = live ? 'Ethereum mainnet' : 'Chain 31337'
+  $('gas').hidden = live || program
+  $('data').hidden = live || program
+  $('live-context').hidden = !live || program
+  $('footer-chain').textContent = program ? 'Local compilation' : live ? 'Read only · Ethereum' : 'Sample data · 31337'
   $('execution-mode').value = settings.mode
   $('rpc-url').value = settings.rpc
   $('caller').value = settings.from
@@ -86,33 +93,67 @@ $('apply-connection').onclick = () => {
       block: $('block-number').value.trim() })
     $('connection').close()
     updateMode()
-    execute(false)
+    edited()
   } catch (err) { notice(err.message) }
 }
 
-function menu(open) {
-  $('workspace').classList.toggle('open', open)
-  $('menu').setAttribute('aria-expanded', String(open))
-  if (open) $('close-menu').focus()
-}
-$('menu').onclick = () => menu(true)
-$('scrim').onclick = $('close-menu').onclick = () => menu(false)
 let currentDoc = 'docs/README.md'
+let docsURL = ''
+
+function showPage(page) {
+  for (const panel of document.querySelectorAll('body > main')) panel.hidden = panel.id !== page
+  for (const link of document.querySelectorAll('header nav a')) {
+    if (link.dataset.page === page) link.setAttribute('aria-current', 'page')
+    else link.removeAttribute('aria-current')
+  }
+  document.title = page === 'workspace' ? 'Cobra Script Runner' :
+    (page === 'examples' ? 'Examples' : 'Documentation') + ' · Cobra'
+}
+
 function showDoc(page = currentDoc, section = '') {
-  if (!Object.hasOwn(DOC_PAGES, page)) return
+  const content = $('docs-content')
   currentDoc = page
   $('docs-search').value = ''
-  $('docs-content').innerHTML = DOC_PAGES[page]
-  for (const button of document.querySelectorAll('.docs-menu button')) {
-    button.setAttribute('aria-current', String(button.dataset.doc === page))
+  content.innerHTML = DOC_PAGES[page]
+  for (const block of content.querySelectorAll('pre > code')) {
+    const button = document.createElement('button')
+    button.className = 'copy-block'
+    button.textContent = 'Copy code'
+    button.onclick = () => copy(block.textContent)
+    const wrapper = document.createElement('div')
+    wrapper.className = 'code-example'
+    const pre = block.parentElement
+    pre.replaceWith(wrapper)
+    wrapper.append(button, pre)
   }
-  $('docs-content').scrollTop = 0
-  if (!$('documentation').open) {
-    $('documentation').showModal()
-    $('docs-search').focus()
+  const title = content.querySelector('h1')
+  document.title = title.textContent + ' · Cobra'
+  const name = page.match(/^examples\/(.+)\.cobra$/)?.[1]
+  if (scripts.has(name)) {
+    const open = document.createElement('a')
+    open.className = 'open-script'
+    open.href = '?script=' + name
+    open.dataset.script = name
+    open.textContent = 'Open in Script Runner →'
+    title.after(open)
   }
-  if (section) $('docs-content').querySelector('[id="' + CSS.escape(section) + '"]')?.scrollIntoView()
-  menu(false)
+  for (const heading of content.querySelectorAll('h2[id], h3[id]')) {
+    const link = document.createElement('a')
+    link.href = documentPath(page, heading.id)
+    link.dataset.doc = page
+    link.dataset.section = heading.id
+    link.className = 'anchor'
+    link.setAttribute('aria-label', 'Link to ' + heading.textContent)
+    link.textContent = '#'
+    heading.append(link)
+  }
+  for (const link of document.querySelectorAll('.docs-menu a')) {
+    const current = link.dataset.doc === (name ? 'docs/examples.md' : page)
+    if (current) link.setAttribute('aria-current', 'page')
+    else link.removeAttribute('aria-current')
+  }
+  $('reader').scrollTop = 0
+  if (section) content.querySelector('[id="' + CSS.escape(section) + '"]')?.scrollIntoView()
 }
 function renderDocSearch(query) {
   if (!query.trim()) return showDoc()
@@ -142,7 +183,7 @@ function renderDocSearch(query) {
     button.append(location, title, snippet)
     content.append(button)
   }
-  content.scrollTop = 0
+  $('reader').scrollTop = 0
 }
 $('docs-search').oninput = event => renderDocSearch(event.target.value)
 $('docs-search').onkeydown = event => {
@@ -155,20 +196,50 @@ $('docs-search').onkeydown = event => {
     showDoc()
   }
 }
-$('documentation').addEventListener('click', event => {
-  const link = event.target.closest('[data-doc]')
-  if (!link) return
+function navigate() {
+  const url = pageURL(location.href)
+  const doc = url.searchParams.get('doc')
+  if (doc && Object.hasOwn(DOC_PAGES, doc)) {
+    showPage('documentation')
+    const path = url.search + url.hash
+    if (docsURL !== path) {
+      let section = ''
+      try { section = decodeURIComponent(url.hash.slice(1)) } catch { /* Ignore malformed anchors. */ }
+      showDoc(doc, section)
+    }
+    docsURL = path
+    document.title = $('docs-content').querySelector('h1').textContent + ' · Cobra'
+    $('docs-link').href = path
+  } else if (url.searchParams.has('examples')) {
+    showPage('examples')
+  } else {
+    showPage('workspace')
+    const name = url.searchParams.get('script')
+    const next = scripts.has(name) ? name : url.hash.startsWith('#cobra=') ? 'scratch' : initial[0].name
+    if (next !== active.name) select(next)
+    const runnerURL = url.search + url.hash || '?'
+    $('runner-link').href = runnerURL
+    document.querySelector('.brand').href = runnerURL
+  }
+}
+
+window.addEventListener('popstate', navigate)
+document.addEventListener('click', event => {
+  if (!event.target.closest('.actions summary')) document.querySelector('.actions').open = false
+  const link = event.target.closest('[data-doc], [data-script], [data-page]')
+  if (!link || event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
   event.preventDefault()
-  showDoc(link.dataset.doc, link.dataset.section || '')
+  if (link.dataset.doc) {
+    docsURL = '' // A search result may point to the already open section.
+    visitPage(documentPath(link.dataset.doc, link.dataset.section))
+  } else {
+    const target = link.dataset.page === 'workspace' ? $('runner-link') : link
+    visitPage(target.getAttribute('href'))
+  }
+  navigate()
 })
 for (const button of document.querySelectorAll('[data-open]')) {
-  button.onclick = () => button.dataset.open === 'documentation'
-    ? showDoc() : $(button.dataset.open).showModal()
-}
-const requestedDoc = new URLSearchParams(location.search).get('doc')
-if (requestedDoc && Object.hasOwn(DOC_PAGES, requestedDoc)) {
-  const section = location.hash.startsWith('#cobra=') ? '' : decodeURIComponent(location.hash.slice(1))
-  showDoc(requestedDoc, section)
+  button.onclick = () => $(button.dataset.open).showModal()
 }
 if (/Mac|iPhone|iPad/.test(navigator.platform)) $('run').querySelector('kbd').textContent = '⌘ ↵'
 
@@ -198,13 +269,14 @@ function download(content, ext) {
 $('save').onclick = () => download(active.source, '.cobra')
 $('copy-code').onclick = () => copy(active.source)
 $('download-image').onclick = () => download(result.image, '.cob')
+$('download-plan').onclick = () => download(result.output, '.' + active.format + '.json')
 $('copy-result').onclick = () => copy($('bytecode').hidden ? (result.error?.message ?? result.output) : $('hex').textContent)
 
 function currentLink() {
+  const live = settings.mode !== 'local' && active.format !== 'program'
   return shareURL(location.href, { source: active.source, args: active.args,
-    mode: settings.mode === 'local' ? 'local' : 'live',
-    from: settings.mode === 'local' ? '' : settings.from,
-    block: settings.mode === 'local' ? '' : settings.block })
+    format: active.format,
+    mode: live ? 'live' : 'local', from: live ? settings.from : '', block: live ? settings.block : '' })
 }
 $('copy-link').onclick = () => {
   try {
@@ -275,12 +347,10 @@ function display(response, state, label) {
   $('compiled').style.flex = compileGas || 0
   $('executed').style.flex = runGas || 0
   $('size').textContent = image ? 'Cobra v1 · ' + image.length + ' bytes' : 'Cobra v1'
-  if (settings.mode !== 'local') {
-    $('live-block').textContent = response?.blockNumber == null ? '—'
+  if (settings.mode !== 'local' && active.format !== 'program') {
+    $('live-block').textContent = response?.blockNumber == null ? (settings.block || 'Latest')
       : '#' + format(response.blockNumber)
     $('live-hash').textContent = response?.blockHash || 'Run a script to select a block.'
-    $('footer-chain').textContent = response?.blockNumber == null ? 'Ethereum mainnet'
-      : 'Ethereum · block ' + format(response.blockNumber)
   }
   $('download-image').disabled = !image
   $('hex').textContent = image
@@ -291,7 +361,18 @@ function display(response, state, label) {
     $('location').textContent = 'Line ' + error.line + ', column ' + error.column + ' ↗'
     $('location').onclick = () => code.jump(error)
   }
-  if (state === 'success') render(response.output)
+  $('plan').hidden = !response?.plan
+  $('guidance').textContent = guidance(state)
+  if (active.format === 'program' && state === 'success') {
+    $('value').classList.remove('empty')
+    $('value').textContent = response.output
+  } else if (response?.plan) {
+    $('value').classList.remove('empty')
+    $('value').textContent = response.output
+    $('plan-note').textContent = (settings.mode === 'local' ? 'Local simulation · chain 31337. ' : 'Ethereum mainnet. ')
+      + (active.format === 'transaction' ? 'Unsigned request. ' : 'Proposed call. ')
+      + 'Nothing was sent. Verify the target, value and calldata before use.'
+  } else if (state === 'success') render(response.output)
   else {
     $('value').classList.remove('empty')
     $('value').textContent = error?.message || ''
@@ -299,12 +380,28 @@ function display(response, state, label) {
   tab(false)
 }
 
+function guidance(state) {
+  if (active.format === 'program') {
+    if (state === 'success') {
+      return 'Calldata for CobraExecutor.execute. Verify the program and simulate it from the owner account before signing.'
+    }
+    if (state !== 'ready') return ''
+    const intro = active.original.format === 'program' ? active.hint + ' ' : ''
+    return intro + 'Compilation is local. Execution requires a call from the executor owner.'
+  }
+  if (state !== 'ready') return ''
+  if (settings.mode === 'local') return 'Local EVM · fixed sample data.'
+  const provider = { public: 'PublicNode', custom: 'your RPC', wallet: 'your wallet RPC' }[settings.mode]
+  return (active.hint && active.network === 'live' ? active.hint + ' ' : '')
+    + 'The script and arguments are sent to ' + provider + '.'
+}
+
 function stop() {
   clearTimeout(timer)
   job?.terminate?.()
   job?.abort?.()
   job = null
-  $('run').querySelector('span').textContent = 'Run'
+  $('run').querySelector('span').textContent = active.format === 'program' ? 'Compile' : 'Run'
   $('run').classList.remove('busy')
 }
 
@@ -315,7 +412,8 @@ function execute(scroll) {
     display(null, 'ready', 'Enter a script to run')
     return
   }
-  display(null, 'running', settings.mode === 'local' ? 'Running local EVM…' : 'Reading Ethereum…')
+  const program = active.format === 'program'
+  display(null, 'running', program ? 'Compiling…' : settings.mode === 'local' ? 'Running local EVM…' : 'Reading Ethereum…')
   $('run').querySelector('span').textContent = 'Stop'
   $('run').classList.add('busy')
   if (scroll && matchMedia('(max-width:840px)').matches) {
@@ -325,21 +423,30 @@ function execute(scroll) {
     stop()
     const error = response.error
     if (error?.line) code.mark(error.line)
-    display(response, error ? 'error' : 'success', error
-      ? (error.code ? 'Cobra error ' + error.code : 'Could not run') : 'Success')
+    if (error) {
+      display(response, 'error', error.code ? 'Cobra error ' + error.code : 'Could not run')
+    } else {
+      const label = program ? 'Compiled · ' + format((response.output.length - 2) / 2) + ' bytes' : 'Success'
+      display(response, 'success', label)
+    }
   }
   try {
-    if (settings.mode === 'local') {
+    if (program && active.inputs?.length && active.source === active.original.source &&
+        argumentsFor(active.args).length !== active.inputs.length) {
+      showInputs(true)
+      throw Error('This example expects ' + active.inputs.length + ' arguments. See the list under Arguments.')
+    }
+    if (program || settings.mode === 'local') {
       const worker = job = new Worker(workerURL)
       worker.onmessage = e => { if (worker === job) finish(e.data) }
       worker.onerror = () => {
         if (worker === job) finish({ error: { message: 'Could not start the local EVM worker.' } })
       }
       timer = setTimeout(() => finish({ error: { message: 'Run stopped after 15 seconds.' } }), 15000)
-      worker.postMessage({ contracts: CONTRACTS, source: active.source, args: active.args })
+      worker.postMessage({ contracts: CONTRACTS, source: active.source, args: active.args, format: active.format })
     } else {
       const controller = job = new AbortController()
-      const options = { rpc: settings.mode === 'custom' ? settings.rpc : DEFAULT_RPC,
+      const options = { format: active.format, rpc: settings.mode === 'custom' ? settings.rpc : DEFAULT_RPC,
         provider: settings.mode === 'wallet' ? wallets.get(settings.wallet) : null,
         from: settings.from, block: settings.block, signal: controller.signal }
       timer = setTimeout(() => {
@@ -363,7 +470,8 @@ function toggle() {
 }
 
 function update() {
-  const dirty = active.source !== active.original.source || active.args !== active.original.args
+  const dirty = active.source !== active.original.source || active.args !== active.original.args ||
+    active.format !== active.original.format
   $('dirty').hidden = !dirty
   $('reset').disabled = !dirty
   $('bytes').textContent = format(new TextEncoder().encode(active.source).length) + ' / 4,096 bytes'
@@ -388,24 +496,48 @@ const code = editor($('editor'), source => {
 })
 
 function select(name, preserveMode = false) {
-  menu(false)
+  // Keep each script's data source with its edits. A local script must not
+  // silently switch to a public RPC after browsing another example.
+  if (!preserveMode && active && active.name !== name) active.connection = { ...settings }
   active = scripts.get(name)
   if (!preserveMode) {
-    settings.mode = active.network === 'live' ? 'public' : 'local'
-    settings.from = ''
-    settings.block = ''
+    const mode = active.network === 'live' || active.format === 'program' ? 'public' : 'local'
+    Object.assign(settings, active.connection || { mode, from: '', block: '' })
   }
   updateMode()
   $('filename').textContent = name + '.cobra'
   code.load(active.source)
   $('args').value = active.args
-  $('hint').textContent = active.hint || 'Optional. Pass up to 64 signed integers, separated by commas.'
+  $('result-format').value = active.format
+  showHint()
+  showInputs(Boolean(active.args || active.inputs?.length || active.source.includes('msg.args')))
   update()
-  execute(false)
-  if (matchMedia('(max-width:840px)').matches) window.scrollTo(0, 0)
+  stop()
+  display(null, 'ready', active.format === 'program' ? 'Ready to compile' : 'Ready to run')
+  $('workspace').scrollTop = 0
 }
 
-for (const button of exampleButtons) button.onclick = () => select(button.dataset.script)
+function showHint() {
+  let hint = active.hint || 'Optional. Pass up to 64 comma-separated integers or addresses.'
+  if (active.format === 'program') {
+    hint = active.inputs?.length ? 'In order, enter ' + active.inputs.join(', ') + '.' : 'Optional signed integers or addresses.'
+  } else if (active.format !== 'read') {
+    hint = 'End with (to, value_wei, calldata). ' + (active.hint || 'Calldata must be binary bytes.')
+  }
+  $('hint').textContent = hint
+}
+
+function showInputs(open) {
+  $('inputs').hidden = !open
+  $('toggle-args').setAttribute('aria-expanded', String(open))
+}
+$('toggle-args').onclick = () => showInputs($('inputs').hidden)
+$('result-format').onchange = () => {
+  active.format = $('result-format').value
+  updateMode()
+  showHint()
+  edited()
+}
 $('args').oninput = () => {
   active.args = $('args').value
   code.mark()
@@ -418,26 +550,28 @@ $('reset').onclick = () => {
 $('confirm-reset').onclose = event => {
   if (event.target.returnValue !== 'reset') return
   Object.assign(active, active.original)
-  select(active.name)
+  select(active.name, true)
 }
 $('run').onclick = toggle
 document.addEventListener('keydown', event => {
   if (document.querySelector('dialog[open]')) return
-  if (event.key === 'Escape') menu(false)
+  if (event.key === 'Escape') document.querySelector('.actions').open = false
+  if ($('workspace').hidden) return
   if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.repeat) {
     event.preventDefault()
     toggle()
   }
 }, true)
+select(initial[0].name)
 try {
   const shared = readShare(location.hash)
-  if (shared) {
-    Object.assign(scripts.get('scratch'), { source: shared.source, args: shared.args })
+  const params = pageURL(location.href).searchParams
+  if (shared && !['doc', 'examples', 'script'].some(key => params.has(key))) {
+    Object.assign(scripts.get('scratch'), { source: shared.source, args: shared.args, format: shared.format || 'read' })
     Object.assign(settings, { mode: shared.mode === 'live' ? 'public' : 'local',
       from: shared.from, block: shared.block })
     select('scratch', true)
-  } else select(initial[0].name)
-} catch (err) {
-  select(initial[0].name)
-  notice(err.message)
-}
+    execute(false)
+  }
+} catch (err) { notice(err.message) }
+navigate()

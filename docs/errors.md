@@ -2,7 +2,7 @@
 
 # Errors and limits
 
-## Find the failing expression
+## Error locations
 
 A source call reports `CobraError(uint8 code, uint256 at)`. The first four bytes of the revert data are `0xfc5ec2c0`. The next two 32-byte words are the error code and location. A provider may put these bytes in the RPC error's `data` field.
 
@@ -11,7 +11,7 @@ A source call reports `CobraError(uint8 code, uint256 at)`. The first four bytes
 | `compile`, `eval`, `evalRepr` and source variants with arguments | Zero-based byte offset in source |
 | `execute`, `executeRepr`, `preview`, `commit` and bytecode variants with arguments | Zero-based instruction index |
 
-The CLI shows a line and column starting at one. For example, `7 // 0` fails at the first slash, byte offset 2. The native shell reports the same issue as follows.
+The CLI reports one-based lines and columns. In `7 // 0`, the first slash is at byte offset 2, column 3.
 
 ```text
 line 1, column 3
@@ -20,11 +20,11 @@ line 1, column 3
 ZeroDivisionError: integer division or modulo by zero
 ```
 
-For a bytecode error, keep the original source and inputs. Repeat with `eval` to get a source location if the script uses only temporary fields. Keep the same sender and block for chain reads. Saved fields are loaded only by `preview` and `commit`, so a fresh evaluation may follow a different branch. Some errors apply to a whole call and report position zero.
+For a bytecode failure involving only temporary fields, replay the source with `eval` at the same block, with the same sender and inputs. `preview` and `commit` load saved fields, so `eval` can take a different branch. Errors that apply to the entire call may report position zero.
 
 ## Source and types
 
-| Code | Meaning | What to check |
+| Code | Meaning | Diagnostic |
 | ---: | --- | --- |
 | 1 | Syntax | Delimiters, commas, colons and unsupported syntax |
 | 2 | Indentation | Indent a block with consistent spaces |
@@ -40,7 +40,7 @@ For a bytecode error, keep the original source and inputs. Repeat with `eval` to
 
 ## Execution
 
-| Code | Meaning | What to check |
+| Code | Meaning | Diagnostic |
 | ---: | --- | --- |
 | 4 | Resource limit | Reduce source, nesting, arguments, fields or intermediate allocations |
 | 5 | Overflow | Check signed bounds and intermediate products. Consider `muldiv` |
@@ -52,12 +52,13 @@ For a bytecode error, keep the original source and inputs. Repeat with `eval` to
 | 11 | Assertion failed | Check the script's assumptions, such as a deadline or minimum |
 | 18 | Inexact amount | Use an exact unit literal or a decimal string representable at the chosen scale |
 | 19 | Invalid input | Check nonnegative amounts, decimal places, tolerances and reserve bounds |
-| 20 | Bad address | Supply an integer from zero through 2¹⁶⁰ − 1 |
-| 21 | Missing EVM context | Use the [fork runner](quickstart.md#read-a-real-vault) for chain reads |
+| 20 | Bad address | Supply a 160-bit unsigned integer. Builders also reject a zero destination. |
+| 21 | Missing EVM context | Use the [fork runner](quickstart.md#value-sdai-shares-in-weth) for chain reads |
 | 22 | Contract read failed | Check the chain, target code, selector, reply layout and forwarded gas |
 | 23 | Negative shift | Supply a nonnegative bit count |
-| 26 | Raw call unavailable | Use [`CobraReader`](raw-calls.md#read-an-arbitrary-method) for bytes and `raw_staticcall`. Only [`CobraExecutor`](raw-calls.md#build-and-invoke) currently allows `raw_call`. |
+| 26 | Raw call unavailable | Use `raw_staticcall` for reads. Only [delegated execution](modes.md#delegatecall) and [owned execution](raw-calls.md#build-and-invoke) allow `raw_call`. |
 | 27 | Invalid hex input | Supply even-length hexadecimal digits to `bytes.from_hex` |
+| 28 | Saved field unavailable | Remove all `state.*` accesses from shared scripts or deploy an [owned executor](modes.md#owned-interpreter). |
 
 `try_` forms of contract reads can recover from missing code, reverts, malformed replies and results outside the signed range. They still enforce input types and addresses. Always check the status before [unpacking the result](defi.md#handling-failures). An unsuccessful script cannot partially commit state.
 

@@ -2,79 +2,92 @@
 
 # Execution modes
 
-Cobra’s design has **five modes and two deployment models**. Choose based on who should make the call and whether the script needs to remember anything.
+Reads and call proposals use the state at a selected block. A [program in transaction calldata](transactions.md) can use the results of earlier calls and revert their effects if a later check fails.
 
-- **Shared interpreter.** The design covers read-only queries, both builders and delegatecall. All four use the same stateless interpreter.
-- **Owned interpreter.** Deploy your own for saved fields or a dedicated account that holds assets and makes calls.
+[`CobraShared`](../ingots/cobra_defi/src/shared.fe) supports direct reads, both builders and delegation. [`CobraExecutor`](../ingots/cobra_defi/src/raw_executor.fe) holds assets and stores fields for one owner.
 
-## One swap in five modes
+## Swap execution by mode
 
-Suppose a script compares two routes for a swap. Who decides whether to trade, and which address does the router see?
-
-| Mode | Interpreter | Script result or action | Who calls the router? |
+| Mode | Script behavior | Router caller | Saved fields |
 | --- | --- | --- | --- |
-| [Read-only](#read-only) | Shared | The better quote | Nobody |
-| [Transaction builder](#transaction-builder) | Shared | A swap for a wallet to sign | The signing account |
-| [Call builder](#call-builder) | Shared | A proposed call for a contract to check | The contract, if it accepts |
-| [Delegatecall](#delegatecall) | Shared | A swap performed inside an existing contract | The delegating contract |
-| [Owned interpreter](#owned-interpreter) | Your own | A swap from a dedicated account | The owned executor |
+| [Read-only](#read-only) | Returns the higher output | No call | No |
+| [Transaction builder](#transaction-builder) | Prepares an unsigned swap | Signing account, after approval | No |
+| [Call builder](#call-builder) | Returns one call for a contract to check | Contract, if it accepts | No |
+| [Delegatecall](#delegatecall) | Approves, swaps and checks the result inside a host | Delegating contract | No |
+| [Owned interpreter](#owned-interpreter) | Runs the swap and records the received amount | Owned executor | Yes |
 
-## Available today
+## Permissions and risks
 
-The [playground](playground.md#read-ethereum-now) can **read Ethereum** and **preview calldata** for either builder. There is no public Cobra address yet. The playground supplies `CobraReader` and the compiler temporarily in an RPC simulation.
+The [Script Runner](playground.md#preview-an-unsigned-call) simulates Ethereum reads and builders through `eth_call`. It [compiles executor calldata](transactions.md#compile-executor-calldata) locally. Signing, broadcasting and delegated execution happen outside the runner. The [EVM tests](../tests/modes.py) cover each mode.
 
-For your own deployment, [`Cobra`](contracts.md#saved-fields) saves fields and [`CobraExecutor`](raw-calls.md) runs actions. They are separate contracts today. **Delegatecall, wallet export and structured call results are planned.**
-
-Use the [native CLI](development.md#interactive-shell) to run calculations offline or the [local playground](playground.md#inspect-an-account) to test against sample contracts.
+| Mode | Main risk | Checks |
+| --- | --- | --- |
+| Read-only | Misleading data or a stale quote | Chain, block, source contracts and units |
+| Transaction builder | A plausible quote can conceal different transfer instructions | Decode the entire payload and verify chain, target, recipient, value, amount and expiry |
+| Call builder | A valid tuple can still propose an unauthorized action | Enforce policy in the consuming contract before it calls the target |
+| Delegatecall | The script can exercise the host’s external permissions immediately | Authorize exact code and inputs, constrain callbacks and revert on failure |
+| Owned interpreter | Scripts share the account’s balances, allowances and field names | Isolate funds, check approvals and review every owner-authorized image |
 
 ## Shared interpreter
 
-A stateless interpreter can read chain state and use local variables. It keeps no persistent or transient fields. In the shared design, ordinary calls are read-only. Only delegated execution can change other contracts, and it uses the delegating contract’s address.
+Deploy `CobraCompiler` first, then `CobraShared(address compiler)` using the creation bytecode from `make evm reader`. Pass zero ETH. Both the compiler and deployment addresses are embedded in the deployed code. Keep the constructor output at its original address. A copy of the runtime installed at another address runs in the delegated context.
+
+| Entry point | Program | ABI result |
+| --- | --- | --- |
+| `evalReprWithArgs(bytes,int256[])` | Source | `bytes` containing display text |
+| `executeReprWithArgs(bytes,int256[])` | Compiled image | `bytes` containing display text |
+| `buildCallFromSource(bytes,int256[])` | Source | `(address,uint256,bytes)` |
+| `buildCall(bytes,int256[])` | Compiled image | `(address,uint256,bytes)` |
+
+Pass an empty array if the script takes no arguments. The interpreter checks the whole image before executing it. Every shared entry rejects reads and writes of `state.*`, even in unreachable branches. Direct calls and both builder methods reject `raw_call`. Only the two display methods allow it during delegation.
 
 ### Read-only
 
-Ask a question and get a value back. For example, [compare two routes](examples.md#compare-live-pools) and display the larger quote. The reader can inspect balances and call arbitrary methods through `raw_staticcall`.
-
-The playground uses `eth_call` to simulate the run and discard changes. Within that run the reader uses [`STATICCALL`](https://eips.ethereum.org/EIPS/eip-214) to prevent writes during external reads. Changing the simulated caller grants no authority to spend its funds.
+Use a display method to [compare quotes](examples.md#compare-swap-routes) or inspect balances. The script can use built-in reads and [`raw_staticcall`](raw-calls.md#read-an-arbitrary-method). The interpreter uses [STATICCALL](https://eips.ethereum.org/EIPS/eip-214) for external reads. These restrictions also apply when someone sends a transaction directly to the shared address.
 
 ### Transaction builder
 
-The user reviews a specific swap before signing. The script computes the destination, ETH value and calldata, including the minimum output and deadline. The wallet would complete the transaction, present it for approval and submit it after signing. A quote can change before inclusion.
+End the script with **one tuple** containing a nonzero 160-bit destination, a nonnegative integer amount of wei and up to 1,024 bytes of binary calldata. The amount must fit a signed Cobra integer. For example, an ERC-20 transfer uses zero ETH and carries the token amount in its calldata.
+
+```python
+token, recipient, amount = msg.args
+assert address(recipient) != 0 and amount > 0
+data = abi.selector('transfer(address,uint256)') + abi.word(recipient) + abi.word(amount)
+(address(token), 0, data)
+```
+
+**Transaction** exports JSON with `chainId`, `to`, `value` and `data`. Quantities are hexadecimal strings. The wallet supplies the account, nonce, gas, fees and signature. The transaction contains the precomputed call. If the quote changes before inclusion, Cobra does not recalculate it.
 
 ### Call builder
 
-A contract could request the same destination, value and calldata, check the router, recipient and spending limits, then issue the call itself. It could do all of this in one transaction and revert if a required check fails.
+**Call** exports the same proposal without a chain ID. A host contract can retrieve the ABI tuple with `STATICCALL`, validate it, call the target and verify the result in one transaction.
 
-Both builders can start with [the same preview](examples.md#preview-an-unsigned-call). Today the reader returns a **text representation** of a Cobra dictionary. Its escaped bytes are for inspection. A wallet or contract would need a structured result to consume the plan directly.
+The [Fe integration test](../ingots/cobra_defi/src/tests.fe) builds a call to `set(7)`, verifies that the target is unchanged, checks the address, value, selector and argument, then calls it. A swap host should also verify the path, recipient, minimum output, expiry and balance change. A token transfer can fail without reverting the EVM call.
 
 ### Delegatecall
 
-**Planned.** A vault could authorize a script to compare routes, approve a router, swap, check the received balance and clear the approval in one transaction. The vault would use its own balances and permissions without funding a separate executor.
+A host can invoke either display method via [DELEGATECALL](https://eips.ethereum.org/EIPS/eip-7). The interpreter detects delegation when the executing address differs from its immutable deployment address. The host must authorize the script and its arguments. Anyone who controls them can direct external calls from the host.
 
-Suppose Alice calls the vault. The difference is visible even during a read that depends on the caller.
+If Alice calls a vault that requests a pool quote, the pool sees a different caller under delegation.
 
 | Vault invocation | Script’s `msg.sender` | Script’s `self.address` | Pool’s `msg.sender` |
 | --- | --- | --- | --- |
 | Ordinary call | Vault | Interpreter | Interpreter |
-| [`DELEGATECALL`](https://eips.ethereum.org/EIPS/eip-7) | Alice | Vault | Vault |
+| Delegatecall | Alice | Vault | Vault |
 
-A call builder lets the vault inspect a proposed action before sending it. Delegation gives the script authority to act during execution. The vault must authorize the script and inputs, handle callbacks and propagate failures for an atomic swap.
+A delegated script can use zero-ETH [`raw_call`](raw-calls.md) to approve a router, swap, check the received balance and clear the allowance. Check every required `(ok, reply)` and propagate any failure back through the host. The host controls reentry and must check its own invariants. A script can call the host itself or trigger callbacks through other contracts.
 
-Delegated code shares the vault’s storage, including [transient storage](https://eips.ethereum.org/EIPS/eip-1153). A transient Cobra field could overwrite a value the vault needs later in the transaction. That’s why the shared design keeps intermediate values in memory for one run.
-
-**Do not delegate to the current contracts.** The reader loads its compiler address from storage, and the executor uses storage for its owner and lock. Under delegation those accesses would refer to the vault’s slots.
+The EVM exposes both the host’s persistent and [transient storage](https://eips.ethereum.org/EIPS/eip-1153) to delegated code. `CobraShared` uses neither. Pin the exact interpreter and compiler you reviewed. Only `CobraShared` is intended for delegation. The [local EVM tests](../tests/modes.py) exercise a forwarding proxy, including caller identity, storage restrictions and rollback.
 
 ## Owned interpreter
 
-Use a deployment you control for values that must survive a call or for a dedicated account that can hold assets. Choose the contract by the capability you need today.
+Deploy your own `CobraExecutor()` when a script needs a dedicated address, saved integer fields or both. The deployer is the owner. Only the owner can submit a compiled image with [`execute(bytes,int256[])`](raw-calls.md#build-and-invoke). The executor rejects delegated use and reentry. It can make zero-ETH calls with its own balances and permissions.
 
-| Contract | What it owns | What a script can do |
-| --- | --- | --- |
-| [`Cobra`](contracts.md#saved-fields) | Integer fields keyed by caller and name | Preview a change or commit it in a transaction. External reads are static. |
-| [`CobraExecutor`](raw-calls.md#build-and-invoke) | Its own address, balances and permissions | The owner can run compiled scripts with zero-value `raw_call`. No saved fields. |
+```python
+state.runs += 1
+state.runs
+```
 
-For example, [tracking a personal high](contracts.md#track-a-personal-high) needs a saved price. [Executing a swap](examples.md#execute-a-v3-route-through-cobraexecutor) needs an account the router can charge.
+Two successful transactions return 1 and 2. A script failure reverts both saved changes and earlier external effects. A failed `raw_call` returns a status, so assert success if failure must abort the script. All scripts on one executor share the same field names. The executor has no transaction-local field mode or opt-in reentry.
 
-Only the core contract’s successful `commit` or `commitWithArgs` transaction saves fields on-chain. The current playground reader accepts `state.name` but starts it at zero and discards it after each run.
-
-The current executor rejects reentry. Transaction-local fields shared across calls and configurable callbacks are possible extensions for owned deployments.
+The [core contract](contracts.md#saved-fields) provides per-caller fields through `preview` and `commit`. `CobraReader` is a read-only compatibility contract.
